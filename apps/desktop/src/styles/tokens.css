@@ -25,9 +25,12 @@
   --bg-input: #F3F1EC;
   --ink: #181816;
   --ink-2: #5E5D58;
-  --ink-3: #8F8D86;
+  /* 4.5:1 on every Vellum surface it labels, --bg-active included (was #8F8D86, 2.7–3.3:1). */
+  --ink-3: #696762;
   --line: #E7E4DC;
   --line-subtle: #F0EDE7;
+  /* Edge of a text field: 3:1 against the surface around it (WCAG 1.4.11); hairlines stay decorative. */
+  --line-field: #8A8881;
   --accent: #B84A27;
   --accent-soft: #FBECE6;
   --accent-ink: #9A3B1C;
@@ -56,9 +59,11 @@
   --bg-input: #171A1E;
   --ink: #F2F4F7;
   --ink-2: #9AA1AD;
-  --ink-3: #666D7A;
+  /* 4.5:1 on every Slate surface it labels, --bg-active included (was #666D7A, 2.8–3.7:1). */
+  --ink-3: #8C919B;
   --line: rgba(255,255,255,.08);
   --line-subtle: rgba(255,255,255,.045);
+  --line-field: #636A77;
   --accent: #E2A354;
   --accent-soft: rgba(226,163,84,.14);
   --accent-ink: #F3C483;
@@ -91,4 +96,6 @@
     transition-duration: 0ms !important;
     scroll-behavior: auto !important;
   }
+  /* No jumps either: hover lifts and press squeezes stay still. */
+  button:active, .lib-card-open:hover .lib-card-page { transform: none !important; }
 }

@@ -4,7 +4,7 @@ import { useApp } from '../app/state';
 import { queryKeys, useClient, useSidebar, type JobFailure, type JobProgress, type JobStage } from '../client';
 import { Button, Icon, IconButton } from '../ui';
 import { bindClient, errorText, previewDropped, toast, useImport } from './actions';
-import { ChooseDialog, PreviewDialog } from './ImportDialog';
+import { PreviewDialog } from './ImportDialog';
 import { PasswordDialog } from './PasswordDialog';
 import { ScanDialog } from './ScanDialog';
 import './import.css';
@@ -31,7 +31,6 @@ export function ImportHost() {
   return (
     <>
       <Progress />
-      {flow?.step === 'choose' && <ChooseDialog key={flow.id} flow={flow} />}
       {flow?.step === 'preview' && <PreviewDialog key={flow.id} flow={flow} />}
       {flow?.step === 'scan' && <ScanDialog key={flow.id} flow={flow} />}
       {flow?.step === 'password' && <PasswordDialog key={flow.id} flow={flow} />}

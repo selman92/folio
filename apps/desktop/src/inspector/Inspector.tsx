@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import {
-  isFolioError, mutationId, useCatalog, useClient, useDocument, useSuggestion,
+  isFolioError, mutationId, useCatalog, useClient, useDocument, useSettings, useSuggestion,
   type DocumentChange, type DocumentFlag, type DocumentRecord, type PersonLink,
 } from '../client';
 import { exportDocument } from '../reader/actions';
@@ -49,6 +49,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
   const client = useClient();
   const catalog = useCatalog();
   const update = useUpdateDocument();
+  const aiOff = useSettings().data?.ai.provider === 'off';
   const save = (changes: DocumentChange[], message: string) => void update(doc, changes, message);
   const fail = (e: unknown) => useApp.getState().showToast(isFolioError(e) ? `Could not save: ${e.message}` : 'Could not save the change');
 
@@ -78,6 +79,11 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
       {doc.reviewState === 'inbox' && (
         <div className="insp-inbox">
           <span className="grow">In the Inbox, with no suggested filing.</span>
+          {aiOff && (
+            <button type="button" className="insp-ai-link" onClick={() => useApp.getState().openSettings('ai')}>
+              Suggestions are off. Settings → AI suggestions
+            </button>
+          )}
           <Button
             variant="accent"
             icon="check"

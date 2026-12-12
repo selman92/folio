@@ -47,6 +47,8 @@ export interface AppState {
   /** Open settings section; `null` when the dialog is closed. */
   settings: SettingsSection | null;
   manage: ManageTarget | null;
+  /** Narrow windows hide the sidebar; this shows it as a drawer over the library. */
+  navOpen: boolean;
 
   setScope(scope: Scope): void;
   setQuery(query: string): void;
@@ -66,6 +68,7 @@ export interface AppState {
   openSettings(section?: SettingsSection): void;
   closeSettings(): void;
   setManage(target: ManageTarget | null): void;
+  setNavOpen(open: boolean): void;
 }
 
 const THEME_KEY = 'folio.theme';
@@ -106,8 +109,9 @@ export const useApp = create<AppState>()((set) => ({
   toast: null,
   settings: null,
   manage: null,
+  navOpen: false,
 
-  setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], page: 1 }),
+  setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], page: 1, navOpen: false }),
   setQuery: (query) => set({ query }),
   setFilters: (filters) => set({ filters }),
   setSort: (sort) => set({ sort }),
@@ -134,4 +138,5 @@ export const useApp = create<AppState>()((set) => ({
   openSettings: (section = 'general') => set({ settings: section }),
   closeSettings: () => set({ settings: null }),
   setManage: (manage) => set({ manage }),
+  setNavOpen: (navOpen) => set({ navOpen }),
 }));

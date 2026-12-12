@@ -24,25 +24,28 @@ pub fn get(lib: &Library) -> Result<Settings, FolioError> {
 }
 
 /// `updateSettings`: validates and replaces the whole settings document; returns what was
-/// stored. The renderer cannot grant CLI consent: turning the CLI provider on, or changing
-/// its preset or command, stores the provider as off with acceptance cleared, and
-/// `disclosureAcceptedAt` is always the stored value, never the one sent.
+/// stored. The renderer cannot grant CLI consent: with provider `cli` it may only re-send the
+/// stored preset, command and acceptance unchanged; switching it on, retargeting it or a
+/// different acceptance is `Invalid`. Any other provider stores acceptance as cleared.
 pub fn update(lib: &Library, mut settings: Settings) -> Result<Settings, FolioError> {
     lib.write(|tx| {
         let (old, consent) = stored(tx, lib.id())?;
         let (new, old_ai) = (&mut settings.ai, &old.ai);
-        let keep = old_ai.provider == AiProvider::Cli
-            && new.provider == AiProvider::Cli
-            && new.cli_preset == old_ai.cli_preset
-            && new.cli_command == old_ai.cli_command
-            && consent.is_some();
-        let consent = if keep {
-            new.disclosure_accepted_at = old_ai.disclosure_accepted_at;
+        let consent = if new.provider == AiProvider::Cli {
+            let unchanged = old_ai.provider == AiProvider::Cli
+                && new.cli_preset == old_ai.cli_preset
+                && new.cli_command == old_ai.cli_command
+                && new.disclosure_accepted_at == old_ai.disclosure_accepted_at;
+            if !unchanged {
+                return Err(FolioError::Invalid("the CLI provider can only be turned on with your confirmation".into()));
+            }
+            if consent.is_none() {
+                // An older or restored row without consent: it could never run; say so.
+                new.provider = AiProvider::Off;
+                new.disclosure_accepted_at = None;
+            }
             consent
         } else {
-            if new.provider == AiProvider::Cli {
-                new.provider = AiProvider::Off;
-            }
             new.disclosure_accepted_at = None;
             None
         };
@@ -172,16 +175,18 @@ mod tests {
         refused(&|b| b.ocr_languages.clear());
         refused(&|b| b.ocr_languages = vec!["eng --psm 0".into()]);
 
-        // The renderer cannot enable the CLI provider or accept its disclosure: stored as off.
-        let mut forged = s.clone();
-        forged.ai.provider = AiProvider::Cli;
-        forged.ai.cli_preset = CliPreset::Custom;
-        forged.ai.cli_command = "cmd /c calc".into();
-        forged.ai.disclosure_accepted_at = Some(now_ms());
-        let stored = update(&lib, forged).unwrap();
-        assert_eq!((stored.ai.provider.clone(), stored.ai.disclosure_accepted_at), (AiProvider::Off, None));
-        assert_eq!(get(&lib).unwrap(), stored);
+        // The renderer cannot enable the CLI provider or accept its disclosure.
+        refused(&|b| {
+            b.ai.provider = AiProvider::Cli;
+            b.ai.cli_preset = CliPreset::Custom;
+            b.ai.cli_command = "cmd /c calc".into();
+            b.ai.disclosure_accepted_at = Some(now_ms());
+        });
         assert_eq!(cli_consent(&lib).unwrap(), None);
+        // Acceptance goes with any other provider.
+        let mut off = s.clone();
+        off.ai.disclosure_accepted_at = Some(1);
+        assert_eq!(update(&lib, off).unwrap().ai.disclosure_accepted_at, None);
 
         // A row written by an older build lacks newer fields: they take their defaults.
         lib.write(|tx| Ok(tx.execute("UPDATE settings SET json = '{\"hideThumbnails\":true}'", [])?)).unwrap();

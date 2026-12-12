@@ -261,8 +261,9 @@ fn forged_acceptance_through_update_settings_never_spawns() {
     forged.ai.cli_preset = CliPreset::Custom;
     forged.ai.cli_command = fake_command(&record, "valid");
     forged.ai.disclosure_accepted_at = Some(1);
-    let stored = folio_core::settings::update(lib, forged.clone()).unwrap();
-    assert_eq!((stored.ai.provider.clone(), stored.ai.disclosure_accepted_at), (AiProvider::Off, None), "normalised to off");
+    let err = folio_core::settings::update(lib, forged.clone()).unwrap_err();
+    assert_eq!(err.class(), "invalid", "{err}");
+    assert_eq!(folio_core::settings::get(lib).unwrap().ai.provider, AiProvider::Off);
     suggest::request_suggestion(lib, &doc).unwrap();
     while folio_core::jobs::run_next(lib).unwrap() {}
     suggest::generate(lib, &doc).unwrap();
@@ -271,7 +272,8 @@ fn forged_acceptance_through_update_settings_never_spawns() {
     // A row that claims acceptance without the consent `enableCliProvider` stores (an edited
     // or restored catalog) does not spawn either.
     let json = serde_json::to_string(&forged).unwrap();
-    lib.write(|tx| Ok(tx.execute("UPDATE settings SET json = ?1", [&json])?)).unwrap();
+    let sql = "INSERT OR REPLACE INTO settings (library_id, json, updated_at) SELECT id, ?1, 0 FROM library";
+    lib.write(|tx| Ok(tx.execute(sql, [&json])?)).unwrap();
     assert_eq!(folio_core::settings::get(lib).unwrap().ai.provider, AiProvider::Cli);
     suggest::generate(lib, &seed_doc(lib, "b", &[RECEIPT])).unwrap();
     assert!(!record.exists(), "acceptance without consent never spawns");
@@ -309,7 +311,6 @@ fn enabling_needs_the_host_confirmation_and_a_command_change_disables_it() {
     // Other settings changes from the webview keep it on.
     let mut other = s.clone();
     other.hide_thumbnails = true;
-    other.ai.disclosure_accepted_at = Some(1);
     let kept = folio_core::settings::update(lib, other).unwrap();
     assert_eq!((kept.ai.provider.clone(), kept.ai.disclosure_accepted_at), (AiProvider::Cli, s.ai.disclosure_accepted_at));
     suggest::generate(lib, &doc).unwrap();
@@ -317,13 +318,24 @@ fn enabling_needs_the_host_confirmation_and_a_command_change_disables_it() {
     let _ = std::fs::remove_file(&record);
     let _ = std::fs::remove_file(stdin_file(&record));
 
-    // Changing the command from the webview turns the provider off and clears acceptance.
-    let mut changed = kept.clone();
-    changed.ai.cli_command = fake_command(&record, "extra");
-    let off = folio_core::settings::update(lib, changed).unwrap();
-    assert_eq!((off.ai.provider, off.ai.disclosure_accepted_at), (AiProvider::Off, None));
+    // The webview cannot retarget it or write a new acceptance.
+    for change in [|ai: &mut AiSettings| ai.cli_command.push_str(" extra"), |ai: &mut AiSettings| ai.disclosure_accepted_at = Some(2)] {
+        let mut changed = kept.clone();
+        change(&mut changed.ai);
+        assert_eq!(folio_core::settings::update(lib, changed).unwrap_err().class(), "invalid");
+    }
+    // A command changed any other way (an edited row that kept the consent) never runs: the
+    // consent covers exactly the confirmed command.
+    let json: String = lib.read(|c| Ok(c.query_row("SELECT json FROM settings", [], |r| r.get(0))?)).unwrap();
+    let edited = json.replace(" valid", " extra");
+    assert!(edited != json && edited.contains("cliConsent"));
+    lib.write(|tx| Ok(tx.execute("UPDATE settings SET json = ?1", [&edited])?)).unwrap();
     suggest::generate(lib, &seed_doc(lib, "b", &[RECEIPT])).unwrap();
     assert!(!record.exists(), "a changed command never runs unconfirmed");
+    // Turning it off from the webview is fine and drops the acceptance.
+    let mut off = folio_core::settings::get(lib).unwrap();
+    off.ai.provider = AiProvider::Rules;
+    assert_eq!(folio_core::settings::update(lib, off).unwrap().ai.disclosure_accepted_at, None);
 }
 
 #[test]

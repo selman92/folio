@@ -34,24 +34,6 @@
 .imp-error { align-self: center; font-size: 12px; color: var(--accent-ink); }
 .imp-option-text { display: block; font-size: 11.5px; color: var(--ink-3); }
 
-/* Choose: files or a folder */
-.imp-choose { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
-.imp-choice {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 14px;
-  white-space: normal;
-  text-align: left;
-  background: var(--bg-card);
-  border: 1px solid var(--line);
-  border-radius: var(--rad);
-}
-.imp-choice:hover { background: var(--bg-hover); }
-.imp-choice svg { color: var(--accent); margin-bottom: 6px; }
-.imp-choice-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
-.imp-choice-text { font-size: 12px; color: var(--ink-3); }
-
 /* Preview */
 .imp-source { display: flex; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink-3); }
 .imp-source .mono { color: var(--ink-2); }
@@ -100,7 +82,7 @@
   font-size: 13px;
   color: var(--ink);
   background: var(--bg-input);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 8px;
 }
 .imp-field input[aria-invalid] { border-color: var(--accent); }
@@ -156,7 +138,16 @@
 }
 @keyframes imp-sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .imp-bar:indeterminate::-webkit-progress-bar { animation: none; }
+  .imp-bar:indeterminate::-webkit-progress-bar { animation: none; background: var(--accent); opacity: .45; }
+}
+/* High contrast drops the bar's painted fill: let the system draw a native one. */
+@media (forced-colors: active) {
+  .imp-bar { appearance: auto; height: 6px; }
+}
+/* No sidebar to dock over in narrow windows: float in the corner instead. */
+@media (max-width: 820px) {
+  .imp-progress { width: min(300px, calc(100vw - 16px)); left: 8px; bottom: 8px; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-float); }
+  .imp-panel { width: min(360px, calc(100vw - 16px)); left: 0; }
 }
 
 .imp-toggle svg { transform: rotate(90deg); transition: transform var(--dur-fast) var(--ease); }

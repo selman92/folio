@@ -5,6 +5,7 @@ import { isFolioError, queryKeys, useClient, useSidebar, type CatalogKind, type 
 import { saveCurrentView } from '../library/actions';
 import { hasFilters, viewFilters } from '../library/filters';
 import { NameInput } from '../library/LibraryHead';
+import { personLabel } from '../manage/EntityDialog';
 import { Avatar, Icon, IconButton, Logo } from '../ui';
 import './shell.css';
 
@@ -21,12 +22,20 @@ export function Sidebar() {
   const [naming, setNaming] = useState<'folder' | 'view' | null>(null);
   const viewable = hasFilters(viewFilters(scope, filters));
 
+  const folders = data?.folders ?? [];
+  const people = data?.people ?? [];
+  // Roving tab stop: Tab enters at the current scope (Library until it is on screen), arrows move.
+  const shown = new Set(['library', 'inbox', 'starred', 'recent', 'trash',
+    ...folders.map((f) => `folder:${f.id}`), ...people.map((p) => `person:${p.id}`), ...(data?.savedViews ?? []).map((v) => `savedView:${v.id}`)]);
+  const stop = shown.has(current) ? current : 'library';
+
   const nav = (target: Scope, label: string, lead: ReactNode, badge?: number, alert = false, indent = 0) => (
     <button
       key={scopeKey(target)}
       type="button"
       className="shell-nav-item"
       style={indent ? { paddingLeft: 9 + indent * 14 } : undefined}
+      tabIndex={scopeKey(target) === stop ? 0 : -1}
       aria-current={current === scopeKey(target) ? 'page' : undefined}
       onClick={() => setScope(target)}
     >
@@ -36,15 +45,26 @@ export function Sidebar() {
     </button>
   );
 
-  /** A folder, person or saved view row, with "Manage…" (rename, merge, delete) beside it. */
+  /**
+   * A folder, person or saved view row, with "Manage…" (rename, merge, delete) beside it:
+   * Right arrow from the row reaches it, Left comes back; the context-menu key opens it directly.
+   */
   const managed = (kind: CatalogKind, target: Scope & { id: string }, label: string, lead: ReactNode, badge?: number, indent = 0) => (
-    <div key={scopeKey(target)} className="shell-nav-row">
+    <div
+      key={scopeKey(target)}
+      className="shell-nav-row"
+      onKeyDown={(e) => {
+        if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+          e.preventDefault();
+          setManage({ kind, id: target.id });
+        }
+      }}
+    >
       {nav(target, label, lead, badge, false, indent)}
-      <IconButton icon="more" label={`Manage ${label}…`} size={14} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
+      <IconButton icon="more" label={`Manage ${label}…`} size={14} tabIndex={-1} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
     </div>
   );
 
-  const folders = data?.folders ?? [];
   const tree = (parentId: string | null, depth: number): ReactNode[] =>
     folders
       .filter((f) => f.parentId === parentId)
@@ -67,8 +87,9 @@ export function Sidebar() {
       {tree(null, 0)}
 
       <Section title="People" />
-      {data?.people.map((p) =>
-        managed('person', { kind: 'person', id: p.id }, p.name, <span aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
+      {/* Same-name people carry their note (or aliases, or count) so the rows differ. */}
+      {people.map((p) =>
+        managed('person', { kind: 'person', id: p.id }, personLabel(p, people), <span aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
       )}
 
       <Section title="Saved views" addLabel="Save current filters as a view" addDisabled={!viewable} onAdd={() => setNaming('view')} />
@@ -143,20 +164,33 @@ function LibraryStatus() {
     tone = 'busy';
     text = job && job.done < job.total ? `Indexing · ${job.done} of ${job.total}` : `Indexing · ${s.pendingJobs} left`;
   }
+  // Not a live region: it would read every progress tick. The import progress row announces phases.
   return (
-    <div className="shell-status" role="status">
-      <span className={`shell-status-dot is-${tone}`} />
+    <div className="shell-status">
+      <span className={`shell-status-dot is-${tone}`} aria-hidden="true" />
       <span className="trunc">{text}</span>
     </div>
   );
 }
 
-/** Up/Down move between sidebar items, like a menu. */
+/** Up/Down/Home/End move between sidebar items, like a menu; Right/Left step onto a row's Manage button and back. */
 function arrowNav(e: KeyboardEvent<HTMLElement>) {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const t = e.target as HTMLElement;
+  const row = t.closest('.shell-nav-row');
+  if (e.key === 'ArrowRight' && t.matches('.shell-nav-item') && row) {
+    e.preventDefault();
+    return row.querySelector<HTMLElement>('.shell-nav-manage')?.focus();
+  }
+  if (e.key === 'ArrowLeft' && t.matches('.shell-nav-manage') && row) {
+    e.preventDefault();
+    return row.querySelector<HTMLElement>('.shell-nav-item')?.focus();
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>('.shell-nav-item')];
-  const i = items.indexOf(e.target as HTMLElement);
+  const from = t.matches('.shell-nav-manage') && row ? row.querySelector<HTMLElement>('.shell-nav-item')! : t;
+  const i = items.indexOf(from);
   if (i < 0) return;
   e.preventDefault();
-  items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+  const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key]!;
+  items[(to + items.length) % items.length].focus();
 }

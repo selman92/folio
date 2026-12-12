@@ -60,7 +60,6 @@
   background: var(--bg-card);
   border: 1px solid var(--ink-3);
   border-radius: 6px;
-  outline: none;
 }
 
 .lib-notes { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 0 16px 8px; font-size: 12px; color: var(--ink-3); }
@@ -86,7 +85,7 @@
   box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.08);
 }
 .lib-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.lib-thumb-none { display: grid; place-items: center; height: 100%; font-size: 9px; font-weight: 500; color: #8F8D86; background: #FAF9F6; }
+.lib-thumb-none { display: grid; place-items: center; height: 100%; font-size: 9px; font-weight: 500; color: #696762; background: #FAF9F6; }
 [data-theme="slate"] .lib-thumb { filter: brightness(.86); }
 
 .lib-review { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600; color: var(--accent-ink); background: var(--accent-soft); }
@@ -98,6 +97,9 @@
 /* Hover checkbox: shown on hover, focus, when selected, or while anything is selected. */
 .lib-select { position: absolute; z-index: 1; display: grid; place-items: center; opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
 .lib-select input:not(:checked) { background: var(--bg-card); }
+/* The whole 24px label is the target (WCAG 2.5.8); the box inside stays 16px. */
+.lib-select .checkbox { width: 24px; height: 24px; align-items: center; justify-content: center; }
+.lib-select .checkbox-box { margin-top: 0; }
 .lib-item:hover .lib-select,
 .lib-item:focus-within .lib-select,
 .lib-item.is-selected .lib-select,
@@ -118,7 +120,7 @@
 .lib-row.is-current .lib-row-open { background: var(--bg-active); }
 .lib-row.is-selected .lib-row-open { background: var(--lib-selected); }
 .lib-row-thumb { width: 38px; height: 50px; margin-top: 1px; }
-.lib-row-select { left: 5px; top: 6px; }
+.lib-row-select { left: 1px; top: 2px; }
 .lib-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .lib-row-top { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .lib-row-title { font-size: 13.5px; font-weight: 560; letter-spacing: -0.015em; color: var(--ink); }
@@ -213,7 +215,7 @@
 .lib-hit.is-current .lib-hit-open { background: var(--bg-active); }
 .lib-hit.is-selected .lib-hit-open { background: var(--lib-selected); border-color: var(--accent); }
 .lib-hit-thumb { width: 42px; height: 56px; }
-.lib-hit-select { left: 7px; top: 7px; }
+.lib-hit-select { left: 3px; top: 3px; }
 .lib-hit-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .lib-hit-top { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 4px; }
 .lib-hit .lib-page { padding: 2px 7px; border-radius: 5px; font-size: 11px; background: var(--accent-soft); }
@@ -271,7 +273,7 @@
 .lib-tsub .mono { font-size: 11px; }
 .lib-trow .lib-tcol-folder { font-size: 12.5px; }
 .lib-tdate { font-size: 12px; }
-.lib-trow-select { left: 16px; top: 50%; translate: 0 -50%; }
+.lib-trow-select { left: 12px; top: 50%; translate: 0 -50%; }
 .lib-trow-star { position: absolute; right: 16px; top: 50%; translate: 0 -50%; width: 30px; height: 30px; color: var(--ink-3); }
 .lib-trow-star.is-on { color: var(--accent); }
 
@@ -285,6 +287,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100vw - 24px);
   padding: 6px 10px;
   font-size: 12.5px;
   background: var(--bg-card);
@@ -328,8 +334,17 @@
 @media (max-width: 1080px) {
   .lib-tgrid { grid-template-columns: minmax(200px, 2fr) 105px 96px 110px 56px; }
   .lib-tcol-folder { display: none; }
+  /* Category chips get their own row instead of squeezing the title. */
+  .lib-gallery .lib-head-row, .lib-list .lib-head-row { flex-wrap: wrap; }
+  .lib-gallery .lib-cats, .lib-list .lib-cats { order: 1; flex-basis: 100%; margin-left: 0; }
+}
+/* 200% zoom: the table keeps the document and date columns only. */
+@media (max-width: 600px) {
+  .lib-tgrid { grid-template-columns: minmax(0, 1fr) 96px 40px; padding-left: 42px; gap: 8px; }
+  .lib-tcol-cat, .lib-tcol-people { display: none; }
+  .lib-gallery .lib-title, .lib-list .lib-title { font-size: 20px; }
 }
 
 /* Custom date range in the Filters menu footer. */
 .lib-range { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 2px 4px 4px; font-size: 11px; font-weight: 550; color: var(--ink-3); }
-.lib-range input { height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-input); color: var(--ink); font: inherit; font-weight: 450; font-size: 12px; color-scheme: light dark; }
+.lib-range input { height: 28px; padding: 0 6px; border: 1px solid var(--line-field); border-radius: 6px; background: var(--bg-input); color: var(--ink); font: inherit; font-weight: 450; font-size: 12px; color-scheme: light dark; }

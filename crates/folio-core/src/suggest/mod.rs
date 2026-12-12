@@ -122,6 +122,9 @@ pub fn enable_cli_provider(
         cli_command: cli_command.clone(),
         ..AiSettings::default()
     };
+    if cli_preset == CliPreset::Custom && cli_command.trim().is_empty() {
+        return Err(FolioError::Invalid("a custom CLI provider needs a command".into()));
+    }
     if cli_preset == CliPreset::Custom && cli::batch_file(&cli_command) {
         return Err(FolioError::Invalid(
             "a custom command cannot be a .cmd or .bat script (Windows runs those through cmd.exe); name the program it starts"

@@ -110,6 +110,11 @@
 .rd-hl { background: var(--highlight); }
 [data-theme="slate"] .rd-hl { background: #FFE58F; }
 .rd-evidence { background: var(--accent); opacity: .1; }
+/* High contrast drops backgrounds: draw matches and evidence as system-coloured outlines. */
+@media (forced-colors: active) {
+  .rd-hl, .rd-evidence { opacity: 1; mix-blend-mode: normal; background: transparent; outline: 2px solid Highlight; }
+  .rd-hl { outline-color: Mark; }
+}
 
 /* Text layer: invisible text over the image, so selection and copy work. */
 .rd-text { position: absolute; inset: 0; }
@@ -134,6 +139,7 @@
   animation: rd-drop var(--dur-menu) var(--ease);
 }
 .rd-find:focus-within { border-color: var(--ink-3); }
+.rd-find:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rd-find input { height: 26px; padding: 0; font-size: 12.5px; color: var(--ink); background: transparent; border: 0; outline: none; }
 .rd-find .btn-icon { width: 26px; height: 26px; }
 .rd-find-status { font-size: 11px; white-space: nowrap; }

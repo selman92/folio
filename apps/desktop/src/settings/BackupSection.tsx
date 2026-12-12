@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { useApp } from '../app/state';
 import { useClient, type ExportConflict } from '../client';
 import { Button, Checkbox, Icon, formatBytes } from '../ui';
 import { PathField, errorText, setKeys, when } from './shared';
@@ -201,7 +202,10 @@ function RestoreForm({ onCancel, onDone }: FormProps) {
         flow: 'restore',
         ok: r.verified,
         body: r.verified ? (
-          <>Restored and verified {r.documents} documents into <span className="mono">{r.libraryDir}</span>. Your current library is unchanged.</>
+          <>
+            Restored and verified {r.documents} documents into <span className="mono">{r.libraryDir}</span>. Your current library is unchanged.
+            <OpenRestored dir={r.libraryDir} />
+          </>
         ) : (
           <>Restored {r.documents} documents into <span className="mono">{r.libraryDir}</span>, but the check found problems. Do not rely on this copy. Your current library is unchanged.</>
         ),
@@ -222,6 +226,30 @@ function RestoreForm({ onCancel, onDone }: FormProps) {
       {error && <p className="set-error" role="alert">{error}</p>}
       <Actions busy={busy} ready={ready} label="Restore" onCancel={onCancel} />
     </form>
+  );
+}
+
+/** Switches Folio to the restored library; everything on screen reloads from it. */
+function OpenRestored({ dir }: { dir: string }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const { busy, error, run } = useRequest();
+  return (
+    <span className="set-row">
+      <Button
+        variant="primary"
+        disabled={busy}
+        onClick={() => void run(async () => {
+          await client.openLibrary(dir);
+          useApp.getState().closeSettings();
+          useApp.getState().setScope({ kind: 'library' });
+          await qc.invalidateQueries();
+        })}
+      >
+        Open restored library
+      </Button>
+      {error && <span className="set-error" role="alert">{error}</span>}
+    </span>
   );
 }
 

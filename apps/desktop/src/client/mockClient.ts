@@ -224,6 +224,9 @@ function seedSuggestions(): Map<string, Suggestion> {
 // ---------------------------------------------------------------------------
 
 /** Lowercase and strip accents one UTF-16 unit at a time, so offsets stay valid. */
+/** The core's `name_key`: case- and accent-insensitive, runs of spaces as one. */
+const nameKey = (s: string) => fold(s.trim().replace(/\s+/g, ' '));
+
 export function fold(s: string): string {
   let out = '';
   for (const ch of s.split('')) {
@@ -275,12 +278,17 @@ function fieldOf(c: DocumentChange): FieldKey | null {
   return map[c.op] ?? null;
 }
 
-/** The core's settings validation (folio-core `settings::update`). */
-function validSettings(s: Settings): FolioError | null {
+/**
+ * The core's settings validation (folio-core `settings::update`). The CLI provider is turned on
+ * only through `enableCliProvider`: an update may keep it on unchanged, never switch it on,
+ * retarget it or write a new acceptance.
+ */
+function validSettings(s: Settings, prev: Settings): FolioError | null {
   if (!s.ocrLanguages.length) return fail('invalid', 'choose at least one OCR language');
   if (s.ocrLanguages.some((l) => !/^[a-z0-9_]{3,16}$/.test(l))) return fail('invalid', 'not an OCR language code');
-  if (s.ai.provider === 'cli' && s.ai.disclosureAcceptedAt === null) return fail('invalid', 'enabling a CLI provider requires accepting the disclosure');
-  if (s.ai.provider === 'cli' && s.ai.cliPreset === 'custom' && !s.ai.cliCommand.trim()) return fail('invalid', 'a custom CLI provider needs a command');
+  const a = s.ai, p = prev.ai;
+  if (a.provider === 'cli' && (p.provider !== 'cli' || a.cliPreset !== p.cliPreset || a.cliCommand !== p.cliCommand || a.disclosureAcceptedAt !== p.disclosureAcceptedAt))
+    return fail('invalid', 'the CLI provider can only be turned on with your confirmation');
   return null;
 }
 
@@ -503,14 +511,23 @@ export function createMockClient(): DocumentClient {
     });
   }
 
-  function save<T extends { id: string; name: string }>(list: T[], input: { id?: string; name: string }, prefix: string, build: (id: string, prev?: T) => T): T {
+  /**
+   * Catalog create/rename, with the core's name rules (folio-core `catalog`): creating a tag or
+   * category that exists returns the existing one; renaming onto another's name is refused with
+   * "merge instead"; a folder's name is unique among its siblings.
+   */
+  function save<T extends { id: string; name: string }>(list: T[], input: { id?: string; name: string; parentId?: string | null }, prefix: string, build: (id: string, prev?: T) => T): T {
     const name = input.name.trim();
     if (!name) throw fail('invalid', 'name is empty');
     const prev = input.id ? list.find((x) => x.id === input.id) : undefined;
     if (input.id && !prev) throw fail('notFound', `${prefix} ${input.id}`);
-    const unique = prefix === 't' || prefix === 'c';
-    if (unique && list.some((x) => x.id !== input.id && fold(x.name.replace(/\s+/g, ' ')) === fold(name.replace(/\s+/g, ' ')))) {
-      throw fail('conflict', `"${name}" already exists`);
+    const kind = ({ t: 'tag', c: 'category', f: 'folder' } as Record<string, string>)[prefix];
+    const same = list.find((x) => x.id !== input.id && nameKey(x.name) === nameKey(name) &&
+      (prefix !== 'f' || (x as { parentId?: string | null }).parentId === (input.parentId ?? null)));
+    if (kind && same) {
+      if (prefix === 'f') throw fail('invalid', `a folder named ${name} already exists there`);
+      if (!prev) return clone(same);
+      throw fail('invalid', `a ${kind} named ${name} already exists; merge instead`);
     }
     const next = build(input.id ?? rid(prefix), prev);
     if (prev) list[list.indexOf(prev)] = next;
@@ -689,8 +706,10 @@ export function createMockClient(): DocumentClient {
       return once(req.idempotencyKey, () => {
         const ids = req.paths.map((path) => newDoc(fileName(path), 1, req.targetFolderId ?? null));
         docsChanged(ids);
-        emit({ type: 'jobProgress', batchId: req.idempotencyKey, stage: 'import', done: ids.length, total: ids.length, failed: 0 });
-        return { batchId: rid('b'), documentIds: ids, duplicates: [], skipped: [] };
+        const batchId = rid('b');
+        // After the receipt, as from the core's queue: the progress row follows this batch by its id.
+        setTimeout(() => emit({ type: 'jobProgress', batchId, stage: 'import', done: ids.length, total: ids.length, failed: 0 }));
+        return { batchId, documentIds: ids, duplicates: [], skipped: [] };
       });
     },
 
@@ -784,28 +803,19 @@ export function createMockClient(): DocumentClient {
     },
 
     async updateSettings(next) {
-      // As the core: the renderer never enables the CLI provider or accepts its disclosure.
       const s = clone(next);
-      const old = settings.ai;
-      const keep = old.provider === 'cli' && s.ai.provider === 'cli' && s.ai.cliPreset === old.cliPreset && s.ai.cliCommand === old.cliCommand;
-      if (keep) s.ai.disclosureAcceptedAt = old.disclosureAcceptedAt;
-      else {
-        if (s.ai.provider === 'cli') s.ai.provider = 'off';
-        s.ai.disclosureAcceptedAt = null;
-      }
-      const bad = validSettings(s);
-      if (bad) throw bad;
+      // As the core: acceptance belongs to an enabled CLI provider only.
+      if (s.ai.provider !== 'cli') s.ai.disclosureAcceptedAt = null;
+      const bad = validSettings(s, settings);      if (bad) throw bad;
       settings = s;
       return clone(settings);
     },
 
+
+    // The host's native confirmation is not modelled: the mock always accepts.
     async enableCliProvider({ cliPreset, cliCommand }) {
-      // The host's native confirmation is not mocked: it always says yes.
-      const s = clone(settings);
-      s.ai = { ...s.ai, provider: 'cli', cliPreset, cliCommand, disclosureAcceptedAt: Date.now() };
-      const bad = validSettings(s);
-      if (bad) throw bad;
-      settings = s;
+      if (cliPreset === 'custom' && !cliCommand.trim()) throw fail('invalid', 'a custom CLI provider needs a command');
+      settings = { ...settings, ai: { ...settings.ai, provider: 'cli', cliPreset, cliCommand, disclosureAcceptedAt: Date.now() } };
       return clone(settings);
     },
 
@@ -920,6 +930,17 @@ export function createMockClient(): DocumentClient {
             if (!v.filters[key].includes(id)) continue;
             if (replaceWith) v.filters[key] = v.filters[key].map((x) => (x === id ? replaceWith : x));
             else v.broken = true; // never broaden a view's results
+          }
+        }
+        if (kind === 'person' && replaceWith) {
+          // The survivor keeps the merged person's name and aliases as aliases (deduped by name key).
+          const gone = cat.people.find((p) => p.id === id)!;
+          const keep = cat.people.find((p) => p.id === replaceWith)!;
+          const seen = new Set([keep.name, ...keep.aliases].map(nameKey));
+          for (const a of [gone.name, ...gone.aliases]) {
+            if (seen.has(nameKey(a))) continue;
+            seen.add(nameKey(a));
+            keep.aliases = [...keep.aliases, a];
           }
         }
         listOf.splice(listOf.findIndex((x) => x.id === id), 1);

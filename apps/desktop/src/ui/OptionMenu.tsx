@@ -38,6 +38,8 @@ interface OptionMenuProps {
   /** Offers "Create “…”" when the filter text matches no label exactly. */
   onCreate?: (label: string) => void;
   footer?: ReactNode | ((close: () => void) => ReactNode);
+  /** Commands rather than values: a menu of menuitems (Add files → Files… / Folder…). */
+  menu?: boolean;
 }
 
 /**
@@ -47,7 +49,7 @@ interface OptionMenuProps {
  */
 export function OptionMenu({
   children, label, options, value, onChange, multiple = false, searchable = false,
-  placeholder = 'Filter…', onCreate, footer,
+  placeholder = 'Filter…', onCreate, footer, menu = false,
 }: OptionMenuProps) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
@@ -171,7 +173,7 @@ export function OptionMenu({
   }, [open, activeId]);
 
   const triggerEl = cloneElement(children, {
-    'aria-haspopup': 'listbox',
+    'aria-haspopup': menu ? 'menu' : 'listbox',
     'aria-expanded': open,
     'aria-controls': open ? listId : undefined,
     onClick: (e: MouseEvent<HTMLElement>) => {
@@ -220,7 +222,7 @@ export function OptionMenu({
           <ul
             ref={list}
             id={listId}
-            role="listbox"
+            role={menu ? 'menu' : 'listbox'}
             aria-label={label}
             aria-multiselectable={multiple || undefined}
             aria-activedescendant={searchable ? undefined : activeId}
@@ -234,8 +236,8 @@ export function OptionMenu({
                 <li
                   key={o.id}
                   id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={selected}
+                  role={menu ? 'menuitem' : 'option'}
+                  aria-selected={menu ? undefined : selected}
                   className={`option${i === current ? ' active' : ''}`}
                   onMouseMove={() => i !== current && setActive(i)}
                   onClick={() => commit(i)}

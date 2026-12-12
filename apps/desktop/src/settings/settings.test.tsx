@@ -261,6 +261,20 @@ describe('Backup, restore and export', () => {
     fireEvent.click(button('Restore'));
     expect(await screen.findByText(/Restored and verified 10 documents/)).toBeTruthy();
     expect(restore).toHaveBeenCalledWith({ archivePath: 'D:\\Folio backups\\folio-backup.folio', targetDir: 'D:\\Folio backups', passphrase: SECRET });
+
+    // Then offers to switch to it.
+    const open = vi.spyOn(client, 'openLibrary');
+    const dir = (await restore.mock.results[0].value).libraryDir;
+    fireEvent.click(button('Open restored library'));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(dir));
+    await waitFor(() => expect(useApp.getState().settings).toBeNull());
+  });
+
+  it('shows the library folder in General', async () => {
+    const client = createMockClient();
+    const dir = (await client.getSidebar()).status.libraryDir;
+    setup('general', client);
+    expect(await screen.findByText(dir)).toBeTruthy();
   });
 
   it('exports every document with the chosen options', async () => {

@@ -51,7 +51,10 @@ export function Topbar() {
       const s = useApp.getState();
       if (s.readerOpen) s.closeReader();
       // After the overlay has gone, so its focus return does not win.
-      setTimeout(() => input.current?.select());
+      setTimeout(() => {
+        input.current?.focus();
+        input.current?.select();
+      });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { App } from './App';
 import { useApp } from './app/state';
 import { ClientProvider, createMockClient, type DocumentClient } from './client';
+import { tabbables } from './ui';
 
 const initial = useApp.getState();
 
@@ -116,6 +117,151 @@ describe('search', () => {
     await sleep(20);
     expect(within(list).queryByRole('button', { name: /^Studio invoice/ })).toBeNull();
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+  });
+});
+
+describe('keyboard: layers, shortcuts and focus', () => {
+  const nav = () => screen.getByRole('navigation', { name: 'Library navigation' });
+
+  it('Ctrl+K and I do nothing behind a dialog; Ctrl+K still works from the library', async () => {
+    renderApp();
+    await documents();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const tab = screen.getByRole('tab', { name: /General/ });
+    tab.focus();
+    const inspector = useApp.getState().inspectorOpen;
+    fireEvent.keyDown(tab, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(tab, { key: 'i' });
+    await sleep(5);
+    expect(document.activeElement).toBe(tab);
+    expect(useApp.getState().inspectorOpen).toBe(inspector);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search documents' })));
+  });
+
+  it('Tab stays inside the reader overlay, and Escape closes find before the reader', async () => {
+    renderApp();
+    act(() => useApp.getState().setLayout('gallery'));
+    fireEvent.click(await within(await documents()).findByRole('button', { name: /^Studio invoice/ }));
+    const reader = await screen.findByRole('dialog', { name: 'Document reader' });
+    await within(reader).findByRole('button', { name: 'Find' });
+    const stops = tabbables(reader);
+    expect(stops.length).toBeGreaterThan(3);
+    stops[stops.length - 1].focus();
+    fireEvent.keyDown(stops[stops.length - 1], { key: 'Tab' });
+    expect(document.activeElement).toBe(stops[0]);
+    fireEvent.keyDown(stops[0], { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(stops[stops.length - 1]);
+
+    fireEvent.click(within(reader).getByRole('button', { name: 'Find' }));
+    const find = await within(reader).findByRole('textbox', { name: 'Find in document' });
+    const prev = within(reader).getByRole('button', { name: 'Previous match' });
+    prev.focus();
+    fireEvent.keyDown(prev, { key: 'Escape' });
+    expect(find.isConnected).toBe(false);
+    expect(screen.getByRole('dialog', { name: 'Document reader' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Undo in a toast sends focus back to where it was', async () => {
+    renderApp();
+    await documents();
+    const box = screen.getByRole('searchbox', { name: 'Search documents' });
+    act(() => useApp.getState().showToast('Moved to Trash', 'u_missing'));
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    box.focus();
+    undo.focus();
+    fireEvent.focusIn(undo, { relatedTarget: box });
+    fireEvent.click(undo);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('the sidebar is one tab stop: arrows move, Right reaches Manage, Left comes back', async () => {
+    renderApp();
+    const ada = await within(nav()).findByRole('button', { name: /^Ada Kaya/ });
+    const stops = [...nav().querySelectorAll<HTMLElement>('.shell-nav-item, .shell-nav-manage')].filter((b) => b.tabIndex === 0);
+    expect(stops.map((b) => b.textContent)).toEqual([expect.stringMatching(/^Library/)]);
+    stops[0].focus();
+    fireEvent.keyDown(stops[0], { key: 'ArrowDown' });
+    expect(document.activeElement?.textContent).toMatch(/^Inbox/);
+    ada.focus();
+    fireEvent.keyDown(ada, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(within(nav()).getByRole('button', { name: 'Manage Ada Kaya…' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(ada);
+    fireEvent.click(ada);
+    await waitFor(() => expect(ada.tabIndex).toBe(0));
+  });
+
+  it('people who share a name are told apart in the sidebar', async () => {
+    const client = createMockClient();
+    await client.savePerson({ name: 'Ada Kaya', note: 'Neighbour', aliases: [] });
+    renderApp(client);
+    expect(await within(nav()).findByRole('button', { name: /^Ada Kaya \(Neighbour\)/ })).toBeTruthy();
+    expect(within(nav()).getByRole('button', { name: /^Ada Kaya \(0 documents\)|^Ada Kaya \(\d+ documents?\)/ })).toBeTruthy();
+  });
+
+  it('in a narrow window the sidebar opens as a drawer; Escape closes it and returns focus', async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderApp();
+      await documents();
+      const toggle = screen.getByRole('button', { name: 'Library navigation' });
+      toggle.focus();
+      fireEvent.click(toggle);
+      await waitFor(() => expect(nav().contains(document.activeElement)).toBe(true));
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(document.querySelector('.app-library')?.hasAttribute('inert')).toBe(true);
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(document.activeElement).toBe(toggle));
+      expect(useApp.getState().navOpen).toBe(false);
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
+  it('keeps focus nearby when the focused control is removed', async () => {
+    renderApp();
+    const list = await documents();
+    const rows = await within(list).findAllByRole('button', { name: /^(IMG_4821|Residence 04)/ });
+    rows[0].focus();
+    fireEvent.keyDown(rows[0], { key: 'ArrowDown', shiftKey: true });
+    const bar = await screen.findByRole('group', { name: '2 files selected' });
+    const clear = within(bar).getAllByRole('button').at(-1)!;
+    clear.focus();
+    act(() => useApp.getState().setSelection([]));
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  });
+});
+
+describe('Add files menu', () => {
+  it('offers Files… and Folder…, each going straight to its picker', async () => {
+    const client = createMockClient();
+    const kinds: string[] = [];
+    client.pickImportPaths = async (kind) => {
+      kinds.push(kind);
+      return [];
+    };
+    renderApp(client);
+    await documents();
+    const add = screen.getByRole('button', { name: 'Add files' });
+    expect(add.getAttribute('aria-haspopup')).toBe('menu');
+    fireEvent.click(add);
+    expect(screen.getByRole('menu', { name: 'Add to library' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Folder…/ }));
+    await waitFor(() => expect(kinds).toEqual(['folder']));
+    expect(document.activeElement).toBe(add);
+    fireEvent.click(add);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Files…/ }));
+    await waitFor(() => expect(kinds).toEqual(['folder', 'files']));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 

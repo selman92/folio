@@ -146,7 +146,7 @@
 .insp-prop-swap svg { color: var(--ink-3); }
 .insp-prop-old { font-weight: 450; color: var(--ink-3); }
 .insp-prop-note { display: block; margin-top: 2px; font-size: 10.5px; color: var(--accent-ink); }
-.insp-prop-edit { position: absolute; top: 6px; right: 6px; height: 22px; padding: 0 7px; font-size: 11px; color: var(--ink-3); background: var(--bg-card); border-radius: 5px; }
+.insp-prop-edit { position: absolute; top: 5px; right: 6px; height: 24px; padding: 0 7px; font-size: 11px; color: var(--ink-3); background: var(--bg-card); border-radius: 5px; }
 .insp-prop-edit:hover { color: var(--ink); }
 .insp-prop:not(:hover):not(:focus-within) .insp-prop-edit:not([aria-expanded="true"]) { opacity: 0; }
 .insp-prop-input {

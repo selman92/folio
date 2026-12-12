@@ -69,8 +69,9 @@ mark {
    system-colour stand-in. System colours given here are kept as they are. */
 @media (forced-colors: active) {
   :is([aria-current="page"], [aria-current="true"], [aria-pressed="true"], [role="tab"][aria-selected="true"], .set-seg label:has(:checked)) {
-    background: Highlight;
-    color: HighlightText;
+    /* !important: component rules for these states (current row, active tab) are more specific. */
+    background: Highlight !important;
+    color: HighlightText !important;
     forced-color-adjust: none;
   }
   :is([aria-current="page"], [aria-current="true"], [aria-pressed="true"], [role="tab"][aria-selected="true"], .set-seg label:has(:checked)) * {
@@ -81,7 +82,7 @@ mark {
   :is([aria-current="true"]) mark { background: Mark !important; color: MarkText !important; }
   .option.active { outline: 2px solid Highlight; outline-offset: -2px; }
   /* Restyled checkboxes lose their fill and glyph: show the native box instead. */
-  .checkbox input { appearance: auto; }
+  .checkbox input { appearance: auto !important; } /* ui.css loads later with the same specificity */
   .checkbox-box svg { display: none; }
   /* Filled buttons have no edge once their fill is gone. */
   .btn-primary, .btn-accent, .insp-skip { border: 1px solid ButtonText; }

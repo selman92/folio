@@ -60,7 +60,7 @@
   --ink: #F2F4F7;
   --ink-2: #9AA1AD;
   /* 4.5:1 on every Slate surface it labels, --bg-active included (was #666D7A, 2.8–3.7:1). */
-  --ink-3: #8A8F99;
+  --ink-3: #8C919B;
   --line: rgba(255,255,255,.08);
   --line-subtle: rgba(255,255,255,.045);
   --line-field: #636A77;

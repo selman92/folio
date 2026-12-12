@@ -1,5 +1,5 @@
 //! Track B exit tests against the fixture corpus. Needs PDFium (`node scripts/fetch-pdfium.mjs`)
-//! and Tesseract with `eng` and `tur`. Timings print with `--nocapture`.
+//! and the OCR models (`node scripts/fetch-ocr-models.mjs`). Timings print with `--nocapture`.
 
 mod extract_common;
 
@@ -65,18 +65,18 @@ fn scanned_lease_is_ocred_with_boxes_and_confidence() {
     let (doc, rev) = seed(lib, "lease_scanned.pdf");
     let start = Instant::now();
     extract_revision(lib, &rev).unwrap();
-    println!("timing: OCR lease_scanned.pdf, 2 pages (page 1 tries eng and tur): {:?}", start.elapsed());
+    println!("timing: OCR lease_scanned.pdf, 2 pages: {:?}", start.elapsed());
 
     assert_eq!(page_count(lib, &rev), Some(2));
     assert!(flags(lib, &doc).is_empty(), "{:?}", flags(lib, &doc));
     let p2 = page(lib, &rev, 2);
     assert_eq!(p2.origin, "ocr");
-    assert_eq!(p2.language.as_deref(), Some("eng"));
-    assert!(p2.confidence.unwrap() > 0.7, "confidence {:?}", p2.confidence);
+    assert!(p2.confidence.unwrap() > 0.8, "confidence {:?}", p2.confidence);
     let lower = squash(&p2.text).to_lowercase();
     assert!(lower.contains("security deposit"), "{lower}");
-    assert!(lower.contains("within 14 days of handover"), "{lower}");
-    assert!(squash(&page(lib, &rev, 1).text).to_lowercase().contains("fixed term of twelve months"));
+    let (missed, total) = missed_snippets(lib, &rev, "lease_scanned.pdf");
+    println!("accuracy: lease_scanned.pdf {}/{total} manifest snippets, missed {missed:?}", total - missed.len());
+    assert!(missed.is_empty());
 
     let (ocr_spans, with_conf): (i64, i64) = lib
         .read(|c| {
@@ -89,8 +89,17 @@ fn scanned_lease_is_ocred_with_boxes_and_confidence() {
         .unwrap();
     assert!(ocr_spans > 50 && with_conf == ocr_spans);
     let view = get(lib, &rev, 2, Some("security deposit"));
-    assert!(!view.highlights.is_empty());
-    assert!(view.highlights.iter().all(|r| r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 1.0 && r.y + r.h <= 1.0));
+    assert!(view.highlights.len() >= 3, "three mentions on page 2: {:?}", view.highlights);
+    assert!(view.highlights.iter().all(|r| r.x >= 0.0 && r.y >= 0.0 && r.w > 0.0 && r.h > 0.0 && r.x + r.w <= 1.0 && r.y + r.h <= 1.0));
+    // Word boxes come from the recogniser's time steps: one per word, left to right, and
+    // a word's box is narrower than its line.
+    let words: Vec<_> = view.text_boxes.iter().filter(|b| b.text == "security" || b.text == "deposit").collect();
+    assert!(words.len() >= 4);
+    for pair in view.text_boxes.windows(2).filter(|p| p[0].text == "security" && p[1].text == "deposit") {
+        let (a, b) = (&pair[0].rect, &pair[1].rect);
+        assert!(a.x + a.w <= b.x + 0.01 && a.w < 0.2 && b.w < 0.2, "{a:?} {b:?}");
+        assert!((a.y - b.y).abs() < 0.01);
+    }
 }
 
 #[test]
@@ -100,25 +109,34 @@ fn photos_and_turkish_scans_are_ocred() {
     let (doc, receipt) = seed(lib, "IMG_4821.jpg");
     let start = Instant::now();
     extract_revision(lib, &receipt).unwrap();
-    println!("timing: OCR IMG_4821.jpg, 1 page (eng and tur tried): {:?}", start.elapsed());
+    println!("timing: OCR IMG_4821.jpg, 1 page: {:?}", start.elapsed());
     assert_eq!(page_count(lib, &receipt), Some(1));
     assert!(flags(lib, &doc).is_empty());
     let p = page(lib, &receipt, 1);
+    println!("receipt text:\n{}", p.text);
     assert!(p.text.contains("ADA KAYA") && p.text.contains("650.00"), "{}", p.text);
-    assert_eq!((p.origin.as_str(), p.language.as_deref()), ("ocr", Some("eng")));
+    assert_eq!(p.origin, "ocr");
+    let (missed, total) = missed_snippets(lib, &receipt, "IMG_4821.jpg");
+    println!("accuracy: IMG_4821.jpg {}/{total} manifest snippets, missed {missed:?}", total - missed.len());
+    assert!(missed.is_empty());
 
     let (_, kira) = seed(lib, "kira_sozlesmesi_tarama.png");
     let start = Instant::now();
     extract_revision(lib, &kira).unwrap();
-    println!("timing: OCR kira_sozlesmesi_tarama.png, 1 page (eng and tur tried): {:?}", start.elapsed());
+    println!("timing: OCR kira_sozlesmesi_tarama.png, 1 page: {:?}", start.elapsed());
     let p = page(lib, &kira, 1);
-    assert_eq!(p.language.as_deref(), Some("tur"));
+    println!("kira text:\n{}", p.text);
     assert!(p.text.contains("İstanbul") && p.text.contains("depozito"), "{}", p.text);
+    // The dotted and dotless I words of the manifest (KİRA, Işık, İstanbul, Aylık), folded
+    // as the manifest prescribes for OCR files.
+    let (missed, total) = missed_snippets(lib, &kira, "kira_sozlesmesi_tarama.png");
+    println!("accuracy: kira_sozlesmesi_tarama.png {}/{total} manifest snippets, missed {missed:?}", total - missed.len());
+    assert!(missed.is_empty());
+    assert!(p.text.contains("KİRA SÖZLEŞMESİ") && p.text.contains("Aylık kira bedeli"), "{}", p.text);
     // Highlights fold Turkish İ/ı like search does.
     assert!(!get(lib, &kira, 1, Some("istanbul")).highlights.is_empty());
     assert!(!get(lib, &kira, 1, Some("ISIK SOKAK")).highlights.is_empty());
 }
-
 #[test]
 fn legacy_encoded_text_decodes_like_utf8() {
     let t = TempLibrary::new();

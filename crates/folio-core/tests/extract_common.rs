@@ -106,3 +106,45 @@ pub fn flags(lib: &Library, doc: &str) -> Vec<DocumentFlag> {
 pub fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+
+/// Case, accent and Turkish-I folding, as the manifest compares OCR snippets.
+pub fn fold(s: &str) -> String {
+    let folded: String = s
+        .chars()
+        .flat_map(|c| match c {
+            'İ' | 'I' | 'ı' => vec!['i'],
+            c => c.to_lowercase().collect(),
+        })
+        .filter_map(|c| match c {
+            '\u{300}'..='\u{36f}' => None,
+            'à'..='å' => Some('a'),
+            'ç' => Some('c'),
+            'è'..='ë' => Some('e'),
+            'ì'..='ï' => Some('i'),
+            'ò'..='ö' => Some('o'),
+            'ù'..='ü' => Some('u'),
+            'ğ' => Some('g'),
+            'ş' => Some('s'),
+            c => Some(c),
+        })
+        .collect();
+    squash(&folded)
+}
+
+/// The manifest's snippets for `file` that the extracted pages miss (folded comparison),
+/// and how many there are.
+pub fn missed_snippets(lib: &Library, rev: &str, file: &str) -> (Vec<String>, usize) {
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture("manifest.json")).unwrap()).unwrap();
+    let entry = manifest["files"].as_array().unwrap().iter().find(|f| f["file"] == file).unwrap();
+    let snippets = entry["snippets"].as_array().unwrap();
+    let missed = snippets
+        .iter()
+        .filter(|s| {
+            let text = page(lib, rev, s["page"].as_u64().unwrap() as u32).text;
+            !fold(&text).contains(&fold(s["text"].as_str().unwrap()))
+        })
+        .map(|s| s["text"].as_str().unwrap().to_owned())
+        .collect();
+    (missed, snippets.len())
+}

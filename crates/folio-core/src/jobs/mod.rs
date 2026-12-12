@@ -161,7 +161,7 @@ pub fn list_failures(lib: &Library) -> Result<Vec<JobFailure>, FolioError> {
 
 /// `retryFailed`: queues failed work again from attempt 0, for the listed documents or all,
 /// including re-running extraction for documents showing a recovery flag (e.g. after
-/// Tesseract was installed). Returns how many jobs were queued.
+/// the OCR models were installed). Returns how many jobs were queued.
 #[allow(unused_variables)] // stub
 pub fn retry_failed(lib: &Library, req: RetryFailedRequest) -> Result<u32, FolioError> {
     todo!("track G")

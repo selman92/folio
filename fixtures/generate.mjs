@@ -3,7 +3,8 @@
 //   node fixtures/generate.mjs           build every fixture
 //   node fixtures/generate.mjs --verify  check the built files against manifest.json and known-answers.json
 // Needs Microsoft Edge (EDGE env var to override the path). The password-protected PDF needs Python with pypdf
-// and is skipped otherwise. --verify needs poppler (pdftotext, pdfinfo, pdftoppm) and tesseract with eng + tur.
+// and is skipped otherwise. --verify needs poppler (pdftotext, pdfinfo). Text of OCR-only files (images, scanned PDFs)
+// is checked by `cargo test -p folio-core --test extract_fixtures` with the app's own OCR engine.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -102,8 +103,7 @@ const run = (cmd, args, opts = {}) => {
   if (r.error) throw r.error;
   return r;
 };
-const TESSERACT = existsSync('C:/Program Files/Tesseract-OCR/tesseract.exe') ? 'C:/Program Files/Tesseract-OCR/tesseract.exe' : 'tesseract';
-const ocr = (img, lang) => run(TESSERACT, [img, 'stdout', '-l', lang === 'tr' ? 'tur' : 'eng'], { stdio: ['ignore', 'pipe', 'ignore'] }).stdout;
+const needsOcr = m => m.kind === 'image' || m.textLayer === false;
 // Search-style folding: Turkish-aware lower case, then dotless i and accents folded away.
 const fold = s => s.normalize('NFC').toLocaleLowerCase('tr').normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
 const tokens = s => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -121,13 +121,9 @@ function pagesOf(m) {
     const bytes = readFileSync(f);
     return [new TextDecoder(m.encoding === 'windows-1254' ? 'windows-1254' : 'utf-8').decode(bytes)];
   }
-  if (m.kind === 'image') return [ocr(f, m.language)];
   return Array.from({ length: m.pages }, (_, i) => {
     const p = String(i + 1);
-    if (m.textLayer) return run('pdftotext', ['-enc', 'UTF-8', '-f', p, '-l', p, f, '-']).stdout;
-    const base = join(tmp, `${m.file}-${p}`);
-    run('pdftoppm', ['-r', '300', '-f', p, '-l', p, '-singlefile', '-png', f, base]);
-    return ocr(`${base}.png`, m.language);
+    return run('pdftotext', ['-enc', 'UTF-8', '-f', p, '-l', p, f, '-']).stdout;
   });
 }
 
@@ -137,6 +133,7 @@ function verify() {
   let failures = 0;
   const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failures++; };
   const text = {};
+  const ocrOnly = new Set();
 
   for (const m of manifest.files) {
     const f = out(m.file);
@@ -157,14 +154,12 @@ function verify() {
       check(!utf8, `${m.file} is not valid UTF-8`);
     }
     if (m.failure) continue;
+    if (needsOcr(m)) { ocrOnly.add(m.file); console.log(`skip ${m.file} text (OCR, see extract_fixtures)`); continue; }
     const pages = text[m.file] = pagesOf(m);
     if (m.sameTextAs) check(pages[0] === readFileSync(out(m.sameTextAs), 'utf8'), `${m.file} decodes to the text of ${m.sameTextAs}`);
     for (const s of m.snippets ?? []) {
       const page = pages[s.page - 1] ?? '';
-      const ok = m.textLayer === false || m.kind === 'image'
-        ? occurrences(page, s.text) > 0 // OCR: compare folded tokens
-        : page.replace(/\s+/g, ' ').includes(s.text);
-      check(ok, `${m.file} p${s.page} contains "${s.text}"`);
+      check(page.replace(/\s+/g, ' ').includes(s.text), `${m.file} p${s.page} contains "${s.text}"`);
     }
   }
 
@@ -180,13 +175,14 @@ function verify() {
       check(hit(q.expectFile), `${label} matches the filename ${q.expectFile}`);
       continue;
     }
+    if (ocrOnly.has(q.expectFile)) { console.log(`skip ${label} (expects OCR text)`); continue; }
     const pages = text[q.expectFile];
     if (!pages) { check(false, `${label}: no text for ${q.expectFile}`); continue; }
     const counts = pages.map(p => occurrences(p, q.query, q.kind));
     const best = counts[q.expectPage - 1];
     check(best > 0 && counts.every((c, i) => i === q.expectPage - 1 || c < best),
       `${label} -> ${q.expectFile} p${q.expectPage} (occurrences per page: ${counts})`);
-    for (const f of q.alsoMatch ?? []) check((text[f] ?? []).some(hit) || hit(f), `${label} also matches ${f}`);
+    for (const f of (q.alsoMatch ?? []).filter(f => !ocrOnly.has(f))) check((text[f] ?? []).some(hit) || hit(f), `${label} also matches ${f}`);
   }
   console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');
   return failures;

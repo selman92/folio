@@ -10,6 +10,7 @@ export type Settings = { ai: AiSettings,
  */
 hideThumbnails: boolean, 
 /**
- * Tesseract language packs to try, e.g. `eng`, `tur`. At least one.
+ * OCR languages, e.g. `eng`, `tur`. At least one. Only Apple Vision (macOS) uses them;
+ * the Paddle Latin model reads every Latin-script language.
  */
 ocrLanguages: Array<string>, };

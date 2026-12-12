@@ -13,6 +13,8 @@ uuid = { version = "1", features = ["v4"] }
 sha2 = "0.11"
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_8179", "image_latest", "thread_safe"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
+# Multi-page TIFF frames; the version image already uses.
+tiff = { version = "0.11", default-features = false }
 encoding_rs = "0.8"
 unicode-normalization = "0.1"
 age = { version = "0.13", default-features = false }

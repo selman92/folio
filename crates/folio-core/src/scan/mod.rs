@@ -18,9 +18,8 @@ use crate::db::{Library, new_id, now_ms};
 use crate::error::FolioError;
 use crate::store::{self, Staged, Staging};
 use crate::{import, jobs, search};
-use worker::{MAX_IMAGE_FILE_BYTES, ScanReply, ScanRequest};
+use worker::{MAX_IMAGE_FILE_BYTES, MAX_PAGES, ScanReply, ScanRequest};
 
-const MAX_IMAGES: usize = 200;
 /// The worker reads at most 64 KiB of request.
 const MAX_REQUEST_BYTES: usize = 60 << 10;
 const MAX_REPLY_BYTES: u64 = 1 << 20;
@@ -77,8 +76,8 @@ fn inspect(lib: &Library, paths: &[String]) -> Result<Vec<Image>, FolioError> {
     if paths.is_empty() {
         return Err(FolioError::Invalid("pick at least one image".into()));
     }
-    if paths.len() > MAX_IMAGES {
-        return Err(FolioError::Invalid(format!("a scan holds at most {MAX_IMAGES} images")));
+    if paths.len() > MAX_PAGES {
+        return Err(FolioError::Invalid(format!("a scan holds at most {MAX_PAGES} pages")));
     }
     let root = fs::canonicalize(lib.root())?;
     let mut out = Vec::new();
@@ -123,9 +122,12 @@ fn assemble(lib: &Library, images: &[Image]) -> Result<Staged, FolioError> {
         if request.len() > MAX_REQUEST_BYTES {
             return Err(FolioError::Invalid("too many images (or too long paths) for one scan".into()));
         }
-        let timeout = Duration::from_secs(30 + 15 * images.len() as u64);
+        // ponytail: TIFF frames share their file's budget plus a second per MiB; have the
+        // worker report progress if huge multi-page TIFFs time out.
+        let mib = images.iter().map(|i| i.size).sum::<u64>() >> 20;
+        let timeout = Duration::from_secs(30 + 15 * images.len() as u64 + mib);
         match run_worker(&request, timeout)? {
-            ScanReply::Done { pages } if pages.len() == images.len() => {}
+            ScanReply::Done { pages } if (images.len()..=MAX_PAGES).contains(&pages.len()) => {}
             ScanReply::Done { .. } => return Err(FolioError::Internal("scan worker wrote the wrong number of pages".into())),
             ScanReply::Rejected { index, message } => {
                 let name = images.get(index).map_or("an image", |i| i.name.as_str());

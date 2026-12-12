@@ -172,6 +172,45 @@ fn non_images_and_broken_images_import_nothing() {
     assert!(store::staging_dir(lib).read_dir().map_or(true, |mut d| d.next().is_none()), "staging left behind");
 }
 
+/// A multi-page TIFF with one grey frame per `(width, height, shade)`.
+fn multi_page_tiff(frames: &[(u32, u32, u8)]) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut enc = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+    for &(w, h, shade) in frames {
+        enc.write_image::<tiff::encoder::colortype::Gray8>(w, h, &vec![shade; (w * h) as usize]).unwrap();
+    }
+    drop(enc);
+    out.into_inner()
+}
+
+#[test]
+fn every_tiff_frame_becomes_a_page_in_order() {
+    let t = Temp::new();
+    let lib = &t.lib;
+    let tif = t.dir.join("feeder.tif");
+    fs::write(&tif, multi_page_tiff(&[(400, 200, 0), (200, 400, 255), (300, 300, 128)])).unwrap();
+    let jpg = fixture("IMG_4821.jpg");
+
+    let receipt = scan::import_scan(lib, request(&[&tif, &jpg], "tiff")).unwrap();
+    let rev = revision_of(lib, &receipt.document_ids[0]);
+    extract::extract_revision(lib, &rev).unwrap();
+    let sizes = page_sizes(lib, &rev);
+    assert_eq!(sizes.len(), 4, "{sizes:?}");
+    for (i, (w, h)) in [(96.0, 48.0), (48.0, 96.0), (72.0, 72.0)].into_iter().enumerate() {
+        assert!((sizes[i].0 - w).abs() < 0.01 && (sizes[i].1 - h).abs() < 0.01, "page {}: {:?}", i + 1, sizes[i]);
+    }
+    let (top, _) = halves(&extract::render_page(lib, &rev, 2, ScaleBucket::Thumb).unwrap());
+    assert!(top > 215.0, "page 2 is the white frame, got {top}");
+
+    // Frames count against the page cap.
+    let many = t.dir.join("many.tif");
+    fs::write(&many, multi_page_tiff(&vec![(8, 8, 0); 200])).unwrap();
+    let err = scan::import_scan(lib, request(&[&many, &jpg], "too-many")).unwrap_err();
+    assert_eq!(err.class(), "invalid", "{err}");
+    assert!(err.message().contains("200"), "{err}");
+    assert_eq!(count(lib, "SELECT count(*) FROM document"), 1);
+}
+
 #[test]
 fn single_rotated_photo_is_upright() {
     let t = Temp::new();

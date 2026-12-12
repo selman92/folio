@@ -1,5 +1,6 @@
 //! Worker side of scan assembly: runs inside `folio-worker`, decodes each untrusted image
-//! within caps and writes an image-only PDF with one page per image, upright per EXIF.
+//! within caps and writes an image-only PDF with one page per image (per frame of a
+//! multi-page TIFF), upright per EXIF.
 //! JPEGs go in as they are (DCTDecode, no re-encoding); everything else is decoded and
 //! stored losslessly (FlateDecode with PNG predictors, taken from an in-memory PNG).
 //! Only one image is in memory at a time.
@@ -16,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 /// Largest image file accepted (the host checks this too).
 pub(crate) const MAX_IMAGE_FILE_BYTES: u64 = 64 << 20;
+/// Most pages in one scan, TIFF frames included.
+pub(crate) const MAX_PAGES: usize = 200;
 const MAX_DIM: u32 = 16_384;
 const MIN_DIM: u32 = 8;
 const MAX_ASPECT: u32 = 200;
@@ -61,13 +64,74 @@ fn assemble(images: &[PathBuf], out: &Path) -> R<ScanReply> {
     let mut pdf = Pdf::create(out)?;
     let mut pages = Vec::new();
     for (index, path) in images.iter().enumerate() {
-        match load(path) {
-            Ok(page) => pages.push(pdf.page(&page)?),
-            Err(message) => return Ok(ScanReply::Rejected { index, message }),
+        let rejected = |message| Ok(ScanReply::Rejected { index, message });
+        let mut bytes = match read(path) {
+            Ok(bytes) => bytes,
+            Err(message) => return rejected(message),
+        };
+        let frames = match tiff_frames(&bytes) {
+            Ok(frames) => frames,
+            Err(message) => return rejected(message),
+        };
+        for frame in 0..frames.len().max(1) {
+            if pages.len() == MAX_PAGES {
+                return rejected(format!("the scan would have more than {MAX_PAGES} pages"));
+            }
+            if let Some(&ifd) = frames.get(frame) {
+                first_ifd(&mut bytes, ifd)?;
+            }
+            match load(&bytes) {
+                Ok(page) => pages.push(pdf.page(&page)?),
+                Err(message) => return rejected(message),
+            }
         }
     }
     pdf.finish()?;
     Ok(ScanReply::Done { pages })
+}
+
+fn read(path: &Path) -> R<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(MAX_IMAGE_FILE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read: {e}"))?;
+    if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
+        return Err("image file is too large".into());
+    }
+    Ok(bytes)
+}
+
+/// Directory offsets of a TIFF's frames, in order (empty for other formats). Stops one past
+/// the page cap; the `tiff` crate rejects directory cycles.
+fn tiff_frames(bytes: &[u8]) -> R<Vec<u64>> {
+    if image::guess_format(bytes).ok() != Some(ImageFormat::Tiff) {
+        return Ok(Vec::new());
+    }
+    let mut decoder = tiff::decoder::Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut frames = Vec::new();
+    loop {
+        frames.push(decoder.ifd_pointer().ok_or("TIFF without an image")?.0);
+        if !decoder.more_images() || frames.len() > MAX_PAGES {
+            return Ok(frames);
+        }
+        decoder.next_image().map_err(|e| e.to_string())?;
+    }
+}
+
+/// Points the TIFF header at the directory `ifd`, so decoding reads that frame. All other
+/// offsets in a TIFF are absolute, so the rest of the file stays valid.
+fn first_ifd(bytes: &mut [u8], ifd: u64) -> R<()> {
+    let little = bytes.starts_with(b"II");
+    let magic = if little { u16::from_le_bytes([bytes[2], bytes[3]]) } else { u16::from_be_bytes([bytes[2], bytes[3]]) };
+    match magic {
+        42 => {
+            let ifd = u32::try_from(ifd).map_err(|e| e.to_string())?;
+            bytes[4..8].copy_from_slice(&if little { ifd.to_le_bytes() } else { ifd.to_be_bytes() });
+        }
+        43 => bytes[8..16].copy_from_slice(&if little { ifd.to_le_bytes() } else { ifd.to_be_bytes() }),
+        _ => return Err("not a TIFF header".into()),
+    }
+    Ok(())
 }
 
 /// One decoded and validated image, ready to embed.
@@ -81,16 +145,10 @@ struct Image {
     data: Vec<u8>,
 }
 
-/// Reads and fully decodes one image (so corrupt data fails here, not in a reader later).
-fn load(path: &Path) -> R<Image> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|f| f.take(MAX_IMAGE_FILE_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("cannot read: {e}"))?;
-    if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
-        return Err("image file is too large".into());
-    }
-    let mut reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+/// Fully decodes one image, or the TIFF frame its header points at (so corrupt data fails
+/// here, not in a reader later).
+fn load(bytes: &[u8]) -> R<Image> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let format = reader.format();
     if !matches!(format, Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Tiff)) {
         return Err("not a JPEG, PNG or TIFF image".into());
@@ -109,16 +167,14 @@ fn load(path: &Path) -> R<Image> {
         return Err("image is too large to decode".into());
     }
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    // ponytail: TIFF contributes its first frame only; iterate frames with the `tiff` crate
-    // if scanners hand over multi-page TIFFs.
     let img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
 
     // A baseline 8-bit grey or colour JPEG is embedded untouched; CMYK and odd ones are
     // stored from their decoded pixels instead.
     if format == Some(ImageFormat::Jpeg)
-        && let Some(components @ (1 | 3)) = jpeg_frame(&bytes)
+        && let Some(components @ (1 | 3)) = jpeg_frame(bytes)
     {
-        return Ok(Image { width, height, orientation, gray: components == 1, jpeg: true, data: bytes });
+        return Ok(Image { width, height, orientation, gray: components == 1, jpeg: true, data: bytes.to_vec() });
     }
     let gray = !img.color().has_color();
     // ponytail: alpha is dropped, not composited on white; scans rarely carry it.

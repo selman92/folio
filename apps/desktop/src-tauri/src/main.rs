@@ -38,9 +38,9 @@ fn main() {
             let path = request.uri().path().to_owned();
             commands::render_pool().submit(move || {
                 let response = match host.serve_image(&path) {
-                    Ok(png) => Response::builder()
+                    Ok((png, cacheable)) => Response::builder()
                         .header(header::CONTENT_TYPE, "image/png")
-                        .header(header::CACHE_CONTROL, "private, max-age=3600")
+                        .header(header::CACHE_CONTROL, if cacheable { "private, max-age=3600" } else { "no-store" })
                         .body(png),
                     Err(e) => Response::builder().status(host::image_status(&e)).body(Vec::new()),
                 };

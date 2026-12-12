@@ -78,16 +78,21 @@ pub fn blob_path(lib: &Library, revision_id: &str) -> Result<PathBuf, FolioError
             |r| r.get(0),
         )?)
     })?;
-    let path = blob_file(lib, &sha);
+    let path = blob_file(lib, &sha)?;
     if !path.is_file() {
         return Err(FolioError::NotFound(format!("original of revision {revision_id} is missing")));
     }
     Ok(path)
 }
 
-/// Where the bytes with this hash live (whether or not they exist).
-pub fn blob_file(lib: &Library, sha256: &str) -> PathBuf {
-    lib.root().join(BLOBS_DIR).join(&sha256[..2]).join(sha256)
+/// Where the bytes with this hash live (whether or not they exist). A stored hash is
+/// untrusted (a restored catalog is someone else's file): anything but 64 lowercase hex
+/// digits is an error, never a path.
+pub fn blob_file(lib: &Library, sha256: &str) -> Result<PathBuf, FolioError> {
+    if !is_sha256(sha256) {
+        return Err(FolioError::Invalid("a stored content hash is malformed".into()));
+    }
+    Ok(lib.root().join(BLOBS_DIR).join(&sha256[..2]).join(sha256))
 }
 
 /// Permanently deletes trashed documents with their revisions, pages, spans, artifacts,
@@ -155,8 +160,8 @@ pub fn purge_documents(lib: &Library, req: DocumentIdsRequest) -> Result<ChangeR
     })?;
 
     // Committed: the bytes are unreferenced. A failure here leaves an orphan for reconcile.
-    for sha in &dead_blobs {
-        remove_if_exists(&blob_file(lib, sha));
+    for path in dead_blobs.iter().filter_map(|sha| blob_file(lib, sha).ok()) {
+        remove_if_exists(&path);
     }
     for rel in &artifacts {
         if let Some(path) = cache_file(lib, rel) {
@@ -203,7 +208,7 @@ pub fn reconcile(lib: &Library) -> Result<(), FolioError> {
     let now = now_ms();
     lib.write(|tx| {
         for (id, sha, size, marked) in &blobs {
-            let present = fs::metadata(blob_file(lib, sha)).is_ok_and(|m| m.is_file() && m.len() == *size);
+            let present = blob_file(lib, sha).is_ok_and(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == *size));
             if present == *marked {
                 let missing_at = (!present).then_some(now);
                 tx.execute("UPDATE blob SET missing_at = ?1 WHERE id = ?2", (missing_at, id))?;
@@ -306,7 +311,7 @@ impl Staged {
 /// Moves staged bytes to their hash path atomically, or drops them when identical bytes
 /// are already there. Call with `blob_lock()` held through the catalog commit.
 pub fn place(lib: &Library, mut staged: Staged) -> Result<PathBuf, FolioError> {
-    let target = blob_file(lib, &staged.sha256);
+    let target = blob_file(lib, &staged.sha256)?;
     if fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() == staged.size) {
         return Ok(target); // dropping `staged` removes the redundant copy
     }
@@ -346,7 +351,15 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn is_sha256(name: &str) -> bool {
+/// An ID as `db::new_id(prefix)` makes them: `<prefix>_` and 1 to 64 ASCII letters or
+/// digits. Checked wherever a stored ID becomes part of a path.
+pub fn valid_id(id: &str, prefix: &str) -> bool {
+    id.strip_prefix(prefix)
+        .and_then(|r| r.strip_prefix('_'))
+        .is_some_and(|r| (1..=64).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+pub(crate) fn is_sha256(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 

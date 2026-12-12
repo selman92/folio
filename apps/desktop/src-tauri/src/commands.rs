@@ -11,7 +11,7 @@ use folio_core::error::FolioError;
 use folio_core::{catalog, import, jobs, search, settings, store, suggest, watch};
 use serde::Deserialize;
 use tauri::{AppHandle, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::host::Host;
@@ -33,7 +33,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
         cancel_import, set_processing_paused, retry_failed, list_failures, prioritize,
         get_watch_folder, set_watch_folder, export_documents, backup_now, backup_status,
-        restore_backup, get_settings, update_settings, request_suggestion,
+        restore_backup, get_settings, update_settings, enable_cli_provider, request_suggestion,
         preview_suggestion_payload, detect_cli_agents, pick_import_paths, pick_directory,
         pick_file, open_original, reveal_library_folder, open_library, save_folder,
         save_category, save_tag, save_person, save_saved_view, delete_entity,
@@ -231,6 +231,36 @@ async fn get_settings(h: H<'_>) -> R<Settings> {
 #[tauri::command]
 async fn update_settings(h: H<'_>, settings: Settings) -> R<Settings> {
     run(&h, move |h| settings::update(&h.lib(), settings)).await
+}
+
+/// Host only: the confirmation is a native dialog drawn by this process, which the webview
+/// can neither draw nor click. It names the resolved program and its exact arguments.
+#[tauri::command]
+async fn enable_cli_provider(h: H<'_>, window: WebviewWindow, req: EnableCliProviderRequest) -> R<Settings> {
+    run(&h, move |h| {
+        suggest::enable_cli_provider(&h.lib(), req, |prompt| {
+            window
+                .dialog()
+                .message(cli_confirmation(prompt))
+                .title("Run a program for suggestions?")
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom("Run this program".into(), "Cancel".into()))
+                .parent(&window)
+                .blocking_show()
+        })
+    })
+    .await
+}
+
+/// Program and arguments verbatim (core has refused control and invisible characters and
+/// bounded the length); arguments as a quoted list so none can pose as another.
+fn cli_confirmation(p: &suggest::CliPrompt) -> String {
+    format!(
+        "Folio will start this program and send it the text of every document you ask for suggestions on. \
+         Programs like this usually pass that text to a cloud AI service.\n\nProgram:\n{}\n\nArguments:\n{:?}\n\n\
+         Continue only if you recognise this program and trust it with your documents.",
+        p.program, p.args
+    )
 }
 
 #[tauri::command]

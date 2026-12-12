@@ -52,6 +52,7 @@ export function createTauriClient(): DocumentClient {
     restoreBackup: (req) => call('restore_backup', { req }),
     getSettings: () => call('get_settings'),
     updateSettings: (settings) => call('update_settings', { settings }),
+    enableCliProvider: (req) => call('enable_cli_provider', { req }),
     requestSuggestion: (documentId) => call('request_suggestion', { documentId }),
     previewSuggestionPayload: (documentId) => call('preview_suggestion_payload', { documentId }),
     detectCliAgents: () => call('detect_cli_agents'),

@@ -1374,9 +1374,11 @@ dependencies = [
  "serde_json",
  "sha2",
  "tar",
+ "tiff",
  "ts-rs",
  "unicode-normalization",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

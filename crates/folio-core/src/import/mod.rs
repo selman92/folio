@@ -384,7 +384,7 @@ fn ensure_folders(
 }
 
 /// Work queued with a new revision. Unknown formats get none: stored, findable by metadata.
-fn initial_jobs(media_type: &str) -> Vec<(JobStage, u32)> {
+pub(crate) fn initial_jobs(media_type: &str) -> Vec<(JobStage, u32)> {
     if media_type == "application/pdf" || (media_type.starts_with("image/") && media_type != "image/heic") {
         vec![(JobStage::Thumbnail, 1), (JobStage::Extract, 0)]
     } else if media_type.starts_with("text/") {

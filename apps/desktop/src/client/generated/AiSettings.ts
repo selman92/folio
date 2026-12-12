@@ -8,7 +8,8 @@ export type AiSettings = { provider: AiProvider, cliPreset: CliPreset,
  */
 cliCommand: string, 
 /**
- * When the user accepted the cloud disclosure; `cli` requires it.
+ * When the user accepted the cloud disclosure; `cli` requires it. Set only by
+ * `enableCliProvider`; `updateSettings` ignores the value sent.
  */
 disclosureAcceptedAt: number | null, 
 /**

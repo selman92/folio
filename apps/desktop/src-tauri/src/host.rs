@@ -182,18 +182,32 @@ impl Host {
     // Documents and pages
     // -----------------------------------------------------------------------------------
 
-    /// Fills the host-owned field of a record: the cover URL once page 1 has been rendered.
+    /// Fills the host-owned parts of a record: the cover URL once page 1 has been rendered
+    /// (or can be, with this session's password), and `NeedsPassword` for a password-protected
+    /// file exactly while this session holds no password for it.
     pub fn fill(&self, lib: &Library, doc: &mut DocumentRecord) -> R<()> {
-        let rendered: bool = lib.read(|c| {
+        let (rendered, locked): (bool, bool) = lib.read(|c| {
             Ok(c.query_row(
                 "SELECT EXISTS (SELECT 1 FROM artifact WHERE revision_id = ?1 AND ordinal = 1 AND kind = 'page'
-                                  AND scale = 'thumb' AND engine_version = ?2)",
-                (&doc.revision_id, extract::ENGINE_VERSION),
-                |r| r.get(0),
+                                  AND scale = 'thumb' AND engine_version = ?2),
+                        EXISTS (SELECT 1 FROM job WHERE revision_id = ?1 AND engine_version = ?3 AND error_class = ?4)",
+                (&doc.revision_id, extract::ENGINE_VERSION, extract::FLAG_ENGINE, extract::ENCRYPTED),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
         })?;
-        doc.thumbnail_url = rendered.then(|| format!("{IMAGE_BASE}/thumb/{}", doc.revision_id));
+        let unlocked = self.password(&doc.revision_id).is_some();
+        if unlocked {
+            doc.flags.retain(|f| *f != DocumentFlag::NeedsPassword);
+        } else if locked && !doc.flags.contains(&DocumentFlag::NeedsPassword) {
+            doc.flags.push(DocumentFlag::NeedsPassword);
+        }
+        doc.thumbnail_url = (rendered || unlocked).then(|| format!("{IMAGE_BASE}/thumb/{}", doc.revision_id));
         Ok(())
+    }
+
+    /// This session's password for a revision unlocked earlier.
+    fn password(&self, revision_id: &str) -> Option<String> {
+        lock(&self.passwords).get(revision_id).cloned()
     }
 
     pub fn fill_all<'a>(&self, lib: &Library, docs: impl IntoIterator<Item = &'a mut DocumentRecord>) -> R<()> {
@@ -216,7 +230,8 @@ impl Host {
             return Err(FolioError::Invalid("pages are one-based".into()));
         }
         jobs::prioritize(&lib, &req.revision_id, req.page)?;
-        let (renderable, page_count) = page_image_state(&lib, &req.revision_id)?;
+        let (image, page_count, locked) = page_image_state(&lib, &req.revision_id)?;
+        let renderable = image && (!locked || self.password(&req.revision_id).is_some());
         let scale = req.scale.clone();
         let mut view = match extract::get_page(&lib, req.clone()) {
             Ok(view) => view,
@@ -237,13 +252,16 @@ impl Host {
         Ok(view)
     }
 
-    /// Bytes for an image URL path. Anything but a well-formed page or thumbnail path of a
-    /// revision ID is `Invalid` before it reaches the core.
-    pub fn serve_image(&self, path: &str) -> R<Vec<u8>> {
+    /// PNG bytes for an image URL path, and whether the webview may cache them. Anything but
+    /// a well-formed page or thumbnail path of a revision ID is `Invalid` before it reaches
+    /// the core. Pages of a file unlocked this session render with its password, uncached.
+    pub fn serve_image(&self, path: &str) -> R<(Vec<u8>, bool)> {
         let (revision, page, scale) = parse_image_path(path).ok_or_else(|| FolioError::Invalid("malformed image path".into()))?;
-        // ponytail: render_page has no password parameter yet, so pages of an unlocked PDF
-        // do not render; pass `self.passwords[revision]` once extract offers it.
-        extract::render_page(&self.lib(), &revision, page, scale)
+        let lib = self.lib();
+        match self.password(&revision) {
+            Some(password) => extract::render_page_with_password(&lib, &revision, page, scale, &password).map(|png| (png, false)),
+            None => extract::render_page(&lib, &revision, page, scale).map(|png| (png, true)),
+        }
     }
 
     /// `unlockDocument`. A wrong password is a `NeedsPassword` error and nothing is kept; a
@@ -268,7 +286,7 @@ impl Host {
         let blob = store::blob_path(&lib, &doc.revision_id)?;
         let dir = open_copies_dir().join(new_id("o"));
         std::fs::create_dir_all(&dir)?;
-        let dest = dir.join(safe_filename(&doc.original_filename));
+        let dest = dir.join(open_name(&doc.original_filename, &doc.media_type));
         std::fs::copy(&blob, &dest)?;
         let mut perms = std::fs::metadata(&dest)?.permissions();
         perms.set_readonly(true);
@@ -295,6 +313,11 @@ impl Host {
         }
         let host = Arc::clone(self);
         threads.push(spawn("folio-watch", move || host.watch_loop()));
+        // Off the startup path: an unplugged network destination can take a while to fail.
+        let host = Arc::clone(self);
+        threads.push(spawn("folio-partials", move || {
+            let _ = folio_core::backup::remove_partials(&host.lib());
+        }));
     }
 
     /// Runs jobs until stopped, backing off while idle or paused (`claim` hands out nothing
@@ -339,9 +362,8 @@ impl Host {
     }
 
     /// Stops the workers, waiting briefly for them. A job still running is left to its
-    /// lease: the next start reconciles and requeues it.
-    // ponytail: extraction child processes are not killed here; they end when their output
-    // pipe closes with this process.
+    /// lease: the next start reconciles and requeues it. Worker processes still running die
+    /// with this process (`extract::spawn_child` puts them in a kill-on-close job object).
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -363,22 +385,25 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
 }
 
 /// Whether the revision has a page image to show (a PDF or image whose bytes are present and
-/// not locked or unreadable), and its page count once known.
-fn page_image_state(lib: &Library, revision_id: &str) -> R<(bool, Option<u32>)> {
+/// readable), its page count once known, and whether it takes a password.
+fn page_image_state(lib: &Library, revision_id: &str) -> R<(bool, Option<u32>, bool)> {
     lib.read(|c| {
         let row = c
             .query_row(
                 "SELECT b.media_type, b.missing_at IS NULL, r.page_count,
                         EXISTS (SELECT 1 FROM job WHERE revision_id = r.id AND engine_version = ?2
-                                  AND error_class IN ('needsPassword', 'previewUnavailable'))
+                                  AND error_class = 'previewUnavailable'),
+                        EXISTS (SELECT 1 FROM job WHERE revision_id = r.id AND engine_version = ?2
+                                  AND error_class IN ('needsPassword', ?3))
                  FROM revision r JOIN blob b ON b.id = r.blob_id WHERE r.id = ?1",
-                (revision_id, extract::FLAG_ENGINE),
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, bool>(3)?)),
+                (revision_id, extract::FLAG_ENGINE, extract::ENCRYPTED),
+                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get::<_, bool>(3)?, r.get(4)?)),
             )
             .optional()?;
-        let (media, present, pages, blocked) = row.ok_or_else(|| FolioError::NotFound(format!("revision {revision_id}")))?;
+        let (media, present, pages, broken, locked): (String, bool, Option<u32>, bool, bool) =
+            row.ok_or_else(|| FolioError::NotFound(format!("revision {revision_id}")))?;
         let image = matches!(media.as_str(), "application/pdf" | "image/jpeg" | "image/png" | "image/tiff");
-        Ok((image && present && !blocked, pages))
+        Ok((image && present && !broken, pages, locked))
     })
 }
 
@@ -442,6 +467,37 @@ pub fn clear_open_copies() {
         }
     }
     walk(&open_copies_dir());
+}
+
+/// The copy's name for the shell to open: the original name, but with an extension that
+/// matches the sniffed bytes. The stored name is untrusted (a restored catalog can say
+/// `invoice.pdf.bat`), and the extension decides which program the shell starts.
+fn open_name(name: &str, media_type: &str) -> String {
+    let allowed: &[&str] = match media_type {
+        "application/pdf" => &["pdf"],
+        "image/jpeg" => &["jpg", "jpeg"],
+        "image/png" => &["png"],
+        "image/tiff" => &["tif", "tiff"],
+        "image/heic" => &["heic", "heif"],
+        "text/markdown" => &["md", "markdown"],
+        "text/plain" => &["txt", "csv", "log"],
+        m if m.ends_with(".document") => &["docx"],
+        m if m.ends_with(".sheet") => &["xlsx"],
+        m if m.ends_with(".presentation") => &["pptx"],
+        "application/zip" => &["zip"],
+        _ => &["bin"],
+    };
+    let name = safe_filename(name);
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+    if allowed.contains(&ext.to_lowercase().as_str()) {
+        return name;
+    }
+    let stem = if ext.is_empty() { &name } else { stem };
+    // Device names (`CON`, `NUL.txt`, …) are not files on Windows.
+    let device = stem.split('.').next().unwrap_or_default().to_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT")));
+    format!("{}{stem}.{}", if reserved { "_" } else { "" }, allowed[0])
 }
 
 /// The last path component of `name`, with characters Windows forbids replaced.
@@ -603,6 +659,68 @@ mod tests {
     }
 
     #[test]
+    fn unlocked_pdf_renders_for_this_session_only() {
+        let (h, tmp) = host();
+        let file = fixture("statement_locked.pdf");
+        h.grant([file.clone()]);
+        let receipt = h
+            .import_batch(ImportBatchRequest {
+                paths: vec![s(&file)],
+                keep_subfolders: false,
+                target_folder_id: None,
+                on_duplicate: DuplicatePolicy::Skip,
+                idempotency_key: "k".into(),
+            })
+            .unwrap();
+        let lib = h.lib();
+        while jobs::run_next(&lib).unwrap() {}
+        let doc_id = receipt.document_ids[0].clone();
+        let rev = catalog::get_document(&lib, &doc_id).unwrap().revision_id;
+        let page1 = || GetPageRequest { revision_id: rev.clone(), page: 1, scale: ScaleBucket::X1, highlight: None };
+        let thumb = format!("/thumb/{rev}");
+        let page_path = format!("/page/{rev}/1/x1");
+        let png = |r: R<(Vec<u8>, bool)>| r.unwrap().0.starts_with(b"\x89PNG");
+        let cached_pngs = || {
+            std::fs::read_dir(lib.root().join("cache/pages").join(&rev))
+                .map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count())
+                .unwrap_or(0)
+        };
+
+        // Locked: no image anywhere.
+        assert!(h.get_page(page1()).map_or(true, |v| v.image_url.is_none()));
+        assert!(matches!(h.serve_image(&thumb), Err(FolioError::NeedsPassword(_))));
+        // Wrong password: an error, nothing cached.
+        assert!(matches!(h.unlock(UnlockRequest { document_id: doc_id.clone(), password: "nope".into() }), Err(FolioError::NeedsPassword(_))));
+        assert!(h.serve_image(&page_path).is_err());
+        assert_eq!(cached_pngs(), 0);
+
+        // Right password: page 1 and the cover render, served uncacheable, and nothing lands on disk.
+        let doc = h.unlock(UnlockRequest { document_id: doc_id.clone(), password: "folio-test".into() }).unwrap();
+        assert!(!doc.flags.contains(&DocumentFlag::NeedsPassword));
+        assert_eq!(doc.thumbnail_url.as_deref(), Some(format!("{IMAGE_BASE}{thumb}").as_str()));
+        assert!(h.get_page(page1()).unwrap().image_url.is_some_and(|u| u.ends_with(&page_path)));
+        assert!(png(h.serve_image(&page_path)));
+        assert!(png(h.serve_image(&thumb)));
+        assert!(!h.serve_image(&thumb).unwrap().1, "never cached by the webview");
+        assert_eq!(cached_pngs(), 0, "no page image of a locked file outlives the session");
+        let thumb_job: String = lib
+            .read(|c| Ok(c.query_row("SELECT state FROM job WHERE revision_id = ?1 AND stage = 'thumbnail'", [&rev], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(thumb_job, "done");
+        h.shutdown();
+
+        // A new session: locked again.
+        let h2 = Host::open(&tmp.0.join("library"), Arc::new(|_| {}), None).unwrap();
+        let lib2 = h2.lib();
+        let mut doc = catalog::get_document(&lib2, &doc_id).unwrap();
+        h2.fill(&lib2, &mut doc).unwrap();
+        assert!(doc.flags.contains(&DocumentFlag::NeedsPassword), "{:?}", doc.flags);
+        assert!(doc.thumbnail_url.is_none());
+        assert!(h2.get_page(page1()).unwrap().image_url.is_none(), "text stays, the image does not");
+        assert!(matches!(h2.serve_image(&page_path), Err(FolioError::NeedsPassword(_))));
+    }
+
+    #[test]
     fn open_original_hands_out_a_read_only_copy() {
         let (h, _tmp) = host();
         let file = fixture("notes.md");
@@ -623,5 +741,14 @@ mod tests {
         assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&file).unwrap());
         assert_eq!(safe_filename("..\\a:b?.pdf"), "a_b_.pdf");
         assert_eq!(safe_filename("con. "), "con");
+        // The shell picks the program by extension: it must match the sniffed bytes.
+        assert_eq!(open_name("invoice.pdf.bat", "text/plain"), "invoice.pdf.txt");
+        assert_eq!(open_name("evil.lnk", "application/pdf"), "evil.pdf");
+        assert_eq!(open_name("scan.PDF", "application/pdf"), "scan.PDF");
+        assert_eq!(open_name("README", "text/plain"), "README.txt");
+        assert_eq!(open_name("NUL.exe", "application/octet-stream"), "_NUL.bin");
+        // Startup removes copies left by an earlier run.
+        clear_open_copies();
+        assert!(!copy.exists() && !copy.parent().unwrap().exists());
     }
 }

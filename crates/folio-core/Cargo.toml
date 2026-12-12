@@ -13,11 +13,17 @@ uuid = { version = "1", features = ["v4"] }
 sha2 = "0.11"
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_8179", "image_latest", "thread_safe"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
+# Multi-page TIFF frames; the version `image` already uses.
+tiff = { version = "0.11", default-features = false }
 encoding_rs = "0.8"
 unicode-normalization = "0.1"
 age = { version = "0.13", default-features = false }
 tar = { version = "0.4", default-features = false }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+
+[target.'cfg(windows)'.dependencies]
+# Already in the tree; job objects for extraction workers, change times for the watch folder.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

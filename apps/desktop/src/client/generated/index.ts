@@ -22,6 +22,7 @@ export type { DocumentPage } from './DocumentPage';
 export type { DocumentRecord } from './DocumentRecord';
 export type { DuplicateItem } from './DuplicateItem';
 export type { DuplicatePolicy } from './DuplicatePolicy';
+export type { EnableCliProviderRequest } from './EnableCliProviderRequest';
 export type { Evidence } from './Evidence';
 export type { ExportConflict } from './ExportConflict';
 export type { ExportReceipt } from './ExportReceipt';

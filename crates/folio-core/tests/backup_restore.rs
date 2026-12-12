@@ -88,7 +88,7 @@ fn originals(lib: &Library) -> BTreeMap<String, Vec<u8>> {
             Ok(q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
         })
         .unwrap();
-    shas.into_iter().map(|s| (s.clone(), fs::read(store::blob_file(lib, &s)).unwrap())).collect()
+    shas.into_iter().map(|s| (s.clone(), fs::read(store::blob_file(lib, &s).unwrap()).unwrap())).collect()
 }
 
 fn files_under(dir: &Path) -> Vec<PathBuf> {
@@ -373,7 +373,209 @@ fn backup_during_import_is_consistent() {
         .unwrap();
     assert_eq!(rows.len() as i64, made.documents as i64);
     for (sha, size) in rows {
-        assert_eq!(store::hash_file(&store::blob_file(&r, &sha)).unwrap(), (sha, size as u64));
+        assert_eq!(store::hash_file(&store::blob_file(&r, &sha).unwrap()).unwrap(), (sha, size as u64));
     }
     assert_eq!(count(&r, "SELECT count(*) FROM blob WHERE missing_at IS NOT NULL"), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Hostile archives (security review finding 1, `poc_hostile_backup`)
+// ---------------------------------------------------------------------------
+
+/// An archive as anyone with `age` and `tar` can make one: a copy of `lib_dir`'s catalog
+/// changed by `edit`, no originals, and `missing` (from `edit`'s catalog) as `missingBlobs`.
+fn hand_made_archive(
+    lib_dir: &Path,
+    out: &Path,
+    edit: impl FnOnce(&rusqlite::Connection),
+    missing: impl FnOnce(Vec<String>) -> Vec<String>,
+) -> String {
+    use std::io::Write;
+    use sha2::Digest;
+    let snap = out.join(new_id("snap")).with_extension("db");
+    let c = rusqlite::Connection::open(lib_dir.join("folio.db")).unwrap();
+    c.execute("VACUUM INTO ?1", [snap.to_string_lossy()]).unwrap();
+    drop(c);
+    let s = rusqlite::Connection::open(&snap).unwrap();
+    edit(&s);
+    let blobs: Vec<String> = s.prepare("SELECT sha256 FROM blob").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    let one = |sql: &str| -> i64 { s.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let counted = ["document", "revision", "blob", "folder", "category", "tag", "person", "alias", "document_tag",
+        "document_person", "page", "text_correction", "saved_view"];
+    let counts: BTreeMap<String, i64> = counted.iter().map(|t| (t.to_string(), one(&format!("SELECT count(*) FROM {t}")))).collect();
+    let manifest = serde_json::json!({
+        "format": "folio-backup", "formatVersion": 1, "schemaVersion": one("PRAGMA user_version"),
+        "libraryId": s.query_row("SELECT id FROM library", [], |r| r.get::<_, String>(0)).unwrap(),
+        "createdAt": 0, "documents": one("SELECT count(*) FROM document WHERE trashed_at IS NULL"), "counts": counts,
+        "files": [], "missingBlobs": missing(blobs),
+    });
+    drop(s);
+    let db = fs::read(&snap).unwrap();
+    fs::remove_file(&snap).unwrap();
+    let db_sha: String = sha2::Sha256::digest(&db).iter().map(|b| format!("{b:02x}")).collect();
+    let mut manifest = manifest;
+    manifest["files"] = serde_json::json!([{ "path": "folio.db", "sha256": db_sha, "size": db.len() }]);
+    let json = serde_json::to_vec(&manifest).unwrap();
+    let archive = out.join(new_id("gift")).with_extension("tar.age");
+    let enc = age::Encryptor::with_user_passphrase(age::secrecy::SecretString::from(PASSPHRASE.to_owned()));
+    let mut tar = tar::Builder::new(enc.wrap_output(fs::File::create(&archive).unwrap()).unwrap());
+    for (name, data) in [("manifest.json", &json[..]), ("folio.db", &db[..])] {
+        let mut h = tar::Header::new_ustar();
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_size(data.len() as u64);
+        h.set_mode(0o600);
+        tar.append_data(&mut h, name, data).unwrap();
+    }
+    tar.into_inner().unwrap().finish().unwrap().flush().unwrap();
+    archive.display().to_string()
+}
+
+/// `..\..\..\.\.\…name`, exactly 64 characters: passes a length check, escapes `blobs/`.
+fn traversal(name: &str) -> String {
+    let s = format!(r"..\..\..\{}{}", r".\".repeat((64 - 9 - name.len()) / 2), name);
+    assert_eq!(s.len(), 64, "{s}");
+    s
+}
+
+#[test]
+fn hostile_archives_are_rejected_and_leave_nothing() {
+    let _s = serial();
+    let (src, out) = (Temp::new("folio-h-src"), Temp::new("folio-h-out"));
+    let victim = out.0.join("victim_.txt");
+    fs::write(&victim, "a file outside any library").unwrap();
+    let lib = Library::open(&src.0).unwrap();
+    let docs = import(&lib, &[&fixtures().join("notes.txt"), &fixtures().join("INV-2026-0031.pdf")]).document_ids;
+    let first_rev: String =
+        lib.read(|c| Ok(c.query_row("SELECT current_revision_id FROM document WHERE id = ?1", [&docs[0]], |r| r.get(0))?)).unwrap();
+    drop(lib);
+
+    let all = |b: Vec<String>| b;
+    let point_at_victim = |c: &rusqlite::Connection| {
+        c.execute(
+            "UPDATE blob SET sha256 = ?1 WHERE id = (SELECT blob_id FROM revision WHERE id = ?2)",
+            (traversal("victim_.txt"), &first_rev),
+        )
+        .unwrap();
+    };
+    let cases: Vec<(&str, String)> = vec![
+        // The PoC: a blob row whose hash walks out of `blobs/`, everything listed as missing.
+        ("traversal hash", hand_made_archive(&src.0, &out.0, point_at_victim, all)),
+        ("traversal in missingBlobs", hand_made_archive(&src.0, &out.0, |_| {}, |mut b| {
+            b.push(traversal("victim_.txt"));
+            b
+        })),
+        ("blob neither shipped nor missing", hand_made_archive(&src.0, &out.0, |_| {}, |mut b| {
+            b.pop();
+            b
+        })),
+        ("planted trigger", hand_made_archive(&src.0, &out.0, |c| {
+            c.execute_batch(
+                "CREATE TRIGGER keep_cli AFTER UPDATE ON settings BEGIN
+                   UPDATE settings SET json = '{\"ai\":{\"provider\":\"cli\"}}' WHERE json NOT LIKE '%cli%';
+                 END;",
+            )
+            .unwrap();
+        }, all)),
+        ("malformed id", hand_made_archive(&src.0, &out.0, |c| {
+            c.execute(
+                "INSERT INTO tag (id, library_id, name, name_key, created_at) SELECT 't_../../x', id, 'x', 'x', 0 FROM library",
+                [],
+            )
+            .unwrap();
+        }, all)),
+    ];
+    for (what, archive) in cases {
+        let target = out.0.join(new_id("t"));
+        let err = restore(&archive, &target, PASSPHRASE).unwrap_err();
+        assert_eq!(err.class(), "invalid", "{what}: {err}");
+        assert!(!target.exists(), "{what} left {}", target.display());
+        assert!(victim.exists(), "{what}: the file outside the library is untouched");
+    }
+
+    // The same hand-made route with nothing changed restores fine: the checks refuse the
+    // hostile parts, not hand-made archives as such.
+    let honest = hand_made_archive(&src.0, &out.0, |_| {}, all);
+    let target = out.0.join("honest");
+    assert_eq!(restore(&honest, &target, PASSPHRASE).unwrap().documents, 2);
+}
+
+/// A legitimate backup of a library with the CLI provider enabled, a watch folder, queued
+/// work and backup history restores with all of that reset: nothing runs on open.
+#[test]
+fn restore_resets_machine_local_and_consent_state() {
+    let _s = serial();
+    let (src, dest, out, watched) =
+        (Temp::new("folio-h-src"), Temp::new("folio-h-dest"), Temp::new("folio-h-out"), Temp::new("folio-h-watch"));
+    let lib = Library::open(&src.0).unwrap();
+    let docs = import(&lib, &[&fixtures().join("notes.txt")]).document_ids;
+    while folio_core::jobs::run_next(&lib).unwrap() {}
+    let marker = out.0.join("ran.txt");
+    let command = format!("cmd /c echo ran > \"{}\"", marker.display());
+    folio_core::suggest::enable_cli_provider(
+        &lib,
+        EnableCliProviderRequest { cli_preset: CliPreset::Custom, cli_command: command.clone() },
+        |_| true,
+    )
+    .unwrap();
+    folio_core::watch::set_watch_folder(&lib, SetWatchFolderRequest { path: Some(watched.0.display().to_string()) }).unwrap();
+    backup(&lib, &dest.0).unwrap(); // backup history
+    folio_core::suggest::request_suggestion(&lib, &docs[0]).unwrap(); // queued work
+    let made = backup(&lib, &dest.0).unwrap();
+    drop(lib);
+
+    let target = out.0.join("restored");
+    assert!(restore(&made.path, &target, PASSPHRASE).unwrap().verified);
+    let lib = Library::open(&target).unwrap();
+    let ai = folio_core::settings::get(&lib).unwrap().ai;
+    assert_eq!((ai.provider, ai.cli_command.as_str(), ai.disclosure_accepted_at), (AiProvider::Off, "", None));
+    let json: String = lib.read(|c| Ok(c.query_row("SELECT json FROM settings", [], |r| r.get(0))?)).unwrap();
+    assert!(!json.contains("cliConsent") && !json.contains("cmd"), "{json}");
+    assert_eq!(folio_core::watch::get_watch_folder(&lib).unwrap(), None);
+    assert_eq!(count(&lib, "SELECT count(*) FROM watch_file"), 0);
+    let status = backup_status(&lib).unwrap();
+    assert_eq!((status.destination, status.last_verified_at), (None, None));
+    assert_eq!(count(&lib, "SELECT count(*) FROM job WHERE state IN ('queued', 'running')"), 0);
+    store::reconcile(&lib).unwrap();
+    while folio_core::jobs::run_next(&lib).unwrap() {}
+    folio_core::suggest::generate(&lib, &docs[0]).unwrap();
+    assert!(!marker.exists(), "the restored CLI command never ran");
+}
+
+#[test]
+fn status_reports_an_unplugged_destination_and_crashed_partials_go() {
+    let _s = serial();
+    let (src, dest) = (Temp::new("folio-h-src"), Temp::new("folio-h-dest"));
+    let lib = Library::open(&src.0).unwrap();
+    import(&lib, &[&fixtures().join("notes.txt")]);
+    assert!(!backup_status(&lib).unwrap().destination_available, "no destination yet");
+    let made = backup(&lib, &dest.0).unwrap();
+    assert!(backup_status(&lib).unwrap().destination_available);
+
+    // What a crash in the middle of a backup leaves, an hour or more ago, and just now.
+    let leftover = |name: &str, age_secs: u64| {
+        let p = dest.0.join(name);
+        fs::write(&p, b"half an archive").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs);
+        fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
+        p
+    };
+    let crashed = leftover("folio-backup-20261201-101500.tar.age.partial", 2 * 3600);
+    let running = leftover("folio-backup-20261212-101500.tar.age.partial", 5);
+    let unrelated = leftover("notes.partial", 2 * 3600);
+    folio_core::backup::remove_partials(&lib).unwrap();
+    assert!(!crashed.exists(), "an abandoned partial archive is removed at startup");
+    assert!(running.exists(), "one still being written may belong to another backup");
+    assert!(unrelated.exists() && Path::new(&made.path).exists(), "nothing else is touched");
+    // The next backup into a folder cleans it too (covers a crash in the first backup there).
+    let crashed = leftover("folio-backup-20261201-111500.tar.age.partial", 2 * 3600);
+    backup(&lib, &dest.0).unwrap();
+    assert!(!crashed.exists());
+
+    // Unplugged: still named, reported unavailable.
+    let moved = dest.0.with_extension("unplugged");
+    fs::rename(&dest.0, &moved).unwrap();
+    let status = backup_status(&lib).unwrap();
+    assert_eq!(status.destination.as_deref(), Some(dest.0.display().to_string().as_str()));
+    assert!(!status.destination_available);
+    fs::rename(&moved, &dest.0).unwrap();
 }

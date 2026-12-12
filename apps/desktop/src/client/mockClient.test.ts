@@ -174,5 +174,7 @@ describe('mock client', () => {
     await expect(c.updateSettings({ ...on, ai: { ...on.ai, cliCommand: 'other' } })).rejects.toMatchObject({ class: 'invalid' });
     await expect(c.updateSettings({ ...on, ai: { ...on.ai, disclosureAcceptedAt: 2 } })).rejects.toMatchObject({ class: 'invalid' });
     await expect(c.enableCliProvider({ cliPreset: 'custom', cliCommand: ' ' })).rejects.toMatchObject({ class: 'invalid' });
+    // Turning it off drops the acceptance, as the core does.
+    expect((await c.updateSettings({ ...on, ai: { ...on.ai, provider: 'rules' } })).ai.disclosureAcceptedAt).toBeNull();
   });
 });

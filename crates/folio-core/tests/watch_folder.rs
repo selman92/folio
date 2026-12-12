@@ -106,6 +106,28 @@ fn stable_files_are_imported_exactly_once() {
 }
 
 #[test]
+fn replaced_content_with_the_same_size_and_time_is_imported_again() {
+    let s = Scratch::new();
+    let scans = s.0.join("scans");
+    fs::create_dir_all(&scans).unwrap();
+    let lib = Library::open(s.0.join("library")).unwrap();
+    set(&lib, &scans).unwrap();
+    let file = scans.join("note.txt");
+    fs::write(&file, b"first version of the note").unwrap();
+    let ticks = |lib: &Library| (0..3).map(|_| watch::tick(lib).unwrap()).sum::<u32>();
+    assert_eq!(ticks(&lib), 1);
+
+    // Same length, then the modification time put back (as a timestamp-preserving copy does).
+    let mtime = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(&file, b"other version of the note").unwrap();
+    fs::File::options().write(true).open(&file).unwrap().set_modified(mtime).unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), mtime);
+    assert_eq!(ticks(&lib), 1, "the new content was not imported");
+    assert_eq!(count(&lib, "SELECT count(*) FROM document"), 2);
+    assert_eq!(ticks(&lib), 0, "imported twice");
+}
+
+#[test]
 fn library_and_links_are_refused() {
     let s = Scratch::new();
     let lib_dir = s.0.join("library");

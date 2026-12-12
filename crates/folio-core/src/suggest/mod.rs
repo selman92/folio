@@ -19,7 +19,8 @@ use sha2::{Digest, Sha256};
 
 use crate::contract::{
     AiProvider, AiSettings, CliAgentInfo, CliPreset, DateSource, DatePrecision, DocDate, DocumentChange,
-    DocumentRecord, Evidence, FieldKey, JobStage, PersonLink, Rect, SuggestedField, SuggestionPayloadPreview,
+    DocumentRecord, EnableCliProviderRequest, Evidence, FieldKey, JobStage, PersonLink, Rect, Settings, SuggestedField,
+    SuggestionPayloadPreview,
 };
 use crate::db::{Library, new_id, now_ms};
 use crate::error::FolioError;
@@ -58,8 +59,12 @@ pub fn generate(lib: &Library, document_id: &str) -> Result<(), FolioError> {
     }
     let Some(ctx) = load(lib, document_id, &ai)? else { return Ok(()) };
     let payload = payload(&ctx);
-    // Never spawned unless enabled, disclosed and not excluded (`cli_allowed`).
-    let call = if cli_allowed(&ai, &ctx) { cli::call(&ai) } else { None };
+    // Never spawned unless enabled, disclosed and not excluded (`cli_allowed`), and the user
+    // confirmed exactly this program and these arguments (`enable_cli_provider`).
+    let consent = settings::cli_consent(lib)?;
+    let call = if cli_allowed(&ai, &ctx) { cli::call(&ai) } else { None }.filter(|c| {
+        consent.as_deref() == Some(settings::consent_hash(&ai.cli_preset, &ai.cli_command, &c.argv).as_str())
+    });
     let config = call.as_ref().map_or_else(|| "rules".to_owned(), |c| c.config.clone());
     let hash: String =
         Sha256::digest(format!("{config}\n{}\n{payload}", ctx.doc.version)).iter().map(|b| format!("{b:02x}")).collect();
@@ -86,6 +91,65 @@ pub fn generate(lib: &Library, document_id: &str) -> Result<(), FolioError> {
         Some((_, Err(_))) | None => ("rules".to_owned(), validate(rules::propose(lib, &ctx)?, &ctx).unwrap_or_default()),
     };
     store(lib, &ctx, &ai, &provider, &hash, proposal)
+}
+
+/// What the host's confirmation dialog shows before the CLI provider is enabled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CliPrompt {
+    /// The resolved executable path.
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+/// Longest command template, and longest resolved program path, accepted.
+const MAX_COMMAND_CHARS: usize = 1000;
+
+/// `enableCliProvider`: resolves the command, has `confirm` (the host's native dialog, never
+/// the webview) show the exact program and arguments, and only on yes stores the provider as
+/// enabled with consent for exactly that command. No → `Conflict`.
+pub fn enable_cli_provider(
+    lib: &Library,
+    req: EnableCliProviderRequest,
+    confirm: impl FnOnce(&CliPrompt) -> bool,
+) -> Result<Settings, FolioError> {
+    let EnableCliProviderRequest { cli_preset, cli_command } = req;
+    if cli_command.chars().count() > MAX_COMMAND_CHARS || cli_command.chars().any(hidden) {
+        return Err(FolioError::Invalid("the command is too long or holds control or invisible characters".into()));
+    }
+    let ai = AiSettings {
+        provider: AiProvider::Cli,
+        cli_preset: cli_preset.clone(),
+        cli_command: cli_command.clone(),
+        ..AiSettings::default()
+    };
+    if cli_preset == CliPreset::Custom && cli_command.trim().is_empty() {
+        return Err(FolioError::Invalid("a custom CLI provider needs a command".into()));
+    }
+    if cli_preset == CliPreset::Custom && cli::batch_file(&cli_command) {
+        return Err(FolioError::Invalid(
+            "a custom command cannot be a .cmd or .bat script (Windows runs those through cmd.exe); name the program it starts"
+                .into(),
+        ));
+    }
+    let call = cli::call(&ai).ok_or_else(|| FolioError::NotFound("the CLI program was not found".into()))?;
+    let (program, args) = call.argv.split_first().expect("a call has a program");
+    if program.chars().count() > MAX_COMMAND_CHARS || call.argv.iter().any(|a| a.chars().any(hidden)) {
+        return Err(FolioError::Invalid("the resolved program path is too long or holds invisible characters".into()));
+    }
+    if !confirm(&CliPrompt { program: program.clone(), args: args.to_vec() }) {
+        return Err(FolioError::Conflict("the CLI provider was not enabled: the confirmation was declined".into()));
+    }
+    settings::accept_cli(lib, cli_preset.clone(), &cli_command, &settings::consent_hash(&cli_preset, &cli_command, &call.argv))
+}
+
+/// Characters that could make the confirmation read differently from what runs: controls
+/// (newlines included), bidi overrides and invisible format characters.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{FEFF}')
+        || ('\u{200B}'..='\u{200F}').contains(&c)
+        || ('\u{202A}'..='\u{202E}').contains(&c)
+        || ('\u{2060}'..='\u{2069}').contains(&c)
 }
 
 /// `previewSuggestionPayload`: exactly the bytes the CLI adapter would send for this document,

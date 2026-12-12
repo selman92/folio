@@ -8,7 +8,6 @@ pub(crate) mod worker;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -18,9 +17,8 @@ use crate::db::{Library, new_id, now_ms};
 use crate::error::FolioError;
 use crate::store::{self, Staged, Staging};
 use crate::{import, jobs, search};
-use worker::{MAX_IMAGE_FILE_BYTES, ScanReply, ScanRequest};
+use worker::{MAX_IMAGE_FILE_BYTES, MAX_PAGES, ScanReply, ScanRequest};
 
-const MAX_IMAGES: usize = 200;
 /// The worker reads at most 64 KiB of request.
 const MAX_REQUEST_BYTES: usize = 60 << 10;
 const MAX_REPLY_BYTES: u64 = 1 << 20;
@@ -77,8 +75,8 @@ fn inspect(lib: &Library, paths: &[String]) -> Result<Vec<Image>, FolioError> {
     if paths.is_empty() {
         return Err(FolioError::Invalid("pick at least one image".into()));
     }
-    if paths.len() > MAX_IMAGES {
-        return Err(FolioError::Invalid(format!("a scan holds at most {MAX_IMAGES} images")));
+    if paths.len() > MAX_PAGES {
+        return Err(FolioError::Invalid(format!("a scan holds at most {MAX_PAGES} pages")));
     }
     let root = fs::canonicalize(lib.root())?;
     let mut out = Vec::new();
@@ -123,9 +121,12 @@ fn assemble(lib: &Library, images: &[Image]) -> Result<Staged, FolioError> {
         if request.len() > MAX_REQUEST_BYTES {
             return Err(FolioError::Invalid("too many images (or too long paths) for one scan".into()));
         }
-        let timeout = Duration::from_secs(30 + 15 * images.len() as u64);
+        // ponytail: TIFF frames share their file's budget plus a second per MiB; have the
+        // worker report progress if huge multi-page TIFFs time out.
+        let mib = images.iter().map(|i| i.size).sum::<u64>() >> 20;
+        let timeout = Duration::from_secs(30 + 15 * images.len() as u64 + mib);
         match run_worker(&request, timeout)? {
-            ScanReply::Done { pages } if pages.len() == images.len() => {}
+            ScanReply::Done { pages } if (images.len()..=MAX_PAGES).contains(&pages.len()) => {}
             ScanReply::Done { .. } => return Err(FolioError::Internal("scan worker wrote the wrong number of pages".into())),
             ScanReply::Rejected { index, message } => {
                 let name = images.get(index).map_or("an image", |i| i.name.as_str());
@@ -158,11 +159,7 @@ fn assemble(lib: &Library, images: &[Image]) -> Result<Staged, FolioError> {
 /// Runs `folio-worker` with one scan request and returns its reply. A crash, hang or
 /// malformed reply is an `Internal` error; the worker is killed on timeout.
 fn run_worker(request: &[u8], timeout: Duration) -> Result<ScanReply, FolioError> {
-    let mut child = Command::new(worker_exe()?)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut child = crate::extract::spawn_child(&mut crate::extract::worker_command()?)
         .map_err(|e| FolioError::Internal(format!("cannot start scan worker: {e}")))?;
     let stdout = child.stdout.take().expect("piped");
     let reader = std::thread::spawn(move || {
@@ -192,21 +189,6 @@ fn run_worker(request: &[u8], timeout: Duration) -> Result<ScanReply, FolioError
     serde_json::from_slice(out.trim_ascii()).map_err(|e| FolioError::Internal(format!("scan worker sent malformed output: {e}")))
 }
 
-/// `folio-worker`: `FOLIO_WORKER`, else next to the running executable or one directory up
-/// (where `cargo test` puts it). Same lookup as `extract`, which keeps its own private.
-fn worker_exe() -> Result<PathBuf, FolioError> {
-    if let Some(p) = std::env::var_os("FOLIO_WORKER") {
-        return Ok(p.into());
-    }
-    let name = format!("folio-worker{}", std::env::consts::EXE_SUFFIX);
-    let exe = std::env::current_exe()?;
-    exe.ancestors()
-        .skip(1)
-        .take(2)
-        .map(|d| d.join(&name))
-        .find(|p| p.is_file())
-        .ok_or_else(|| FolioError::Internal("folio-worker not found next to the executable".into()))
-}
 
 fn stored_receipt(c: &Connection, lib_id: &str, key: &str) -> Result<Option<ImportBatchReceipt>, FolioError> {
     let json: Option<Option<String>> = c

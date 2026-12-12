@@ -198,7 +198,7 @@ fn copy_original(
     on_conflict: ExportConflict,
     used: &mut HashSet<String>,
 ) -> Result<(Option<String>, Status), FolioError> {
-    let mut src = match File::open(store::blob_file(lib, sha256)) {
+    let mut src = match File::open(store::blob_file(lib, sha256)?) {
         Ok(f) => Hashing::new(f),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, Status::OriginalMissing)),
         Err(e) => return Err(e.into()),

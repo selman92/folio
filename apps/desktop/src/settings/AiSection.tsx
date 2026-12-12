@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
   emptyFilters, queryKeys, useClient, useSettings, useSidebar,
-  type AiProvider, type AiSettings, type CliPreset, type CliProviderClient, type Settings,
+  type AiProvider, type AiSettings, type CliPreset, type Settings,
 } from '../client';
 import { Button, Chip, OptionMenu, type MenuOption } from '../ui';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
@@ -132,7 +132,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
    */
   const enable = async () => {
     try {
-      const stored = await (client as CliProviderClient).enableCliProvider({
+      const stored = await client.enableCliProvider({
         cliPreset: preset,
         cliCommand: preset === 'custom' ? command.trim() : ai.cliCommand,
       });

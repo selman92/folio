@@ -5,8 +5,10 @@
 //! the Inbox) once two ticks in a row see the same size and modification time and no other
 //! process holds it open for writing. The ledger (`watch_file`) remembers the version
 //! handled, so a file is imported once across restarts and again only when its size or time
-//! changes; unchanged bytes then count as a duplicate, not a new document. Files in the
-//! watched folder are only ever read.
+//! changes; unchanged bytes then count as a duplicate, not a new document. "Time" includes
+//! the file system's change time (NTFS ChangeTime, Unix ctime), which a copy that preserves
+//! the modification time cannot set back, so new content of the same size and modification
+//! time is still seen. Files in the watched folder are only ever read.
 // ponytail: polling with std, top-level files only; OS change notifications if latency
 // matters, and recursion if scanners write into dated subfolders.
 
@@ -117,7 +119,7 @@ pub fn tick(lib: &Library) -> Result<u32, FolioError> {
             continue; // folders, links, hidden and partial files
         }
         present.insert(name.clone());
-        let now = (meta.len() as i64, modified_ms(&meta));
+        let now = (meta.len() as i64, changed_ms(&path, &meta));
         let entry = ledger.get(&name);
         if entry.is_some_and(|e| e.done == Some(now)) {
             continue; // this version is handled
@@ -204,8 +206,41 @@ fn is_plain_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
 }
 
-fn modified_ms(meta: &Metadata) -> i64 {
-    meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
+/// The later of the modification time and the file system's change time, in ms. Stored as
+/// the ledger's `*_modified`.
+fn changed_ms(path: &Path, meta: &Metadata) -> i64 {
+    let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+    modified.max(change_time_ms(path, meta).unwrap_or(0))
+}
+
+/// NTFS ChangeTime, read through a handle opened for attributes only (no content access, no
+/// sharing conflict with a writer). `None` where unavailable (FAT reports none).
+#[cfg(windows)]
+fn change_time_ms(path: &Path, _meta: &Metadata) -> Option<i64> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileBasicInfo,
+        GetFileInformationByHandleEx,
+    };
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(path)
+        .ok()?;
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: a live handle, and a buffer of exactly the size passed.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(file.as_raw_handle(), FileBasicInfo, (&raw mut info).cast(), size_of::<FILE_BASIC_INFO>() as u32)
+    };
+    // 100 ns ticks since 1601 to ms since 1970.
+    (ok != 0 && info.ChangeTime > 0).then(|| (info.ChangeTime - 116_444_736_000_000_000) / 10_000)
+}
+
+#[cfg(unix)]
+fn change_time_ms(_path: &Path, meta: &Metadata) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.ctime() * 1000 + meta.ctime_nsec() / 1_000_000)
 }
 
 /// Hidden, system and Office lock files, and names used for downloads in progress.

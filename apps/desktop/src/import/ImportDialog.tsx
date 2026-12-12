@@ -6,33 +6,10 @@ import {
   type DuplicatePolicy, type Folder, type FolioError, type ImportPreview, type SkipReason,
 } from '../client';
 import { Button, Checkbox, Dialog, Icon, OptionMenu, formatBytes } from '../ui';
-import { closeFlow, pickAndPreview, toast, useImport, type Flow } from './actions';
+import { closeFlow, toast, useImport, type Flow } from './actions';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
-
-/** Add files: files or a folder. Drops skip this step. */
-export function ChooseDialog({ flow }: { flow: Extract<Flow, { step: 'choose' }> }) {
-  return (
-    <Dialog title="Add to your library" onClose={closeFlow}>
-      <div className="imp-choose">
-        <button type="button" className="imp-choice" onClick={() => void pickAndPreview('files', flow.folderId)}>
-          <Icon name="plus" size={18} />
-          <span className="imp-choice-title">Files…</span>
-          <span className="imp-choice-text">One or more documents</span>
-        </button>
-        <button type="button" className="imp-choice" onClick={() => void pickAndPreview('folder', flow.folderId)}>
-          <Icon name="folder" size={18} />
-          <span className="imp-choice-title">A folder…</span>
-          <span className="imp-choice-text">Everything inside it, counted first</span>
-        </button>
-      </div>
-      <p className="imp-hint">
-        You can also drop files and folders anywhere in this window. Folio keeps a copy; your originals stay where they are.
-      </p>
-    </Dialog>
-  );
-}
 
 const SKIP_REASONS: Record<SkipReason, string> = {
   unreadable: 'could not be read',

@@ -1,6 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { emptyFilters, useClient, useSettings, useSidebar, type AiProvider, type AiSettings, type CliPreset, type Settings } from '../client';
+import {
+  emptyFilters, queryKeys, useClient, useSettings, useSidebar,
+  type AiProvider, type AiSettings, type CliPreset, type CliProviderClient, type Settings,
+} from '../client';
 import { Button, Chip, OptionMenu, type MenuOption } from '../ui';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
 
@@ -26,7 +29,7 @@ type Save = ReturnType<typeof useSaveSettings>['save'];
 
 export function AiSection() {
   const settings = useSettings().data;
-  const { note, save } = useSaveSettings();
+  const { note, setNote, save } = useSaveSettings();
   /** The radio's unsaved choice: picking the CLI opens its setup but saves nothing. */
   const [choice, setChoice] = useState<AiProvider | null>(null);
   if (!settings) return <p className="subtle">Loading…</p>;
@@ -59,7 +62,7 @@ export function AiSection() {
           ))}
         </fieldset>
         <SaveNote note={note} at="provider" />
-        {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} keepOpen={() => setChoice('cli')} />}
+        {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} setNote={setNote} keepOpen={() => setChoice('cli')} />}
       </section>
       <Exclusions ai={ai} save={save} note={note} />
     </>
@@ -86,8 +89,9 @@ function CurrentState({ ai }: { ai: AiSettings }) {
   );
 }
 
-function CliSetup({ settings, save, note, keepOpen }: { settings: Settings; save: Save; note: Note; keepOpen: () => void }) {
+function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Settings; save: Save; note: Note; setNote: (n: Note) => void; keepOpen: () => void }) {
   const client = useClient();
+  const qc = useQueryClient();
   const ai = settings.ai;
   const on = ai.provider === 'cli';
   const agents = useQuery({ queryKey: setKeys.agents, queryFn: () => client.detectCliAgents(), staleTime: Infinity });
@@ -122,11 +126,21 @@ function CliSetup({ settings, save, note, keepOpen }: { settings: Settings; save
     }
   };
 
-  const enable = () => {
-    void save('enable', (s) => ({
-      ...s,
-      ai: { ...s.ai, provider: 'cli', cliPreset: preset, cliCommand: preset === 'custom' ? command.trim() : s.ai.cliCommand, disclosureAcceptedAt: Date.now() },
-    }), `On: sends text to ${name}`);
+  /**
+   * Only the host turns the CLI on, after its own confirmation naming the exact command; the
+   * acceptance time is its to write. A decline leaves the provider off and says so quietly.
+   */
+  const enable = async () => {
+    try {
+      const stored = await (client as CliProviderClient).enableCliProvider({
+        cliPreset: preset,
+        cliCommand: preset === 'custom' ? command.trim() : ai.cliCommand,
+      });
+      qc.setQueryData(queryKeys.settings, stored);
+      setNote({ at: 'enable', ok: true, text: `On: sends text to ${name}` });
+    } catch (e) {
+      setNote({ at: 'enable', ok: true, text: `Not turned on; suggestions stay off. ${errorText(e)}` });
+    }
   };
 
   const detail = (p: CliPreset) => {
@@ -206,7 +220,7 @@ function CliSetup({ settings, save, note, keepOpen }: { settings: Settings; save
         ) : null}
         <div className="set-row">
           {!on && (
-            <Button variant="accent" disabled={!canEnable} onClick={enable}>
+            <Button variant="accent" disabled={!canEnable} onClick={() => void enable()}>
               Turn on and send text to {name}
             </Button>
           )}

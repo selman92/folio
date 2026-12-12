@@ -127,4 +127,52 @@ describe('mock client', () => {
     const saved = await c.updateSettings({ ...settings, hideThumbnails: true });
     expect((await c.getSettings()).hideThumbnails).toBe(saved.hideThumbnails);
   });
+
+  it('follows the core name rules for tags, categories and folders', async () => {
+    const c = createMockClient();
+    const paid = await c.saveTag({ name: 'Paid' });
+    // Creating a name that exists returns the existing entity.
+    expect((await c.saveTag({ name: ' paid ' })).id).toBe(paid.id);
+    const other = await c.saveTag({ name: 'Unpaid' });
+    await expect(c.saveTag({ id: other.id, name: 'PAID' })).rejects.toMatchObject({ class: 'invalid', message: 'a tag named PAID already exists; merge instead' });
+    const cat = (await c.getSidebar()).categories[0];
+    const second = (await c.getSidebar()).categories[1];
+    await expect(c.saveCategory({ id: second.id, name: cat.name })).rejects.toMatchObject({ class: 'invalid', message: expect.stringContaining('merge instead') });
+
+    const home = await c.saveFolder({ name: 'Kitchen', parentId: 'f_home' });
+    await expect(c.saveFolder({ name: 'kitchen', parentId: 'f_home' })).rejects.toMatchObject({ class: 'invalid', message: 'a folder named kitchen already exists there' });
+    // The same name under another parent is fine.
+    expect((await c.saveFolder({ name: 'Kitchen' })).id).not.toBe(home.id);
+  });
+
+  it('a person merge keeps the merged name and aliases on the survivor', async () => {
+    const c = createMockClient();
+    const a = await c.savePerson({ name: 'Ada Kaya', aliases: ['Ada K.'] });
+    const b = await c.savePerson({ name: 'A. Kaya', aliases: ['ada k.', 'Ada Kaya'] });
+    await c.deleteEntity({ kind: 'person', id: b.id, replaceWith: a.id, mutationId: 'm1', dryRun: false });
+    expect((await c.getSidebar()).people.find((p) => p.id === a.id)!.aliases).toEqual(['Ada K.', 'A. Kaya']);
+  });
+
+  it('import progress carries the receipt batch id', async () => {
+    const c = createMockClient();
+    const seen: string[] = [];
+    c.subscribe((e) => { if (e.type === 'jobProgress') seen.push(e.batchId ?? ''); });
+    const r = await c.importBatch({ paths: ['C:\\a.pdf'], keepSubfolders: false, onDuplicate: 'skip', idempotencyKey: 'k1' });
+    await new Promise((done) => setTimeout(done));
+    expect(seen).toEqual([r.batchId]);
+  });
+
+  it('turns the CLI provider on only through enableCliProvider', async () => {
+    const c = createMockClient();
+    const s = await c.getSettings();
+    // Even with an acceptance in hand, an update cannot switch it on.
+    await expect(c.updateSettings({ ...s, ai: { ...s.ai, provider: 'cli', disclosureAcceptedAt: 1 } })).rejects.toMatchObject({ class: 'invalid' });
+    const on = await c.enableCliProvider({ cliPreset: 'custom', cliCommand: 'my-agent --json' });
+    expect(on.ai).toMatchObject({ provider: 'cli', cliPreset: 'custom', cliCommand: 'my-agent --json', disclosureAcceptedAt: expect.any(Number) });
+    // Kept on unchanged: fine. Retargeted or re-accepted: refused.
+    await c.updateSettings({ ...on, hideThumbnails: true });
+    await expect(c.updateSettings({ ...on, ai: { ...on.ai, cliCommand: 'other' } })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.updateSettings({ ...on, ai: { ...on.ai, disclosureAcceptedAt: 2 } })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.enableCliProvider({ cliPreset: 'custom', cliCommand: ' ' })).rejects.toMatchObject({ class: 'invalid' });
+  });
 });

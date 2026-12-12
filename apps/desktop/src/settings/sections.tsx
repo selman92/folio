@@ -16,7 +16,9 @@ export function GeneralSection() {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
   const settings = useSettings().data;
-  const count = useSidebar().data?.status.documentCount;
+  const status = useSidebar().data?.status;
+  const count = status?.documentCount;
+  const dir = status?.libraryDir;
   const { note, setNote, save } = useSaveSettings();
 
   const reveal = async () => {
@@ -71,6 +73,12 @@ export function GeneralSection() {
           Nothing leaves this computer unless you turn on an AI agent that uses the cloud (AI suggestions) or back up to a
           destination you choose (Backup and export).
         </p>
+        {dir && (
+          <div className="set-pathrow">
+            <span className="set-label">Library folder</span>
+            <span className="set-path mono">{dir}</span>
+          </div>
+        )}
         <div className="set-row">
           <Button icon="folder" onClick={() => void reveal()}>Show in folder</Button>
           <SaveNote note={note} at="reveal" />

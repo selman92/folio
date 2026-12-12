@@ -45,6 +45,28 @@ describe('Inbox review', () => {
     await waitFor(() => expect(useReader.getState().evidence?.documentId).toBe('d_scan0094'));
   });
 
+  it('points to AI settings from an unsuggested Inbox document only while suggestions are off', async () => {
+    setup('d_img4821', (c) => {
+      c.getSuggestion = async () => null;
+    });
+    await screen.findByText('In the Inbox, with no suggested filing.');
+    fireEvent.click(await screen.findByRole('button', { name: /Settings → AI suggestions/ }));
+    expect(useApp.getState().settings).toBe('ai');
+
+    cleanup();
+    setup('d_img4821', (c) => {
+      c.getSuggestion = async () => null;
+      const get = c.getSettings.bind(c);
+      c.getSettings = async () => {
+        const s = await get();
+        return { ...s, ai: { ...s.ai, provider: 'rules' } };
+      };
+    });
+    await screen.findByText('In the Inbox, with no suggested filing.');
+    await new Promise((r) => setTimeout(r, 30)); // settings have loaded by now
+    expect(screen.queryByRole('button', { name: /Settings → AI suggestions/ })).toBeNull();
+  });
+
   it('never preselects a person even when the proposal asks to', async () => {
     setup('d_img4821', (c) => {
       const get = c.getSuggestion.bind(c);

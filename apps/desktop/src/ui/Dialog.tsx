@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconButton } from './Button';
-
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex="0"]';
+import { trapTab } from './focus';
 
 interface DialogProps {
   title: string;
@@ -32,13 +31,8 @@ export function Dialog({ title, onClose, children, footer, wide }: DialogProps) 
     if (e.key === 'Escape') {
       e.stopPropagation(); // the frame's Escape (close reader, clear search) stays out of it
       onClose();
-    } else if (e.key === 'Tab') {
-      const stops = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
-      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
-      if (stops.length && (document.activeElement === edge || document.activeElement === box.current)) {
-        e.preventDefault();
-        (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
-      }
+    } else {
+      trapTab(e, box.current);
     }
   };
 
@@ -53,10 +47,11 @@ export function Dialog({ title, onClose, children, footer, wide }: DialogProps) 
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
-        <header className="dialog-head">
+        {/* A div, not <header>: inside a dialog a header would be a second banner landmark. */}
+        <div className="dialog-head">
           <h2 id={titleId} className="dialog-title">{title}</h2>
           <IconButton icon="close" label="Close" onClick={onClose} />
-        </header>
+        </div>
         <div className="dialog-body">{children}</div>
         {footer && <footer className="dialog-foot">{footer}</footer>}
       </div>

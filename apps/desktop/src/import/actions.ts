@@ -4,7 +4,6 @@ import { isFolioError, type DocumentClient, type DocumentRecord } from '../clien
 
 /** The one import or recovery dialog open at a time; `ImportHost` renders it. */
 export type Flow =
-  | { step: 'choose'; folderId: string | null }
   | { step: 'preview'; paths: string[]; folder: boolean; folderId: string | null; note?: string }
   | { step: 'scan'; paths: string[] }
   | { step: 'password'; doc: DocumentRecord };
@@ -58,7 +57,7 @@ export async function pickAndPreview(kind: 'files' | 'folder', folderId = curren
 export function previewDropped(paths: string[]): void {
   if (!paths.length) return;
   const open = useImport.getState().flow;
-  if (open && open.step !== 'choose' && open.step !== 'preview') {
+  if (open && open.step !== 'preview') {
     toast('Finish or close the open dialog, then drop again');
     return;
   }
@@ -66,12 +65,11 @@ export function previewDropped(paths: string[]): void {
 }
 
 /**
- * The one entry point for Scan and Add files (topbar, first-run panel). `files` asks whether to
- * add files or a folder; `folder` skips that question.
+ * The one entry point for Scan and Add files (topbar menu, first-run panel): `files` and `folder`
+ * open their native picker, then the preview.
  */
 export function requestImport(kind: 'files' | 'folder' | 'scan'): void {
-  if (kind === 'files') return openFlow({ step: 'choose', folderId: currentFolder() });
-  if (kind === 'folder') return void pickAndPreview('folder');
+  if (kind !== 'scan') return void pickAndPreview(kind);
   void (async () => {
     try {
       const paths = await hostClient().pickImportPaths('images');

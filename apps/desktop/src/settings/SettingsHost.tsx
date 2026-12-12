@@ -34,7 +34,8 @@ export function SettingsHost() {
 
   const onNavKey = (e: KeyboardEvent) => {
     const i = SECTIONS.findIndex((s) => s.id === section);
-    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: SECTIONS.length - 1 }[e.key];
+    // Left/Right as well: in a narrow window the tabs sit in a row.
+    const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: SECTIONS.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     const next = SECTIONS[(to + SECTIONS.length) % SECTIONS.length].id;

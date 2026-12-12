@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::contract::{FolioEvent, JobFailure, JobProgress, JobStage, RetryFailedRequest, ScaleBucket};
+use crate::contract::{AiProvider, FolioEvent, JobFailure, JobProgress, JobStage, RetryFailedRequest, ScaleBucket};
 use crate::db::{Library, enum_from_sql, enum_to_sql, now_ms};
 use crate::error::FolioError;
-use crate::{extract, search, suggest};
+use crate::{extract, search, settings, suggest};
 
 /// Attempts before a job that keeps failing transiently (or keeps killing its worker) fails.
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -101,8 +101,37 @@ pub fn prioritize(lib: &Library, revision_id: &str, page: u32) -> Result<u32, Fo
 /// Claims and runs the highest-priority queued job, records the outcome and emits
 /// progress. Returns `false` when there is nothing to do. The host calls it from a worker
 /// thread.
+///
+/// After the job's outcome is recorded, announces its document with `DocumentsChanged` so
+/// flags, page count, thumbnail and suggestion refresh, and the library status when the job
+/// failed or the queue ran dry, so the failure count stays current.
+// ponytail: one event per finished job; coalesce per document if a bulk import's refetches
+// ever cost the UI frames.
 pub fn run_next(lib: &Library) -> Result<bool, FolioError> {
-    run_next_with(lib, dispatch)
+    let mut claimed = None;
+    let ran = run_next_with(lib, |lib, job| {
+        claimed = Some((job.id, job.revision_id.clone()));
+        dispatch(lib, job)
+    })?;
+    let Some((job_id, revision)) = claimed else { return Ok(ran) };
+    let (doc, seq, status_changed): (Option<String>, i64, bool) = lib.read(|c| {
+        let doc = c.query_row("SELECT document_id FROM revision WHERE id = ?1", [&revision], |r| r.get(0)).optional()?;
+        let seq = c.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
+        let changed = c.query_row(
+            "SELECT (SELECT state FROM job WHERE id = ?1) = 'failed'
+                    OR NOT EXISTS (SELECT 1 FROM job WHERE state IN ('queued', 'running'))",
+            [job_id],
+            |r| r.get(0),
+        )?;
+        Ok((doc, seq, changed))
+    })?;
+    if let Some(doc) = doc {
+        lib.emit(FolioEvent::DocumentsChanged { seq: seq as u64, document_ids: vec![doc] });
+    }
+    if status_changed {
+        lib.emit(FolioEvent::LibraryStatus(crate::store::library_status(lib)?));
+    }
+    Ok(ran)
 }
 
 /// `run_next` with an explicit handler (tests, alternative workers). A handler panic is
@@ -162,9 +191,51 @@ pub fn list_failures(lib: &Library) -> Result<Vec<JobFailure>, FolioError> {
 /// `retryFailed`: queues failed work again from attempt 0, for the listed documents or all,
 /// including re-running extraction for documents showing a recovery flag (e.g. after
 /// the OCR models were installed). Returns how many jobs were queued.
-#[allow(unused_variables)] // stub
 pub fn retry_failed(lib: &Library, req: RetryFailedRequest) -> Result<u32, FolioError> {
-    todo!("track G")
+    let ids = req.document_ids.map(|ids| serde_json::to_string(&ids)).transpose()?;
+    let now = now_ms();
+    let queued = lib.write(|tx| {
+        let revisions = "SELECT current_revision_id FROM document WHERE library_id = ?1 AND trashed_at IS NULL
+                           AND (?2 IS NULL OR id IN (SELECT value FROM json_each(?2)))";
+        let mut queued = tx.execute(
+            &format!(
+                "UPDATE job SET state = 'queued', attempt = 0, not_before = 0, lease_expires_at = NULL,
+                        error_class = NULL, error_message = NULL, updated_at = ?3
+                 WHERE state = 'failed' AND engine_version <> ?4 AND revision_id IN ({revisions})"
+            ),
+            (lib.id(), &ids, now, extract::FLAG_ENGINE),
+        )? as u32;
+        // Recovery flags: extraction itself succeeded, so run it again (done or not).
+        let flagged: Vec<String> = tx
+            .prepare(&format!(
+                "SELECT DISTINCT revision_id FROM job WHERE engine_version = ?3 AND revision_id IN ({revisions})"
+            ))?
+            .query_map((lib.id(), &ids, extract::FLAG_ENGINE), |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for rev in flagged {
+            let busy: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM job WHERE revision_id = ?1 AND stage = 'extract' AND ordinal = 0
+                                  AND engine_version = ?2 AND state IN ('queued', 'running'))",
+                (&rev, extract::ENGINE_VERSION),
+                |r| r.get(0),
+            )?;
+            if busy {
+                continue;
+            }
+            enqueue(tx, JobStage::Extract, &rev, 0, extract::ENGINE_VERSION)?;
+            tx.execute(
+                "UPDATE job SET state = 'queued', attempt = 0, not_before = 0, updated_at = ?3
+                 WHERE revision_id = ?1 AND stage = 'extract' AND ordinal = 0 AND engine_version = ?2 AND state = 'done'",
+                (&rev, extract::ENGINE_VERSION, now),
+            )?;
+            queued += 1;
+        }
+        Ok(queued)
+    })?;
+    if queued > 0 {
+        emit_progress(lib, progress(lib, None)?, true);
+    }
+    Ok(queued)
 }
 
 /// Leases the highest-priority claimable job to the caller. `None` while paused.
@@ -316,10 +387,20 @@ fn dispatch(lib: &Library, job: &Job) -> Result<(), FolioError> {
     match job.stage {
         // ponytail: extract_revision OCRs pages without usable text itself; dispatch OCR
         // per page once track B exposes a page-level entry point.
-        JobStage::Extract | JobStage::Ocr => extract::extract_revision(lib, revision),
-        JobStage::Thumbnail => {
-            extract::render_page(lib, revision, job.ordinal.max(1), ScaleBucket::Thumb).map(drop)
+        JobStage::Extract | JobStage::Ocr => {
+            extract::extract_revision(lib, revision)?;
+            // Suggestions follow once the text is in (plan §05 "Make it useful").
+            if settings::get(lib)?.ai.provider != AiProvider::Off {
+                lib.write(|tx| enqueue(tx, JobStage::Suggest, revision, 0, extract::ENGINE_VERSION))?;
+            }
+            Ok(())
         }
+        // A locked or unreadable file gets no cover; extraction shows why as a document flag,
+        // so this is not a failed job (which would also pin `NeedsPassword` after an unlock).
+        JobStage::Thumbnail => match extract::render_page(lib, revision, 1, ScaleBucket::Thumb) {
+            Ok(_) | Err(FolioError::NeedsPassword(_) | FolioError::Unsupported(_)) => Ok(()),
+            Err(e) => Err(e),
+        },
         JobStage::Index => lib.write(|tx| {
             let doc: String = tx.query_row("SELECT document_id FROM revision WHERE id = ?1", [revision], |r| r.get(0))?;
             search::index_metadata(tx, &[doc])

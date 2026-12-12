@@ -2,11 +2,17 @@ import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/reac
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { DocumentClient } from './DocumentClient';
 import { queryKeys } from './queries';
+import { createTauriClient, isTauri } from './tauriClient';
 
 const ClientContext = createContext<DocumentClient | null>(null);
 
-/** Provides the DocumentClient and a TanStack Query cache that core events keep fresh. */
-export function ClientProvider({ client, children }: { client: DocumentClient; children: ReactNode }) {
+/**
+ * Provides the DocumentClient and a TanStack Query cache that core events keep fresh.
+ * Inside the desktop app the real core is always used; `client` applies in a plain browser
+ * and in tests (the mock library).
+ */
+export function ClientProvider({ client: given, children }: { client: DocumentClient; children: ReactNode }) {
+  const [client] = useState(() => (isTauri() ? createTauriClient() : given));
   const [queryClient] = useState(
     () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: false } } }),
   );

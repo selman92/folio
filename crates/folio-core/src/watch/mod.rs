@@ -31,14 +31,24 @@ const PARTIAL_EXTENSIONS: &[&str] = &["tmp", "temp", "part", "partial", "crdownl
 /// `getWatchFolder`: the configured folder and what it has imported, `None` when off.
 pub fn get_watch_folder(lib: &Library) -> Result<Option<WatchFolderStatus>, FolioError> {
     let Some(path) = configured(lib)? else { return Ok(None) };
-    let (imported, last_imported_at) = lib.read(|c| {
+    let (imported, last_imported_at, pending, last_scan_at) = lib.read(|c| {
         Ok(c.query_row(
-            "SELECT coalesce(sum(imports), 0), max(imported_at) FROM watch_file WHERE library_id = ?1 AND folder = ?2",
+            "SELECT coalesce(sum(imports), 0), max(imported_at),
+                    count(*) FILTER (WHERE done_size IS NOT seen_size OR done_modified IS NOT seen_modified),
+                    (SELECT last_scan_at FROM watch_folder WHERE library_id = ?1)
+             FROM watch_file WHERE library_id = ?1 AND folder = ?2",
             (lib.id(), &path),
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?)
     })?;
-    Ok(Some(WatchFolderStatus { available: is_plain_dir(Path::new(&path)), path, imported, last_imported_at }))
+    Ok(Some(WatchFolderStatus {
+        available: is_plain_dir(Path::new(&path)),
+        path,
+        imported,
+        last_imported_at,
+        last_scan_at,
+        pending,
+    }))
 }
 
 /// `setWatchFolder`: sets (validated: an existing directory outside the library) or clears

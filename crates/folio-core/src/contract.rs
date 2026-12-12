@@ -448,6 +448,8 @@ contract! {
 
     pub struct LibraryStatus {
         pub library_id: String,
+        /// Absolute path of the open library's directory, for display and "Reveal".
+        pub library_dir: String,
         /// Documents not in the trash.
         pub document_count: u32,
         pub pending_jobs: u32,
@@ -544,6 +546,10 @@ contract! {
         /// Files imported from it so far.
         pub imported: u32,
         pub last_imported_at: Option<i64>,
+        /// When the folder was last polled.
+        pub last_scan_at: Option<i64>,
+        /// Files seen but not handled yet (still being written, or waiting a second look).
+        pub pending: u32,
     }
 
     /// `path: null` turns watching off.

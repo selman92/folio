@@ -1,0 +1,627 @@
+//! Host state behind the Tauri commands, testable without a window: the open library, the
+//! paths the user granted this session, unlocked passwords, page-image URLs, job workers and
+//! the watch-folder timer. The webview is untrusted (plan §04): every path it sends must
+//! have come from a native picker or a drop handled here, and every image ID is validated.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use folio_core::contract::{
+    BackupReceipt, BackupRequest, DocumentFlag, DocumentRecord, ExportReceipt, ExportRequest, FolioEvent,
+    GetPageRequest, ImportBatchReceipt, ImportBatchRequest, ImportPreview, ImportPreviewRequest, ImportScanRequest,
+    LibraryStatus, PageView, RestoreReceipt, RestoreRequest, ScaleBucket, SetWatchFolderRequest, UnlockRequest,
+    UpdateOutcome, WatchFolderStatus,
+};
+use folio_core::db::{Library, enum_to_sql, new_id};
+use folio_core::error::FolioError;
+use folio_core::{backup, catalog, export, extract, import, jobs, scan, store, watch};
+use rusqlite::OptionalExtension;
+
+pub type Emit = Arc<dyn Fn(&FolioEvent) + Send + Sync>;
+type R<T> = Result<T, FolioError>;
+
+/// Background job workers.
+// ponytail: fixed count; adapt to battery, memory pressure and observed latency (plan §08).
+pub const JOB_WORKERS: usize = 2;
+const IDLE_MIN: Duration = Duration::from_millis(200);
+const IDLE_MAX: Duration = Duration::from_secs(1);
+const WATCH_INTERVAL: Duration = Duration::from_secs(4);
+const MAX_PAGE: u32 = 100_000;
+
+/// Page images are served at `<IMAGE_BASE>/page/<revision>/<page>/<scale>` and
+/// `<IMAGE_BASE>/thumb/<revision>`; WebView2 maps custom schemes to `http://<scheme>.localhost`.
+pub const SCHEME: &str = "folio";
+#[cfg(windows)]
+pub const IMAGE_BASE: &str = "http://folio.localhost";
+#[cfg(not(windows))]
+pub const IMAGE_BASE: &str = "folio://localhost";
+
+pub struct Host {
+    lib: RwLock<Arc<Library>>,
+    /// Canonical paths chosen in a native picker or dropped this session.
+    grants: Mutex<HashSet<PathBuf>>,
+    /// Revision -> password of documents unlocked this session. Memory only, never logged.
+    passwords: Mutex<HashMap<String, String>>,
+    emit: Emit,
+    /// Where the current library directory is remembered across launches, if anywhere.
+    remember: Option<PathBuf>,
+    stop: AtomicBool,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Opens a library for the host: reconciles after a crash before any worker touches it and
+/// routes its events to the webview.
+fn open_library(dir: &Path, emit: &Emit) -> R<Library> {
+    let lib = Library::open(dir)?;
+    store::reconcile(&lib)?;
+    let emit = Arc::clone(emit);
+    lib.set_event_sink(move |e| emit(e));
+    Ok(lib)
+}
+
+fn refused() -> FolioError {
+    FolioError::Invalid("that location was not chosen in this session; pick it again".into())
+}
+
+impl Host {
+    pub fn open(dir: &Path, emit: Emit, remember: Option<PathBuf>) -> R<Self> {
+        let lib = open_library(dir, &emit)?;
+        Ok(Self {
+            lib: RwLock::new(Arc::new(lib)),
+            grants: Mutex::default(),
+            passwords: Mutex::default(),
+            emit,
+            remember,
+            stop: AtomicBool::new(false),
+            threads: Mutex::default(),
+        })
+    }
+
+    /// The open library. Hold the `Arc` for one operation only: a switch replaces it.
+    pub fn lib(&self) -> Arc<Library> {
+        Arc::clone(&self.lib.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Path grants
+    // -----------------------------------------------------------------------------------
+
+    /// Records paths the user chose in a native picker or dropped on the window. Returns
+    /// them as strings for the webview.
+    pub fn grant(&self, paths: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
+        let mut grants = lock(&self.grants);
+        paths
+            .into_iter()
+            .filter_map(|p| {
+                grants.insert(std::fs::canonicalize(&p).ok()?);
+                Some(p.to_string_lossy().into_owned())
+            })
+            .collect()
+    }
+
+    /// Accepts a path only if it is a granted path or inside a granted folder. Compared after
+    /// canonicalization, so `..`, short names and links cannot reach elsewhere.
+    fn check(&self, path: &str) -> R<()> {
+        let canon = std::fs::canonicalize(path).map_err(|_| refused())?;
+        let ok = lock(&self.grants).iter().any(|g| canon == *g || (canon.starts_with(g) && g.is_dir()));
+        if ok { Ok(()) } else { Err(refused()) }
+    }
+
+    fn check_all<'a>(&self, paths: impl IntoIterator<Item = &'a String>) -> R<()> {
+        paths.into_iter().try_for_each(|p| self.check(p))
+    }
+
+    pub fn import_preview(&self, req: ImportPreviewRequest) -> R<ImportPreview> {
+        self.check_all(&req.paths)?;
+        import::preview(&self.lib(), req)
+    }
+
+    pub fn import_batch(&self, req: ImportBatchRequest) -> R<ImportBatchReceipt> {
+        self.check_all(&req.paths)?;
+        import::import_batch(&self.lib(), req)
+    }
+
+    pub fn import_scan(&self, req: ImportScanRequest) -> R<ImportBatchReceipt> {
+        self.check_all(&req.paths)?;
+        scan::import_scan(&self.lib(), req)
+    }
+
+    pub fn set_watch_folder(&self, req: SetWatchFolderRequest) -> R<Option<WatchFolderStatus>> {
+        self.check_all(&req.path)?;
+        watch::set_watch_folder(&self.lib(), req)
+    }
+
+    pub fn backup_now(&self, req: BackupRequest) -> R<BackupReceipt> {
+        self.check(&req.destination_dir)?;
+        backup::backup_now(&self.lib(), req)
+    }
+
+    /// Restores into a granted empty folder; the restored library may then be opened.
+    pub fn restore_backup(&self, req: RestoreRequest) -> R<RestoreReceipt> {
+        self.check(&req.archive_path)?;
+        self.check(&req.target_dir)?;
+        let receipt = backup::restore_backup(req)?;
+        self.grant([PathBuf::from(&receipt.library_dir)]);
+        Ok(receipt)
+    }
+
+    pub fn export_documents(&self, req: ExportRequest) -> R<ExportReceipt> {
+        self.check(&req.destination_dir)?;
+        export::export_documents(&self.lib(), req)
+    }
+
+    /// Switches to the library in `dir` (a granted folder holding a Folio library). The
+    /// current library is never modified; workers move over after their current job.
+    pub fn open_library(&self, dir: &str) -> R<LibraryStatus> {
+        self.check(dir)?;
+        if !Path::new(dir).join("folio.db").is_file() {
+            return Err(FolioError::Invalid("that folder does not hold a Folio library".into()));
+        }
+        let lib = Arc::new(open_library(Path::new(dir), &self.emit)?);
+        *self.lib.write().unwrap_or_else(|e| e.into_inner()) = Arc::clone(&lib);
+        lock(&self.passwords).clear();
+        if let Some(file) = &self.remember {
+            if let Err(e) = std::fs::write(file, dir) {
+                eprintln!("folio: could not remember the library location: {}", e.kind());
+            }
+        }
+        let status = store::library_status(&lib)?;
+        (self.emit)(&FolioEvent::LibraryStatus(status.clone()));
+        Ok(status)
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Documents and pages
+    // -----------------------------------------------------------------------------------
+
+    /// Fills the host-owned field of a record: the cover URL once page 1 has been rendered.
+    pub fn fill(&self, lib: &Library, doc: &mut DocumentRecord) -> R<()> {
+        let rendered: bool = lib.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM artifact WHERE revision_id = ?1 AND ordinal = 1 AND kind = 'page'
+                                  AND scale = 'thumb' AND engine_version = ?2)",
+                (&doc.revision_id, extract::ENGINE_VERSION),
+                |r| r.get(0),
+            )?)
+        })?;
+        doc.thumbnail_url = rendered.then(|| format!("{IMAGE_BASE}/thumb/{}", doc.revision_id));
+        Ok(())
+    }
+
+    pub fn fill_all<'a>(&self, lib: &Library, docs: impl IntoIterator<Item = &'a mut DocumentRecord>) -> R<()> {
+        docs.into_iter().try_for_each(|d| self.fill(lib, d))
+    }
+
+    pub fn fill_outcome(&self, lib: &Library, outcome: &mut UpdateOutcome) -> R<()> {
+        match outcome {
+            UpdateOutcome::Updated { document, .. } => self.fill(lib, document),
+            UpdateOutcome::Conflict { current } => self.fill(lib, current),
+        }
+    }
+
+    /// `getPage`: moves queued work for this page ahead, returns text boxes and highlights,
+    /// and an image URL whenever the page can be rendered. A page not extracted yet still
+    /// gets its image, with no text.
+    pub fn get_page(&self, req: GetPageRequest) -> R<PageView> {
+        let lib = self.lib();
+        if req.page == 0 {
+            return Err(FolioError::Invalid("pages are one-based".into()));
+        }
+        jobs::prioritize(&lib, &req.revision_id, req.page)?;
+        let (renderable, page_count) = page_image_state(&lib, &req.revision_id)?;
+        let scale = req.scale.clone();
+        let mut view = match extract::get_page(&lib, req.clone()) {
+            Ok(view) => view,
+            Err(FolioError::NotFound(_)) if renderable && page_count.is_none_or(|n| req.page <= n) => PageView {
+                revision_id: req.revision_id.clone(),
+                page: req.page,
+                image_url: None,
+                width: 0.0,
+                height: 0.0,
+                text_boxes: Vec::new(),
+                highlights: Vec::new(),
+            },
+            Err(e) => return Err(e),
+        };
+        if renderable {
+            view.image_url = Some(format!("{IMAGE_BASE}/page/{}/{}/{}", req.revision_id, req.page, enum_to_sql(&scale)?));
+        }
+        Ok(view)
+    }
+
+    /// Bytes for an image URL path. Anything but a well-formed page or thumbnail path of a
+    /// revision ID is `Invalid` before it reaches the core.
+    pub fn serve_image(&self, path: &str) -> R<Vec<u8>> {
+        let (revision, page, scale) = parse_image_path(path).ok_or_else(|| FolioError::Invalid("malformed image path".into()))?;
+        // ponytail: render_page has no password parameter yet, so pages of an unlocked PDF
+        // do not render; pass `self.passwords[revision]` once extract offers it.
+        extract::render_page(&self.lib(), &revision, page, scale)
+    }
+
+    /// `unlockDocument`. A wrong password is a `NeedsPassword` error and nothing is kept; a
+    /// right one is kept in memory for this session so further pages can render.
+    pub fn unlock(&self, req: UnlockRequest) -> R<DocumentRecord> {
+        let lib = self.lib();
+        let password = req.password.clone();
+        let mut doc = extract::unlock_document(&lib, req)?;
+        if doc.flags.contains(&DocumentFlag::NeedsPassword) {
+            return Err(FolioError::NeedsPassword("that password did not unlock the document".into()));
+        }
+        lock(&self.passwords).insert(doc.revision_id.clone(), password);
+        self.fill(&lib, &mut doc)?;
+        Ok(doc)
+    }
+
+    /// A read-only temporary copy of the original under its original filename, for
+    /// `openOriginal`: the managed blob itself is never handed to another program.
+    pub fn original_copy(&self, document_id: &str) -> R<PathBuf> {
+        let lib = self.lib();
+        let doc = catalog::get_document(&lib, document_id)?;
+        let blob = store::blob_path(&lib, &doc.revision_id)?;
+        let dir = open_copies_dir().join(new_id("o"));
+        std::fs::create_dir_all(&dir)?;
+        let dest = dir.join(safe_filename(&doc.original_filename));
+        std::fs::copy(&blob, &dest)?;
+        let mut perms = std::fs::metadata(&dest)?.permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&dest, perms)?;
+        Ok(dest)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> R<()> {
+        jobs::set_paused(paused);
+        (self.emit)(&FolioEvent::LibraryStatus(store::library_status(&self.lib())?));
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Workers and lifecycle
+    // -----------------------------------------------------------------------------------
+
+    /// Starts the job workers and the watch-folder timer.
+    pub fn start(self: &Arc<Self>) {
+        let mut threads = lock(&self.threads);
+        for i in 0..JOB_WORKERS {
+            let host = Arc::clone(self);
+            threads.push(spawn(&format!("folio-jobs-{i}"), move || host.work_loop()));
+        }
+        let host = Arc::clone(self);
+        threads.push(spawn("folio-watch", move || host.watch_loop()));
+    }
+
+    /// Runs jobs until stopped, backing off while idle or paused (`claim` hands out nothing
+    /// then). Interactive work never waits for this: pages render on the protocol threads,
+    /// queries read on their own connection, and the visible page is prioritized.
+    fn work_loop(&self) {
+        let mut idle = IDLE_MIN;
+        while !self.stop.load(Ordering::SeqCst) {
+            match jobs::run_next(&self.lib()) {
+                Ok(true) => idle = IDLE_MIN,
+                Ok(false) => {
+                    std::thread::sleep(idle);
+                    idle = (idle * 2).min(IDLE_MAX);
+                }
+                Err(e) => {
+                    eprintln!("folio: job worker: {}", e.class()); // class only: messages may name files
+                    std::thread::sleep(IDLE_MAX);
+                }
+            }
+        }
+    }
+
+    /// Polls the watch folder (a no-op when none is set) and reclaims jobs whose lease ran
+    /// out, once at startup and then every few seconds.
+    fn watch_loop(&self) {
+        let mut next = Instant::now();
+        while !self.stop.load(Ordering::SeqCst) {
+            if Instant::now() >= next {
+                let lib = self.lib();
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    watch::tick(&lib).and_then(|_| jobs::reclaim_expired(&lib))
+                }));
+                match ran {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => eprintln!("folio: watch folder: {}", e.class()),
+                    Err(_) => eprintln!("folio: watch folder: panicked"),
+                }
+                next = Instant::now() + WATCH_INTERVAL;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    /// Stops the workers, waiting briefly for them. A job still running is left to its
+    /// lease: the next start reconciles and requeues it.
+    // ponytail: extraction child processes are not killed here; they end when their output
+    // pipe closes with this process.
+    pub fn shutdown(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let threads = std::mem::take(&mut *lock(&self.threads));
+        for t in threads {
+            while !t.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
+        }
+        lock(&self.passwords).clear();
+    }
+}
+
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
+    std::thread::Builder::new().name(name.into()).spawn(f).expect("spawning a host thread")
+}
+
+/// Whether the revision has a page image to show (a PDF or image whose bytes are present and
+/// not locked or unreadable), and its page count once known.
+fn page_image_state(lib: &Library, revision_id: &str) -> R<(bool, Option<u32>)> {
+    lib.read(|c| {
+        let row = c
+            .query_row(
+                "SELECT b.media_type, b.missing_at IS NULL, r.page_count,
+                        EXISTS (SELECT 1 FROM job WHERE revision_id = r.id AND engine_version = ?2
+                                  AND error_class IN ('needsPassword', 'previewUnavailable'))
+                 FROM revision r JOIN blob b ON b.id = r.blob_id WHERE r.id = ?1",
+                (revision_id, extract::FLAG_ENGINE),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, bool>(3)?)),
+            )
+            .optional()?;
+        let (media, present, pages, blocked) = row.ok_or_else(|| FolioError::NotFound(format!("revision {revision_id}")))?;
+        let image = matches!(media.as_str(), "application/pdf" | "image/jpeg" | "image/png" | "image/tiff");
+        Ok((image && present && !blocked, pages))
+    })
+}
+
+/// `page/<revision>/<page>/<scale>` or `thumb/<revision>`, with one leading slash.
+pub fn parse_image_path(path: &str) -> Option<(String, u32, ScaleBucket)> {
+    let parts: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    match parts.as_slice() {
+        ["thumb", rev] => Some((revision_id(rev)?, 1, ScaleBucket::Thumb)),
+        ["page", rev, page, scale] => {
+            let page: u32 = page.parse().ok().filter(|p| (1..=MAX_PAGE).contains(p) && !page.starts_with('0'))?;
+            let scale = match *scale {
+                "thumb" => ScaleBucket::Thumb,
+                "x1" => ScaleBucket::X1,
+                "x2" => ScaleBucket::X2,
+                _ => return None,
+            };
+            Some((revision_id(rev)?, page, scale))
+        }
+        _ => None,
+    }
+}
+
+/// `r_` followed by up to 64 ASCII letters or digits, as `db::new_id` makes them.
+fn revision_id(s: &str) -> Option<String> {
+    let rest = s.strip_prefix("r_")?;
+    (!rest.is_empty() && rest.len() <= 64 && rest.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| s.to_owned())
+}
+
+/// HTTP status for an image request that failed.
+pub fn image_status(e: &FolioError) -> u16 {
+    match e {
+        FolioError::Invalid(_) => 400,
+        FolioError::NotFound(_) => 404,
+        FolioError::NeedsPassword(_) | FolioError::Unsupported(_) => 415,
+        _ => 500,
+    }
+}
+
+/// Temporary copies made for `openOriginal`.
+pub fn open_copies_dir() -> PathBuf {
+    std::env::temp_dir().join("folio-open")
+}
+
+/// Removes earlier copies made for `openOriginal` (best effort: an app may hold one open).
+pub fn clear_open_copies() {
+    fn walk(p: &Path) {
+        if let Ok(entries) = std::fs::read_dir(p) {
+            for e in entries.flatten() {
+                let path = e.path();
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    walk(&path);
+                    let _ = std::fs::remove_dir(&path);
+                } else if let Ok(meta) = e.metadata() {
+                    let mut perms = meta.permissions();
+                    #[allow(clippy::permissions_set_readonly_false)] // Windows: lets us delete our own copy
+                    perms.set_readonly(false);
+                    let _ = std::fs::set_permissions(&path, perms);
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
+    walk(&open_copies_dir());
+}
+
+/// The last path component of `name`, with characters Windows forbids replaced.
+fn safe_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String =
+        base.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let cleaned = cleaned.trim_end_matches(['.', ' ']).trim();
+    if cleaned.is_empty() { "document".into() } else { cleaned.into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use folio_core::contract::{DuplicatePolicy, ExportConflict};
+
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn host() -> (Arc<Host>, Temp) {
+        let dir = std::env::temp_dir().join(new_id("folio-host-test"));
+        let host = Host::open(&dir.join("library"), Arc::new(|_| {}), None).unwrap();
+        (Arc::new(host), Temp(dir))
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures").join(name)
+    }
+
+    fn s(p: &Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
+
+    fn assert_refused<T: std::fmt::Debug>(what: &str, r: R<T>) {
+        match r {
+            Err(FolioError::Invalid(m)) if m.contains("not chosen") => {}
+            other => panic!("{what}: expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_path_taking_command_refuses_paths_not_granted() {
+        let (h, tmp) = host();
+        let file = s(&fixture("notes.txt"));
+        let dir = s(&fixture(""));
+        let other = tmp.0.join("elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        let other = s(&other);
+
+        assert_refused("preview", h.import_preview(ImportPreviewRequest { paths: vec![file.clone()] }));
+        let batch = |paths: Vec<String>| ImportBatchRequest {
+            paths,
+            keep_subfolders: false,
+            target_folder_id: None,
+            on_duplicate: DuplicatePolicy::Skip,
+            idempotency_key: new_id("k"),
+        };
+        assert_refused("import", h.import_batch(batch(vec![file.clone()])));
+        assert_refused(
+            "scan",
+            h.import_scan(ImportScanRequest { paths: vec![s(&fixture("IMG_4821.jpg"))], target_folder_id: None, idempotency_key: "k".into() }),
+        );
+        assert_refused("watch", h.set_watch_folder(SetWatchFolderRequest { path: Some(dir.clone()) }));
+        assert_refused("backup", h.backup_now(BackupRequest { destination_dir: other.clone(), passphrase: "p".into() }));
+        assert_refused(
+            "restore",
+            h.restore_backup(RestoreRequest { archive_path: file.clone(), target_dir: other.clone(), passphrase: "p".into() }),
+        );
+        assert_refused(
+            "export",
+            h.export_documents(ExportRequest {
+                document_ids: None,
+                destination_dir: other.clone(),
+                use_titles: false,
+                include_manifest: false,
+                on_conflict: ExportConflict::Skip,
+            }),
+        );
+        assert_refused("open library", h.open_library(&s(&tmp.0.join("library"))));
+        // `..` out of a granted folder is still refused, and a mixed list fails as a whole.
+        h.grant([PathBuf::from(&other)]);
+        assert_refused("dot-dot", h.import_preview(ImportPreviewRequest { paths: vec![format!("{other}\\..\\..")] }));
+        assert_refused("mixed", h.import_batch(batch(vec![other.clone(), file.clone()])));
+        let docs = h.lib().read(|c| Ok(c.query_row("SELECT count(*) FROM document", [], |r| r.get::<_, i64>(0))?)).unwrap();
+        assert_eq!(docs, 0, "a refused import imports nothing");
+
+        // Granted: the same requests go through.
+        h.grant([PathBuf::from(&file)]);
+        assert_eq!(h.import_preview(ImportPreviewRequest { paths: vec![file.clone()] }).unwrap().candidates.len(), 1);
+        assert_eq!(h.import_batch(batch(vec![file])).unwrap().document_ids.len(), 1);
+        h.grant([tmp.0.join("library")]);
+        h.open_library(&s(&tmp.0.join("library"))).unwrap();
+    }
+
+    #[test]
+    fn page_protocol_refuses_malformed_ids() {
+        let (h, _tmp) = host();
+        for bad in [
+            "",
+            "/",
+            "thumb/r_abc",
+            "/thumb/",
+            "/thumb/d_abc",
+            "/thumb/r_",
+            "/thumb/r_abc/extra",
+            "/thumb/r_..",
+            "/thumb/r_a%2F..%2Fx",
+            "/thumb/r_abc.png",
+            "/page/r_abc/0/x1",
+            "/page/r_abc/01/x1",
+            "/page/r_abc/-1/x1",
+            "/page/r_abc/999999999/x1",
+            "/page/r_abc/1/X1",
+            "/page/r_abc/1/x3",
+            "/page/r_abc/1",
+            "/page/../../folio.db/1/x1",
+            &format!("/thumb/r_{}", "a".repeat(65)),
+        ] {
+            assert!(parse_image_path(bad).is_none(), "{bad:?} parsed");
+            assert!(matches!(h.serve_image(bad), Err(FolioError::Invalid(_))), "{bad:?} served");
+        }
+        assert_eq!(parse_image_path("/page/r_abc123/2/x2"), Some(("r_abc123".into(), 2, ScaleBucket::X2)));
+        // Well-formed but unknown: NotFound, never a file outside the library.
+        assert!(matches!(h.serve_image("/thumb/r_0123456789abcdef"), Err(FolioError::NotFound(_))));
+    }
+
+    #[test]
+    fn wrong_password_is_an_error_and_nothing_is_cached() {
+        let (h, _tmp) = host();
+        let file = fixture("statement_locked.pdf");
+        h.grant([file.clone()]);
+        let receipt = h
+            .import_batch(ImportBatchRequest {
+                paths: vec![s(&file)],
+                keep_subfolders: false,
+                target_folder_id: None,
+                on_duplicate: DuplicatePolicy::Skip,
+                idempotency_key: "k".into(),
+            })
+            .unwrap();
+        let lib = h.lib();
+        while jobs::run_next(&lib).unwrap() {}
+        let doc = receipt.document_ids[0].clone();
+        assert!(catalog::get_document(&lib, &doc).unwrap().flags.contains(&DocumentFlag::NeedsPassword), "needs the folio-worker binary: cargo build -p folio-core --bins");
+
+        let wrong = h.unlock(UnlockRequest { document_id: doc.clone(), password: "not-it".into() });
+        assert!(matches!(wrong, Err(FolioError::NeedsPassword(_))), "{wrong:?}");
+        assert!(lock(&h.passwords).is_empty(), "a wrong password is never kept");
+
+        let unlocked = h.unlock(UnlockRequest { document_id: doc, password: "folio-test".into() }).unwrap();
+        assert!(!unlocked.flags.contains(&DocumentFlag::NeedsPassword));
+        assert_eq!(lock(&h.passwords).len(), 1);
+        h.shutdown();
+        assert!(lock(&h.passwords).is_empty(), "passwords end with the session");
+    }
+
+    #[test]
+    fn open_original_hands_out_a_read_only_copy() {
+        let (h, _tmp) = host();
+        let file = fixture("notes.md");
+        h.grant([file.clone()]);
+        let receipt = h
+            .import_batch(ImportBatchRequest {
+                paths: vec![s(&file)],
+                keep_subfolders: false,
+                target_folder_id: None,
+                on_duplicate: DuplicatePolicy::Skip,
+                idempotency_key: "k".into(),
+            })
+            .unwrap();
+        let copy = h.original_copy(&receipt.document_ids[0]).unwrap();
+        assert_eq!(copy.file_name().unwrap(), "notes.md");
+        assert!(copy.starts_with(open_copies_dir()));
+        assert!(std::fs::metadata(&copy).unwrap().permissions().readonly());
+        assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&file).unwrap());
+        assert_eq!(safe_filename("..\\a:b?.pdf"), "a_b_.pdf");
+        assert_eq!(safe_filename("con. "), "con");
+    }
+}

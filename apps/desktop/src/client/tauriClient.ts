@@ -1,16 +1,22 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
-import type { DocumentClient } from './DocumentClient';
+import type { DocumentClient, FileDropEvent } from './DocumentClient';
 import type { FolioEvent } from './generated';
 
 /** Must match folio_core::contract::EVENT_NAME. */
 const EVENT_NAME = 'folio:event';
+/** Drops, emitted by the host after it granted the dropped paths. */
+const DROP_EVENT = 'folio:file-drop';
+
+/** True inside the desktop app's webview, false in a plain browser. */
+export function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
 
 /**
  * Calls Tauri commands named after the core functions (snake_case). Every command takes a
  * single argument named `req` (or `documentId`, `undoId`, `batchId`, `paused`, `settings`,
- * `kind`, `filters`). Only `library_status` exists until track G registers the rest.
+ * `kind`, `filters`, `libraryDir`). Paths are only accepted if a picker or drop granted them.
  */
 export function createTauriClient(): DocumentClient {
   const call = <T>(command: string, args?: Record<string, unknown>) => invoke<T>(command, args);
@@ -54,19 +60,14 @@ export function createTauriClient(): DocumentClient {
     pickFile: (filters) => call('pick_file', { filters }),
     openOriginal: (documentId) => call('open_original', { documentId }),
     revealLibraryFolder: () => call('reveal_library_folder'),
+    openLibrary: (libraryDir) => call('open_library', { libraryDir }),
     saveFolder: (req) => call('save_folder', { req }),
     saveCategory: (req) => call('save_category', { req }),
     saveTag: (req) => call('save_tag', { req }),
     savePerson: (req) => call('save_person', { req }),
     saveSavedView: (req) => call('save_saved_view', { req }),
     deleteEntity: (req) => call('delete_entity', { req }),
-    onFileDrop: (listener) =>
-      unlistenLater(
-        getCurrentWebview().onDragDropEvent(({ payload: p }) => {
-          if (p.type === 'over') return;
-          listener(p.type === 'leave' ? { type: 'leave' } : { type: p.type, paths: p.paths });
-        }),
-      ),
+    onFileDrop: (listener) => unlistenLater(listen<FileDropEvent>(DROP_EVENT, (e) => listener(e.payload))),
     subscribe: (listener) => unlistenLater(listen<FolioEvent>(EVENT_NAME, (e) => listener(e.payload))),
   };
 }

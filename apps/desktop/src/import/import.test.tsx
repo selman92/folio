@@ -105,7 +105,7 @@ describe('Progress row', () => {
     });
     const pause = vi.spyOn(client, 'setProcessingPaused').mockImplementation(async (p) => {
       paused = p;
-      emit({ type: 'libraryStatus', libraryId: 'lib_mock', documentCount: 10, pendingJobs: 3, failedJobs: 1, lowDiskSpace: false, processingPaused: p });
+      emit({ type: 'libraryStatus', libraryId: 'lib_mock', libraryDir: 'C:\\lib', documentCount: 10, pendingJobs: 3, failedJobs: 1, lowDiskSpace: false, processingPaused: p });
     });
     const cancel = vi.spyOn(client, 'cancelImport');
     const retry = vi.spyOn(client, 'retryFailed');

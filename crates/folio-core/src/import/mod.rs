@@ -87,6 +87,9 @@ pub fn import_batch(lib: &Library, req: ImportBatchRequest) -> Result<ImportBatc
     let total = candidates.len() as u32;
     for (i, c) in candidates.iter().enumerate() {
         let path = display(&c.path);
+        if lib.read(|r| is_cancelled(r, &batch_id))? {
+            break; // cancel_batch: files already imported stay
+        }
         let seen: bool = lib.read(|r| already_imported(r, &batch_id, &path))?;
         if !seen {
             let needed = c.size + store::SAFETY_MARGIN_BYTES;
@@ -124,18 +127,44 @@ pub fn import_batch(lib: &Library, req: ImportBatchRequest) -> Result<ImportBatc
         let document_ids = q.query_map([&batch_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let receipt = ImportBatchReceipt { batch_id: batch_id.clone(), document_ids, duplicates, skipped };
         tx.execute(
-            "UPDATE import_batch SET state = 'done', receipt_json = ?2 WHERE id = ?1",
+            "UPDATE import_batch SET state = iif(state = 'cancelled', 'cancelled', 'done'), receipt_json = ?2 WHERE id = ?1",
             (&batch_id, serde_json::to_string(&receipt)?),
         )?;
+        if is_cancelled(tx, &batch_id)? {
+            cancel_queued_jobs(tx, &batch_id)?; // jobs of a file committed while cancelling
+        }
         Ok(receipt)
     })
 }
 
 /// `cancelImport`: stops a running batch before its next file and cancels its jobs still
 /// queued. Files already imported stay; finished work is never undone.
-#[allow(unused_variables)] // stub
 pub fn cancel_batch(lib: &Library, batch_id: &str) -> Result<(), FolioError> {
-    todo!("track G")
+    let found = lib.write(|tx| {
+        let found = tx.execute(
+            "UPDATE import_batch SET state = iif(state = 'done', 'done', 'cancelled') WHERE id = ?1 AND library_id = ?2",
+            (batch_id, lib.id()),
+        )?;
+        cancel_queued_jobs(tx, batch_id)?;
+        Ok(found)
+    })?;
+    if found == 0 {
+        return Err(FolioError::NotFound(format!("import batch {batch_id}")));
+    }
+    jobs::emit_progress(lib, jobs::progress(lib, Some(batch_id))?, true);
+    Ok(())
+}
+
+fn cancel_queued_jobs(tx: &Connection, batch_id: &str) -> Result<(), FolioError> {
+    tx.execute(
+        "UPDATE job SET state = 'cancelled', updated_at = ?2 WHERE batch_id = ?1 AND state = 'queued'",
+        (batch_id, now_ms()),
+    )?;
+    Ok(())
+}
+
+fn is_cancelled(c: &Connection, batch_id: &str) -> Result<bool, FolioError> {
+    Ok(c.query_row("SELECT state = 'cancelled' FROM import_batch WHERE id = ?1", [batch_id], |r| r.get(0))?)
 }
 
 /// The batch for this idempotency key, created if new, with its receipt if it finished.
@@ -279,7 +308,7 @@ fn commit_file(
 
     let media_type: String = tx.query_row("SELECT media_type FROM blob WHERE id = ?1", [&blob_id], |r| r.get(0))?;
     for (stage, ordinal) in initial_jobs(&media_type) {
-        jobs::enqueue(tx, stage, &rev, ordinal, "")?;
+        jobs::enqueue(tx, stage, &rev, ordinal, crate::extract::ENGINE_VERSION)?;
     }
     search::index_metadata(tx, std::slice::from_ref(&doc))?;
     tx.execute(

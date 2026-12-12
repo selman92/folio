@@ -11,4 +11,12 @@ available: boolean,
 /**
  * Files imported from it so far.
  */
-imported: number, lastImportedAt: number | null, };
+imported: number, lastImportedAt: number | null, 
+/**
+ * When the folder was last polled.
+ */
+lastScanAt: number | null, 
+/**
+ * Files seen but not handled yet (still being written, or waiting a second look).
+ */
+pending: number, };

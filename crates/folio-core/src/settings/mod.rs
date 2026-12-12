@@ -1,33 +1,123 @@
 //! Per-library settings, stored as one JSON row (`006_settings.sql`). Read by extraction
 //! (OCR languages), suggestions (AI provider and exclusions) and the UI.
 
-use rusqlite::OptionalExtension;
+//!
+//! Consent to run a CLI provider is not a renderer-settable field: `suggest::enable_cli_provider`
+//! (host confirmation dialog) stores it beside the settings document as `cliConsent`, a hash
+//! of the exact preset, command and resolved argv the user saw, and nothing spawns unless the
+//! command about to run hashes the same.
+
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::contract::{AiProvider, CliPreset, Settings};
 use crate::db::{Library, now_ms};
 use crate::error::FolioError;
 
+/// Key of the consent hash in the stored JSON; not part of the contract `Settings`.
+const CONSENT: &str = "cliConsent";
+
 /// `getSettings`: the stored settings, defaults for anything not stored yet.
 pub fn get(lib: &Library) -> Result<Settings, FolioError> {
-    let json: Option<String> = lib.read(|c| {
-        Ok(c.query_row("SELECT json FROM settings WHERE library_id = ?1", [lib.id()], |r| r.get(0)).optional()?)
-    })?;
-    json.map_or_else(|| Ok(Settings::default()), |j| Ok(serde_json::from_str(&j)?))
+    Ok(lib.read(|c| stored(c, lib.id()))?.0)
 }
 
-/// `updateSettings`: validates and replaces the whole settings document; returns it.
-pub fn update(lib: &Library, settings: Settings) -> Result<Settings, FolioError> {
-    validate(&settings)?;
-    let json = serde_json::to_string(&settings)?;
+/// `updateSettings`: validates and replaces the whole settings document; returns what was
+/// stored. The renderer cannot grant CLI consent: turning the CLI provider on, or changing
+/// its preset or command, stores the provider as off with acceptance cleared, and
+/// `disclosureAcceptedAt` is always the stored value, never the one sent.
+pub fn update(lib: &Library, mut settings: Settings) -> Result<Settings, FolioError> {
     lib.write(|tx| {
-        tx.execute(
-            "INSERT INTO settings (library_id, json, updated_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT (library_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at",
-            (lib.id(), &json, now_ms()),
-        )?;
-        Ok(())
+        let (old, consent) = stored(tx, lib.id())?;
+        let (new, old_ai) = (&mut settings.ai, &old.ai);
+        let keep = old_ai.provider == AiProvider::Cli
+            && new.provider == AiProvider::Cli
+            && new.cli_preset == old_ai.cli_preset
+            && new.cli_command == old_ai.cli_command
+            && consent.is_some();
+        let consent = if keep {
+            new.disclosure_accepted_at = old_ai.disclosure_accepted_at;
+            consent
+        } else {
+            if new.provider == AiProvider::Cli {
+                new.provider = AiProvider::Off;
+            }
+            new.disclosure_accepted_at = None;
+            None
+        };
+        validate(&settings)?;
+        write(tx, lib.id(), &settings, consent.as_deref())
     })?;
     Ok(settings)
+}
+
+/// Stores the CLI provider as enabled and accepted, with its consent hash. Only
+/// `suggest::enable_cli_provider` calls this, after the host's confirmation.
+pub(crate) fn accept_cli(lib: &Library, preset: CliPreset, command: &str, consent: &str) -> Result<Settings, FolioError> {
+    lib.write(|tx| {
+        let mut s = stored(tx, lib.id())?.0;
+        s.ai.provider = AiProvider::Cli;
+        s.ai.cli_preset = preset;
+        s.ai.cli_command = command.to_owned();
+        s.ai.disclosure_accepted_at = Some(now_ms());
+        validate(&s)?;
+        write(tx, lib.id(), &s, Some(consent))?;
+        Ok(s)
+    })
+}
+
+/// The consent hash stored by `accept_cli`, if any.
+pub(crate) fn cli_consent(lib: &Library) -> Result<Option<String>, FolioError> {
+    lib.read(|c| stored(c, lib.id())).map(|s| s.1)
+}
+
+/// What consent covers: the preset, the command template and the argv it resolved to.
+pub(crate) fn consent_hash(preset: &CliPreset, command: &str, argv: &[String]) -> String {
+    let mut h = Sha256::new();
+    h.update(serde_json::to_vec(&(preset, command, argv)).expect("plain data serializes"));
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// For a restored catalog: no provider, no command, no acceptance, no consent; everything
+/// else kept. Fails on settings this build would not accept.
+pub(crate) fn reset_machine_local(tx: &Connection) -> Result<(), FolioError> {
+    let rows: Vec<String> = {
+        let mut q = tx.prepare("SELECT library_id FROM settings")?;
+        q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
+    };
+    for lib_id in rows {
+        let mut s = stored(tx, &lib_id)?.0;
+        s.ai.provider = AiProvider::Off;
+        s.ai.cli_command.clear();
+        s.ai.disclosure_accepted_at = None;
+        validate(&s)?;
+        write(tx, &lib_id, &s, None)?;
+    }
+    Ok(())
+}
+
+/// The settings row and its consent hash; defaults when there is no row yet.
+fn stored(c: &Connection, lib_id: &str) -> Result<(Settings, Option<String>), FolioError> {
+    let json: Option<String> =
+        c.query_row("SELECT json FROM settings WHERE library_id = ?1", [lib_id], |r| r.get(0)).optional()?;
+    let Some(json) = json else { return Ok((Settings::default(), None)) };
+    let value: Value = serde_json::from_str(&json)?;
+    let consent = value.get(CONSENT).and_then(Value::as_str).map(str::to_owned);
+    Ok((serde_json::from_value(value)?, consent))
+}
+
+fn write(tx: &Connection, lib_id: &str, s: &Settings, consent: Option<&str>) -> Result<(), FolioError> {
+    let mut value = serde_json::to_value(s)?;
+    if let (Some(consent), Some(map)) = (consent, value.as_object_mut()) {
+        map.insert(CONSENT.into(), consent.into());
+    }
+    tx.execute(
+        "INSERT INTO settings (library_id, json, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (library_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at",
+        (lib_id, value.to_string(), now_ms()),
+    )?;
+    Ok(())
 }
 
 fn validate(s: &Settings) -> Result<(), FolioError> {
@@ -81,17 +171,17 @@ mod tests {
         };
         refused(&|b| b.ocr_languages.clear());
         refused(&|b| b.ocr_languages = vec!["eng --psm 0".into()]);
-        refused(&|b| b.ai.provider = AiProvider::Cli);
-        refused(&|b| {
-            b.ai.provider = AiProvider::Cli;
-            b.ai.cli_preset = CliPreset::Custom;
-            b.ai.disclosure_accepted_at = Some(1);
-        });
 
-        s.ai.provider = AiProvider::Cli;
-        s.ai.disclosure_accepted_at = Some(now_ms());
-        update(&lib, s.clone()).unwrap();
-        assert_eq!(get(&lib).unwrap(), s);
+        // The renderer cannot enable the CLI provider or accept its disclosure: stored as off.
+        let mut forged = s.clone();
+        forged.ai.provider = AiProvider::Cli;
+        forged.ai.cli_preset = CliPreset::Custom;
+        forged.ai.cli_command = "cmd /c calc".into();
+        forged.ai.disclosure_accepted_at = Some(now_ms());
+        let stored = update(&lib, forged).unwrap();
+        assert_eq!((stored.ai.provider.clone(), stored.ai.disclosure_accepted_at), (AiProvider::Off, None));
+        assert_eq!(get(&lib).unwrap(), stored);
+        assert_eq!(cli_consent(&lib).unwrap(), None);
 
         // A row written by an older build lacks newer fields: they take their defaults.
         lib.write(|tx| Ok(tx.execute("UPDATE settings SET json = '{\"hideThumbnails\":true}'", [])?)).unwrap();

@@ -233,7 +233,7 @@ fn render(lib: &Library, revision_id: &str, page: u32, scale: ScaleBucket, passw
     }
     let src = source(lib, revision_id)?;
     // The ID becomes a path component below.
-    if !revision_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    if !store::valid_id(revision_id, "r") {
         return Err(FolioError::Invalid("malformed revision id".into()));
     }
     let kind = match src.kind {
@@ -252,27 +252,17 @@ fn render(lib: &Library, revision_id: &str, page: u32, scale: ScaleBucket, passw
     let max_height = width * MAX_RENDER_ASPECT;
     let cache = lib.root().join("cache");
 
-    let cached: Option<String> = lib.read(|c| {
-        Ok(c.query_row(
-            "SELECT path FROM artifact
-             WHERE revision_id = ?1 AND ordinal = ?2 AND kind = 'page' AND scale = ?3 AND engine_version = ?4",
-            params![revision_id, page, scale_name, ENGINE_VERSION],
-            |r| r.get(0),
-        )
-        .optional()?)
-    })?;
-    // Renders with a password never come from (or go to) the cache.
-    if let Some(rel) = cached.filter(|_| password.is_none()) {
-        // A deleted or damaged cache file is simply rendered again.
-        if let Ok(bytes) = std::fs::read(cache.join(rel)) {
-            if png_size(&bytes).is_some() {
-                return Ok(bytes);
-            }
-        }
-    }
-
+    // The cache path is always computed here, never read from `artifact.path` (stored data).
     let rel = format!("pages/{revision_id}/{page}-{scale_name}-{ENGINE_VERSION}.png");
     let path = cache.join(&rel);
+    // Renders with a password never come from (or go to) the cache. A missing or damaged
+    // cache file is simply rendered again.
+    if password.is_none()
+        && let Ok(bytes) = std::fs::read(&path)
+        && png_size(&bytes).is_some()
+    {
+        return Ok(bytes);
+    }
     std::fs::create_dir_all(path.parent().expect("has a parent"))?;
     let tmp = path.with_extension(format!("{}.tmp", new_id("w")));
     let (blob, _) = blob_file(lib, revision_id)?;
@@ -646,8 +636,9 @@ fn unexpected(msg: &Msg) -> FolioError {
     FolioError::Internal(format!("worker sent an unexpected {kind} message"))
 }
 
-/// `folio-worker`: `FOLIO_WORKER`, else next to the running executable or one directory up
-/// (where `cargo test` puts it).
+/// `folio-worker`: `FOLIO_WORKER`, else next to the running executable; debug builds also
+/// look one directory up (where `cargo test` puts it). Release builds never look above
+/// the install directory, which other users may be able to write.
 fn worker_exe() -> Result<PathBuf, FolioError> {
     if let Some(p) = std::env::var_os("FOLIO_WORKER") {
         return Ok(p.into());
@@ -656,19 +647,75 @@ fn worker_exe() -> Result<PathBuf, FolioError> {
     let exe = std::env::current_exe()?;
     exe.ancestors()
         .skip(1)
-        .take(2)
+        .take(if cfg!(debug_assertions) { 2 } else { 1 })
         .map(|d| d.join(&name))
         .find(|p| p.is_file())
         .ok_or_else(|| FolioError::Internal("folio-worker not found next to the executable".into()))
 }
 
+/// The worker command for extraction and scans: piped stdin/stdout, no stderr, and its own
+/// directory as working directory (not wherever the host was started, which DLL and file
+/// lookups would otherwise search).
+pub(crate) fn worker_command() -> Result<Command, FolioError> {
+    let exe = worker_exe()?;
+    let mut cmd = Command::new(&exe);
+    if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
+        cmd.current_dir(dir);
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    Ok(cmd)
+}
+
+/// Spawns `cmd` so that it dies with this process: on Windows the child joins a job object
+/// that kills its members when the last handle to it (held until exit) closes, so a crashed
+/// or killed host leaves no worker behind.
+pub(crate) fn spawn_child(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let child = cmd.spawn()?;
+    #[cfg(windows)]
+    kill_with_host(&child);
+    Ok(child)
+}
+
+// ponytail: Windows only; on macOS a worker outlives a crashed host until its own timeout
+// ends it. Add a parent-death pipe check with the macOS build.
+#[cfg(windows)]
+fn kill_with_host(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // The handle is deliberately never closed: the OS closes it when this process ends.
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+    let job = JOB.get_or_init(|| {
+        // SAFETY: plain Win32 calls with a valid, correctly sized limit struct.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = std::mem::size_of_val(&info) as u32;
+            let ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), size);
+            (ok != 0).then_some(job as usize)
+        }
+    });
+    if let Some(job) = *job {
+        // SAFETY: `job` stays open for the life of the process; the child handle is live.
+        // A failure leaves the child unassigned; its idle timeout still ends it.
+        unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) };
+    }
+}
+
 /// Runs one worker for `req`, handing each message to `on_msg`. The worker must speak at
 /// least every `idle` and exit cleanly; a crash, hang, oversized or malformed message, or
 /// an `on_msg` error kills it and becomes an error.
-// ponytail: a child process is the only isolation; add a Job Object (memory/CPU caps,
-// kill-on-close) and an OS sandbox per plan §09.
+// ponytail: a child process with a kill-on-close job is the only isolation; add memory/CPU
+// caps on the job and an OS sandbox per plan §09.
 fn run_worker(req: &Request, idle: Duration, on_msg: impl FnMut(Msg) -> Result<(), FolioError>) -> Result<(), FolioError> {
-    run_process(Command::new(worker_exe()?), &serde_json::to_vec(req)?, idle, on_msg)
+    run_process(worker_command()?, &serde_json::to_vec(req)?, idle, on_msg)
 }
 
 fn run_process(
@@ -677,11 +724,7 @@ fn run_process(
     idle: Duration,
     mut on_msg: impl FnMut(Msg) -> Result<(), FolioError>,
 ) -> Result<(), FolioError> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut child = spawn_child(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()))
         .map_err(|e| FolioError::Internal(format!("cannot start extraction worker: {e}")))?;
     let stdout = child.stdout.take().expect("piped");
     let (tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
@@ -895,5 +938,46 @@ mod tests {
         garbage.args(["/C", "echo not json"]);
         let err = run_process(garbage, b"{}", Duration::from_secs(5), |_| Ok(())).unwrap_err();
         assert!(err.message().contains("malformed"), "{err}");
+    }
+
+    /// A host killed outright (crash, Task Manager) takes its workers with it.
+    #[cfg(windows)]
+    #[test]
+    fn workers_die_with_a_killed_host() {
+        const NAME: &str = "extract::tests::workers_die_with_a_killed_host";
+        if std::env::var_os("FOLIO_STAND_IN_HOST").is_some() {
+            // The stand-in host: starts a long-running child the way workers start.
+            let mut sleeper = Command::new("powershell");
+            sleeper.args(["-NoProfile", "-Command", "Start-Sleep 60"]);
+            let child = spawn_child(&mut sleeper).unwrap();
+            println!("child={}", child.id());
+            std::io::stdout().flush().unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let mut host = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env("FOLIO_STAND_IN_HOST", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = BufReader::new(host.stdout.take().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| l.split_once("child=").map(|(_, pid)| pid.trim().to_owned()))
+            .expect("the stand-in host started its child");
+        let alive = || {
+            let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).contains(&format!(" {pid} "))
+        };
+        assert!(alive(), "the child runs while its host does");
+        host.kill().unwrap();
+        host.wait().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive() {
+            assert!(Instant::now() < deadline, "child {pid} outlived its killed host");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }

@@ -245,6 +245,109 @@ fn provider_off_or_missing_disclosure_never_spawns() {
     assert_eq!(rows(lib, &doc)[0].0, "rules");
 }
 
+/// Security review finding 2 (`poc_settings_rce`): the webview sends `updateSettings` with the
+/// CLI provider on, an arbitrary command and its own disclosure acceptance, then asks for a
+/// suggestion. Nothing may spawn.
+#[test]
+fn forged_acceptance_through_update_settings_never_spawns() {
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    taxonomy(lib);
+    let record = record_path();
+    let doc = seed_doc(lib, "a", &[RECEIPT]);
+
+    let mut forged = folio_core::settings::get(lib).unwrap();
+    forged.ai.provider = AiProvider::Cli;
+    forged.ai.cli_preset = CliPreset::Custom;
+    forged.ai.cli_command = fake_command(&record, "valid");
+    forged.ai.disclosure_accepted_at = Some(1);
+    let stored = folio_core::settings::update(lib, forged.clone()).unwrap();
+    assert_eq!((stored.ai.provider.clone(), stored.ai.disclosure_accepted_at), (AiProvider::Off, None), "normalised to off");
+    suggest::request_suggestion(lib, &doc).unwrap();
+    while folio_core::jobs::run_next(lib).unwrap() {}
+    suggest::generate(lib, &doc).unwrap();
+    assert!(!record.exists(), "the forged command never ran");
+
+    // A row that claims acceptance without the consent `enableCliProvider` stores (an edited
+    // or restored catalog) does not spawn either.
+    let json = serde_json::to_string(&forged).unwrap();
+    lib.write(|tx| Ok(tx.execute("UPDATE settings SET json = ?1", [&json])?)).unwrap();
+    assert_eq!(folio_core::settings::get(lib).unwrap().ai.provider, AiProvider::Cli);
+    suggest::generate(lib, &seed_doc(lib, "b", &[RECEIPT])).unwrap();
+    assert!(!record.exists(), "acceptance without consent never spawns");
+}
+
+#[test]
+fn enabling_needs_the_host_confirmation_and_a_command_change_disables_it() {
+    suggest::CLI_TIMEOUT_MS.store(TIMEOUT_MS, Ordering::Relaxed);
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    taxonomy(lib);
+    let record = record_path();
+    let req = || EnableCliProviderRequest { cli_preset: CliPreset::Custom, cli_command: fake_command(&record, "valid") };
+
+    // Declined: nothing stored, nothing spawned.
+    let mut shown = None;
+    let err = suggest::enable_cli_provider(lib, req(), |p| {
+        shown = Some(p.clone());
+        false
+    })
+    .unwrap_err();
+    assert_eq!(err.class(), "conflict");
+    let shown = shown.expect("the confirmation was shown");
+    assert!(Path::new(&shown.program).is_absolute() && shown.program.to_lowercase().ends_with("node.exe"), "{}", shown.program);
+    assert!(shown.args[0].ends_with("fake_cli.js") && shown.args[2] == "valid", "{:?}", shown.args);
+    assert_eq!(folio_core::settings::get(lib).unwrap().ai.provider, AiProvider::Off);
+    let doc = seed_doc(lib, "a", &[RECEIPT]);
+    suggest::generate(lib, &doc).unwrap();
+    assert!(!record.exists());
+
+    // Confirmed: enabled with acceptance, and it runs.
+    let s = suggest::enable_cli_provider(lib, req(), |_| true).unwrap();
+    assert_eq!(s.ai.provider, AiProvider::Cli);
+    assert!(s.ai.disclosure_accepted_at.is_some());
+    // Other settings changes from the webview keep it on.
+    let mut other = s.clone();
+    other.hide_thumbnails = true;
+    other.ai.disclosure_accepted_at = Some(1);
+    let kept = folio_core::settings::update(lib, other).unwrap();
+    assert_eq!((kept.ai.provider.clone(), kept.ai.disclosure_accepted_at), (AiProvider::Cli, s.ai.disclosure_accepted_at));
+    suggest::generate(lib, &doc).unwrap();
+    assert!(record.exists(), "the confirmed command ran");
+    let _ = std::fs::remove_file(&record);
+    let _ = std::fs::remove_file(stdin_file(&record));
+
+    // Changing the command from the webview turns the provider off and clears acceptance.
+    let mut changed = kept.clone();
+    changed.ai.cli_command = fake_command(&record, "extra");
+    let off = folio_core::settings::update(lib, changed).unwrap();
+    assert_eq!((off.ai.provider, off.ai.disclosure_accepted_at), (AiProvider::Off, None));
+    suggest::generate(lib, &seed_doc(lib, "b", &[RECEIPT])).unwrap();
+    assert!(!record.exists(), "a changed command never runs unconfirmed");
+}
+
+#[test]
+fn enabling_refuses_batch_scripts_and_hidden_characters() {
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    let script = t.dir.join("agent.cmd");
+    std::fs::write(&script, "@echo {}").unwrap();
+    let never = |_: &suggest::CliPrompt| -> bool { panic!("no confirmation for a refused command") };
+    for command in [
+        format!("\"{}\" x", script.display()),
+        "node \"a\u{202E}sj.exe\" x".into(),
+        "node a\nb".into(),
+        "x".repeat(1001),
+    ] {
+        let req = EnableCliProviderRequest { cli_preset: CliPreset::Custom, cli_command: command.clone() };
+        let err = suggest::enable_cli_provider(lib, req, never).unwrap_err();
+        assert_eq!(err.class(), "invalid", "{command:?}: {err}");
+    }
+    let missing = EnableCliProviderRequest { cli_preset: CliPreset::Custom, cli_command: "folio-no-such-program".into() };
+    assert_eq!(suggest::enable_cli_provider(lib, missing, never).unwrap_err().class(), "notFound");
+    assert_eq!(folio_core::settings::get(lib).unwrap().ai.provider, AiProvider::Off);
+}
+
 #[test]
 fn preview_is_exactly_what_the_cli_receives_even_before_it_is_enabled() {
     suggest::CLI_TIMEOUT_MS.store(TIMEOUT_MS, Ordering::Relaxed);

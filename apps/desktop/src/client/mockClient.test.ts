@@ -123,8 +123,16 @@ describe('mock client', () => {
     expect(await count('f_home')).toBe(home + moved);
 
     const settings = await c.getSettings();
-    await expect(c.updateSettings({ ...settings, ai: { ...settings.ai, provider: 'cli' } })).rejects.toMatchObject({ class: 'invalid' });
-    const saved = await c.updateSettings({ ...settings, hideThumbnails: true });
+    // As the core: updateSettings never turns the CLI provider on; enableCliProvider does.
+    const forged = await c.updateSettings({ ...settings, ai: { ...settings.ai, provider: 'cli', disclosureAcceptedAt: 1 } });
+    expect(forged.ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
+    await expect(c.enableCliProvider({ cliPreset: 'custom', cliCommand: ' ' })).rejects.toMatchObject({ class: 'invalid' });
+    const on = await c.enableCliProvider({ cliPreset: 'custom', cliCommand: 'agent --json' });
+    expect(on.ai.provider).toBe('cli');
+    const saved = await c.updateSettings({ ...on, hideThumbnails: true });
+    expect(saved.ai.provider).toBe('cli');
     expect((await c.getSettings()).hideThumbnails).toBe(saved.hideThumbnails);
+    const changed = await c.updateSettings({ ...saved, ai: { ...saved.ai, cliCommand: 'other' } });
+    expect(changed.ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
   });
 });

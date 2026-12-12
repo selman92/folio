@@ -124,6 +124,11 @@ pub(super) fn call(ai: &AiSettings) -> Option<Call> {
     let (name, argv, env): (&str, Vec<String>, &'static [&'static str]) = match ai.cli_preset {
         CliPreset::Claude => ("claude", preset("claude", CLAUDE_ARGS)?, &["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"]),
         CliPreset::Codex => ("codex", preset("codex", CODEX_ARGS)?, &["OPENAI_API_KEY", "CODEX_HOME"]),
+        // Never a batch script: Windows runs those through cmd.exe, which re-parses the
+        // user's arguments. The presets may resolve to npm's `codex.cmd`/`claude.cmd` shims;
+        // their arguments are our constants and the payload goes on stdin, and std refuses
+        // arguments it cannot quote safely for cmd.exe, so that stays allowed.
+        CliPreset::Custom if batch_file(&ai.cli_command) => return None,
         CliPreset::Custom => {
             let mut argv = split_command(&ai.cli_command);
             let program = which(argv.first()?)?;
@@ -132,6 +137,12 @@ pub(super) fn call(ai: &AiSettings) -> Option<Call> {
         }
     };
     Some(Call { provider: format!("cli:{name}"), config: format!("cli:{name}:{}", ai.cli_command), argv, env })
+}
+
+/// Whether a custom command's program is (or resolves to) a `.cmd`/`.bat` script.
+pub(super) fn batch_file(command: &str) -> bool {
+    let is_batch = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    split_command(command).first().is_some_and(|name| is_batch(Path::new(name)) || which(name).is_some_and(|p| is_batch(&p)))
 }
 
 fn preset(name: &str, args: &[&str]) -> Option<Vec<String>> {

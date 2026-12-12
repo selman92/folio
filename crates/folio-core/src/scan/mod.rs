@@ -8,7 +8,6 @@ pub(crate) mod worker;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -160,11 +159,7 @@ fn assemble(lib: &Library, images: &[Image]) -> Result<Staged, FolioError> {
 /// Runs `folio-worker` with one scan request and returns its reply. A crash, hang or
 /// malformed reply is an `Internal` error; the worker is killed on timeout.
 fn run_worker(request: &[u8], timeout: Duration) -> Result<ScanReply, FolioError> {
-    let mut child = Command::new(worker_exe()?)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut child = crate::extract::spawn_child(&mut crate::extract::worker_command()?)
         .map_err(|e| FolioError::Internal(format!("cannot start scan worker: {e}")))?;
     let stdout = child.stdout.take().expect("piped");
     let reader = std::thread::spawn(move || {
@@ -194,21 +189,6 @@ fn run_worker(request: &[u8], timeout: Duration) -> Result<ScanReply, FolioError
     serde_json::from_slice(out.trim_ascii()).map_err(|e| FolioError::Internal(format!("scan worker sent malformed output: {e}")))
 }
 
-/// `folio-worker`: `FOLIO_WORKER`, else next to the running executable or one directory up
-/// (where `cargo test` puts it). Same lookup as `extract`, which keeps its own private.
-fn worker_exe() -> Result<PathBuf, FolioError> {
-    if let Some(p) = std::env::var_os("FOLIO_WORKER") {
-        return Ok(p.into());
-    }
-    let name = format!("folio-worker{}", std::env::consts::EXE_SUFFIX);
-    let exe = std::env::current_exe()?;
-    exe.ancestors()
-        .skip(1)
-        .take(2)
-        .map(|d| d.join(&name))
-        .find(|p| p.is_file())
-        .ok_or_else(|| FolioError::Internal("folio-worker not found next to the executable".into()))
-}
 
 fn stored_receipt(c: &Connection, lib_id: &str, key: &str) -> Result<Option<ImportBatchReceipt>, FolioError> {
     let json: Option<Option<String>> = c

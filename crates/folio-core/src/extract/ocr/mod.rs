@@ -65,8 +65,9 @@ fn load() -> Result<Engine, String> {
     paddle::Paddle::load(&dir).map(Engine::Paddle)
 }
 
-/// `FOLIO_OCR_MODELS` if set (exclusively), else `ocr-models` next to the executable, else
-/// `vendor/ocr-models` in an ancestor directory (development checkouts).
+/// `FOLIO_OCR_MODELS` if set (exclusively), else `ocr-models` next to the executable; debug
+/// builds also try `vendor/ocr-models` in an ancestor directory (development checkouts).
+/// Release builds never walk up (`onnxruntime.dll` is loaded from here; see `bind_pdfium`).
 fn models_dir() -> Option<PathBuf> {
     let complete = |d: &PathBuf| [paddle::DET_MODEL, paddle::REC_MODEL, paddle::REC_DICT, paddle::ORT_LIB].iter().all(|f| d.join(f).is_file());
     if let Some(p) = std::env::var_os("FOLIO_OCR_MODELS") {
@@ -75,6 +76,6 @@ fn models_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?.to_path_buf();
     std::iter::once(dir.join("ocr-models"))
-        .chain(dir.ancestors().map(|a| a.join("vendor").join("ocr-models")))
+        .chain(dir.ancestors().filter(|_| cfg!(debug_assertions)).map(|a| a.join("vendor").join("ocr-models")))
         .find(complete)
 }

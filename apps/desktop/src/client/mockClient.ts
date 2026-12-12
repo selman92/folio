@@ -784,9 +784,28 @@ export function createMockClient(): DocumentClient {
     },
 
     async updateSettings(next) {
-      const bad = validSettings(next);
+      // As the core: the renderer never enables the CLI provider or accepts its disclosure.
+      const s = clone(next);
+      const old = settings.ai;
+      const keep = old.provider === 'cli' && s.ai.provider === 'cli' && s.ai.cliPreset === old.cliPreset && s.ai.cliCommand === old.cliCommand;
+      if (keep) s.ai.disclosureAcceptedAt = old.disclosureAcceptedAt;
+      else {
+        if (s.ai.provider === 'cli') s.ai.provider = 'off';
+        s.ai.disclosureAcceptedAt = null;
+      }
+      const bad = validSettings(s);
       if (bad) throw bad;
-      settings = clone(next);
+      settings = s;
+      return clone(settings);
+    },
+
+    async enableCliProvider({ cliPreset, cliCommand }) {
+      // The host's native confirmation is not mocked: it always says yes.
+      const s = clone(settings);
+      s.ai = { ...s.ai, provider: 'cli', cliPreset, cliCommand, disclosureAcceptedAt: Date.now() };
+      const bad = validSettings(s);
+      if (bad) throw bad;
+      settings = s;
       return clone(settings);
     },
 

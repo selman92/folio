@@ -11,6 +11,7 @@ import type {
   DocumentIdsRequest,
   DocumentPage,
   DocumentRecord,
+  EnableCliProviderRequest,
   ExportReceipt,
   ExportRequest,
   Filters,
@@ -115,8 +116,18 @@ export interface DocumentClient {
   getBackupStatus(): Promise<BackupStatus>;
   restoreBackup(req: RestoreRequest): Promise<RestoreReceipt>;
   getSettings(): Promise<Settings>;
-  /** Replaces the whole settings document; resolves to what was stored. */
+  /**
+   * Replaces the whole settings document; resolves to what was stored. Never enables the CLI
+   * provider: turning it on, or changing its preset or command, is stored as provider `off`
+   * with acceptance cleared, and `disclosureAcceptedAt` is always the stored value.
+   */
   updateSettings(settings: Settings): Promise<Settings>;
+  /**
+   * The only way to turn the CLI provider on. The host shows its own confirmation naming the
+   * exact program and arguments; resolves to the stored settings on yes, fails with
+   * `conflict` when declined, `invalid` for a refused command, `notFound` when not installed.
+   */
+  enableCliProvider(req: EnableCliProviderRequest): Promise<Settings>;
   /** Queues suggestion generation for one document. */
   requestSuggestion(documentId: string): Promise<void>;
   /** Exactly what the configured provider would be sent for this document. */

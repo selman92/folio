@@ -91,7 +91,7 @@ fn reconcile_after_a_crash_at_every_point_of_an_import() {
     let mut s = Staging::create(t.lib()).unwrap();
     s.write(b"placed but never catalogued").unwrap();
     let staged = s.finish().unwrap();
-    let orphan = store::blob_file(t.lib(), &staged.sha256);
+    let orphan = store::blob_file(t.lib(), &staged.sha256).unwrap();
     store::place(t.lib(), staged).unwrap();
     assert!(orphan.is_file());
     // Crash point 3 is `kept`: committed. And a committed document whose bytes vanished.

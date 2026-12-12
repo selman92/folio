@@ -168,8 +168,10 @@ fn fit(w: f64, h: f64, width: u32, max_h: u32) -> (u32, u32) {
 // PDF
 // ---------------------------------------------------------------------------
 
-/// PDFium from `FOLIO_PDFIUM_PATH` (file or directory) if set, else next to the executable,
-/// else `vendor/pdfium` in an ancestor directory (development checkouts).
+/// PDFium from `FOLIO_PDFIUM_PATH` (file or directory) if set, else next to the executable;
+/// debug builds also try `vendor/pdfium` in an ancestor directory (development checkouts).
+/// Release builds never walk up: an installed copy would reach `C:\vendor`, which any
+/// local user can create.
 // pdfium-render needs its `thread_safe` feature even here: without it, iterating pages
 // crashed with an access violation against PDFium 8179.
 fn bind_pdfium() -> R<Pdfium> {
@@ -181,7 +183,11 @@ fn bind_pdfium() -> R<Pdfium> {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let dir = exe.parent().ok_or("no executable directory")?.to_path_buf();
             std::iter::once(dir.join(&name))
-                .chain(dir.ancestors().map(|a| a.join("vendor").join("pdfium").join("bin").join(&name)))
+                .chain(
+                    dir.ancestors()
+                        .filter(|_| cfg!(debug_assertions))
+                        .map(|a| a.join("vendor").join("pdfium").join("bin").join(&name)),
+                )
                 .collect()
         }
     };

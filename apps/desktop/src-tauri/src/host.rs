@@ -286,7 +286,7 @@ impl Host {
         let blob = store::blob_path(&lib, &doc.revision_id)?;
         let dir = open_copies_dir().join(new_id("o"));
         std::fs::create_dir_all(&dir)?;
-        let dest = dir.join(safe_filename(&doc.original_filename));
+        let dest = dir.join(open_name(&doc.original_filename, &doc.media_type));
         std::fs::copy(&blob, &dest)?;
         let mut perms = std::fs::metadata(&dest)?.permissions();
         perms.set_readonly(true);
@@ -357,9 +357,8 @@ impl Host {
     }
 
     /// Stops the workers, waiting briefly for them. A job still running is left to its
-    /// lease: the next start reconciles and requeues it.
-    // ponytail: extraction child processes are not killed here; they end when their output
-    // pipe closes with this process.
+    /// lease: the next start reconciles and requeues it. Worker processes still running die
+    /// with this process (`extract::spawn_child` puts them in a kill-on-close job object).
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -466,6 +465,37 @@ pub fn clear_open_copies() {
 }
 
 /// The last path component of `name`, with characters Windows forbids replaced.
+/// The copy's name for the shell to open: the original name, but with an extension that
+/// matches the sniffed bytes. The stored name is untrusted (a restored catalog can say
+/// `invoice.pdf.bat`), and the extension decides which program the shell starts.
+fn open_name(name: &str, media_type: &str) -> String {
+    let allowed: &[&str] = match media_type {
+        "application/pdf" => &["pdf"],
+        "image/jpeg" => &["jpg", "jpeg"],
+        "image/png" => &["png"],
+        "image/tiff" => &["tif", "tiff"],
+        "image/heic" => &["heic", "heif"],
+        "text/markdown" => &["md", "markdown"],
+        "text/plain" => &["txt", "csv", "log"],
+        m if m.ends_with(".document") => &["docx"],
+        m if m.ends_with(".sheet") => &["xlsx"],
+        m if m.ends_with(".presentation") => &["pptx"],
+        "application/zip" => &["zip"],
+        _ => &["bin"],
+    };
+    let name = safe_filename(name);
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+    if allowed.contains(&ext.to_lowercase().as_str()) {
+        return name;
+    }
+    let stem = if ext.is_empty() { &name } else { stem };
+    // Device names (`CON`, `NUL.txt`, …) are not files on Windows.
+    let device = stem.split('.').next().unwrap_or_default().to_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT")));
+    format!("{}{stem}.{}", if reserved { "_" } else { "" }, allowed[0])
+}
+
 fn safe_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String =

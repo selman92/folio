@@ -674,7 +674,8 @@ contract! {
         pub cli_preset: CliPreset,
         /// Command template for `custom`; ignored for the presets.
         pub cli_command: String,
-        /// When the user accepted the cloud disclosure; `cli` requires it.
+        /// When the user accepted the cloud disclosure; `cli` requires it. Set only by
+        /// `enableCliProvider`; `updateSettings` ignores the value sent.
         pub disclosure_accepted_at: Option<i64>,
         /// Documents filed here are never sent to a CLI provider.
         pub excluded_category_ids: Vec<String>,
@@ -698,6 +699,15 @@ contract! {
         Claude,
         Codex,
         Custom,
+    }
+
+    /// The only way to turn the CLI provider on: the host shows its own confirmation naming
+    /// the exact program and arguments, and stores acceptance only when the user confirms.
+    /// Declining fails with `conflict`. `updateSettings` never enables it.
+    pub struct EnableCliProviderRequest {
+        pub cli_preset: CliPreset,
+        /// Command template for `custom`; ignored for the presets.
+        pub cli_command: String,
     }
 }
 

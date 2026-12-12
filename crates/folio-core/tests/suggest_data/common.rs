@@ -185,15 +185,17 @@ pub fn rules(lib: &Library) {
     set_ai(lib, |ai| ai.provider = AiProvider::Rules);
 }
 
-/// The CLI provider with the fake agent: `node fake_cli.js <record> <mode>`.
-pub fn fake_cli(lib: &Library, record: &Path, mode: &str) {
+/// The command template that runs the fake agent: `node fake_cli.js <record> <mode>`.
+pub fn fake_command(record: &Path, mode: &str) -> String {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/suggest_data/fake_cli.js");
-    set_ai(lib, |ai| {
-        ai.provider = AiProvider::Cli;
-        ai.cli_preset = CliPreset::Custom;
-        ai.cli_command = format!("node \"{}\" \"{}\" {mode}", script.display(), record.display());
-        ai.disclosure_accepted_at = Some(now_ms());
-    });
+    format!("node \"{}\" \"{}\" {mode}", script.display(), record.display())
+}
+
+/// The CLI provider with the fake agent, enabled the only way there is: a confirmation
+/// that says yes.
+pub fn fake_cli(lib: &Library, record: &Path, mode: &str) {
+    let req = EnableCliProviderRequest { cli_preset: CliPreset::Custom, cli_command: fake_command(record, mode) };
+    folio_core::suggest::enable_cli_provider(lib, req, |_| true).unwrap();
 }
 
 pub fn pending(lib: &Library, doc: &str) -> Suggestion {

@@ -10,7 +10,7 @@
 //! Derived data (`cache/`) is skipped; previews re-render on demand. Recovery needs only the
 //! passphrase: `age -d` and `tar -x` open an archive without Folio.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -22,10 +22,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::contract::{BackupReceipt, BackupRequest, BackupStatus, RestoreReceipt, RestoreRequest};
-use crate::db::{Library, load_documents, new_id, now_ms};
+use crate::contract::{BackupReceipt, BackupRequest, BackupStatus, JobStage, RestoreReceipt, RestoreRequest};
+use crate::db::{Library, enum_to_sql, load_documents, new_id, now_ms};
 use crate::error::FolioError;
-use crate::{search, store};
+use crate::{extract, import, jobs, search, settings, store};
 
 const FORMAT: &str = "folio-backup";
 const FORMAT_VERSION: u32 = 1;
@@ -40,6 +40,11 @@ const COUNTED: &[&str] = &[
     "document_person", "page", "text_correction", "saved_view",
 ];
 const MIGRATIONS: &[(u32, &str, &str)] = include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
+/// `(table, id prefix)`: a restored row whose ID is not `db::new_id(prefix)`-shaped is refused.
+const ID_SHAPES: &[(&str, &str)] = &[
+    ("library", "lib"), ("document", "d"), ("revision", "r"), ("blob", "b"), ("folder", "f"), ("category", "c"),
+    ("tag", "t"), ("person", "p"), ("alias", "a"), ("saved_view", "v"),
+];
 
 // ponytail: "Back up now" only. The opt-in schedule and snapshot retention (seven daily, four
 // weekly) are deferred; add them with the settings UI that offers a schedule.
@@ -146,6 +151,12 @@ pub fn backup_status(lib: &Library) -> Result<BackupStatus, FolioError> {
 
 /// `restoreBackup`: restores into the empty `target_dir`, validates schema and hashes and
 /// rebuilds indexes. Needs no open library; never touches the current one.
+///
+/// An archive is someone else's file until checked (anyone can encrypt a tar with a
+/// passphrase they share): the restored catalog must have exactly this build's schema,
+/// well-formed hashes and IDs, and an original or a `missingBlobs` entry for every blob row,
+/// or the restore fails and leaves nothing. Machine-local and consent state is then reset
+/// (`neutralise`), so opening the result runs nothing the user did not set up here.
 pub fn restore_backup(req: RestoreRequest) -> Result<RestoreReceipt, FolioError> {
     let RestoreRequest { archive_path, target_dir, passphrase } = req;
     let passphrase = SecretString::from(passphrase);
@@ -182,6 +193,8 @@ fn restore_into(archive: &Path, target: &Path, passphrase: &SecretString) -> Res
     })?;
 
     let lib = Library::open(target)?; // runs migrations up to this build
+    vet_catalog(&lib, &manifest)?;
+    lib.write(neutralise)?;
     let active: Vec<String> = lib.read(|c| {
         let mut q = c.prepare("SELECT id FROM document WHERE trashed_at IS NULL ORDER BY id")?;
         let rows = q.query_map([], |r| r.get(0))?;
@@ -203,13 +216,85 @@ fn restore_into(archive: &Path, target: &Path, passphrase: &SecretString) -> Res
         Ok(q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
     })?;
     for sha in shas.iter().filter(|s| !manifest.missing_blobs.contains(s)) {
-        if !store::blob_file(&lib, sha).is_file() {
+        if !store::blob_file(&lib, sha)?.is_file() {
             return Err(FolioError::Internal(format!("restored original {sha} is not where the library looks")));
         }
     }
     // Open every record the way the UI will before reporting success.
     let loaded = lib.read(|c| load_documents(c, &active))?;
     Ok(loaded.len() as u32)
+}
+
+/// The restored catalog is one this build would have written: the same tables, indexes and
+/// triggers (no planted trigger can undo `neutralise` or rewrite rows later), intact
+/// references, 64-hex hashes, `new_id`-shaped IDs (they become paths and URLs), and every
+/// blob row either shipped in the archive or listed as missing.
+fn vet_catalog(lib: &Library, m: &Manifest) -> Result<(), FolioError> {
+    let refuse = |what: &str| FolioError::Invalid(format!("this backup's catalog was not written by Folio: {what}"));
+    let schema = |c: &Connection| -> rusqlite::Result<Vec<(String, String, Option<String>)>> {
+        let mut q = c.prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_stat%' ORDER BY type, name")?;
+        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()
+    };
+    let fresh = Connection::open_in_memory()?;
+    for (_, name, sql) in MIGRATIONS {
+        fresh.execute_batch(sql).map_err(|e| FolioError::Database(format!("migration {name}: {e}")))?;
+    }
+    let want = schema(&fresh)?;
+    let shipped: HashSet<&str> = m.files.iter().filter(|f| f.path != CATALOG).map(|f| f.sha256.as_str()).collect();
+    let missing: HashSet<&str> = m.missing_blobs.iter().map(String::as_str).collect();
+    lib.read(|c| {
+        if schema(c)? != want {
+            return Err(refuse("its tables, indexes or triggers differ"));
+        }
+        if c.prepare("PRAGMA foreign_key_check")?.exists([])? {
+            return Err(refuse("it has broken references"));
+        }
+        let mut q = c.prepare("SELECT sha256 FROM blob")?;
+        for sha in q.query_map([], |r| r.get::<_, String>(0))? {
+            let sha = sha?;
+            if !is_sha256(&sha) || !(shipped.contains(sha.as_str()) || missing.contains(sha.as_str())) {
+                return Err(refuse("an original is malformed or neither included nor listed as missing"));
+            }
+        }
+        for (table, prefix) in ID_SHAPES {
+            let mut q = c.prepare(&format!("SELECT id FROM {table}"))?;
+            for id in q.query_map([], |r| r.get::<_, String>(0))? {
+                if !store::valid_id(&id?, prefix) {
+                    return Err(refuse(&format!("a malformed {table} id")));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Resets what belongs to the machine and the person who set it up, not to the catalog:
+/// - AI: provider `off`, CLI command, disclosure acceptance and CLI consent cleared (preset,
+///   exclusions and the other settings kept);
+/// - the watch folder and its ledger;
+/// - backup history (destinations are paths on the other machine);
+/// - queued and running jobs (restored job rows could name any work), with extraction and
+///   thumbnails queued again for current revisions that have no extraction job left.
+fn neutralise(tx: &rusqlite::Transaction) -> Result<(), FolioError> {
+    settings::reset_machine_local(tx)?;
+    tx.execute_batch(
+        "DELETE FROM watch_file; DELETE FROM watch_folder; DELETE FROM backup_run;
+         DELETE FROM job WHERE state IN ('queued', 'running');",
+    )?;
+    let todo: Vec<(String, String)> = {
+        let mut q = tx.prepare(
+            "SELECT r.id, b.media_type FROM document d
+             JOIN revision r ON r.id = d.current_revision_id JOIN blob b ON b.id = r.blob_id
+             WHERE NOT EXISTS (SELECT 1 FROM job j WHERE j.revision_id = r.id AND j.stage = ?1)",
+        )?;
+        q.query_map([enum_to_sql(&JobStage::Extract)?], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
+    };
+    for (revision, media_type) in todo {
+        for (stage, ordinal) in import::initial_jobs(&media_type) {
+            jobs::enqueue(tx, stage, &revision, ordinal, extract::ENGINE_VERSION)?;
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -252,7 +337,7 @@ fn build_manifest(lib: &Library, snapshot: &Path, created_at: i64) -> Result<Man
     let mut files = vec![FileEntry { path: CATALOG.into(), sha256, size }];
     let mut missing_blobs = Vec::new();
     for (sha, size) in blobs {
-        let present = fs::metadata(store::blob_file(lib, &sha)).is_ok_and(|m| m.is_file() && m.len() == size as u64);
+        let present = fs::metadata(store::blob_file(lib, &sha)?).is_ok_and(|m| m.is_file() && m.len() == size as u64);
         if present {
             files.push(FileEntry { path: format!("blobs/{sha}"), sha256: sha, size: size as u64 });
         } else {
@@ -306,7 +391,7 @@ fn write_archive(
     for entry in &manifest.files {
         let source = match entry.path.as_str() {
             CATALOG => catalog.to_path_buf(),
-            _ => store::blob_file(lib, &entry.sha256),
+            _ => store::blob_file(lib, &entry.sha256)?,
         };
         let got = append(&mut tar, &entry.path, entry.size, File::open(source)?.take(entry.size))?;
         if got != (entry.sha256.clone(), entry.size) {
@@ -419,6 +504,11 @@ fn check_manifest(m: &Manifest) -> Result<(), FolioError> {
     }
     if catalogs != 1 {
         return Err(FolioError::Invalid("backup manifest lists no catalog".into()));
+    }
+    let shipped: HashSet<&str> = m.files.iter().map(|f| f.sha256.as_str()).collect();
+    let mut listed = HashSet::new();
+    if let Some(bad) = m.missing_blobs.iter().find(|s| !is_sha256(s) || shipped.contains(s.as_str()) || !listed.insert(*s)) {
+        return Err(FolioError::Invalid(format!("backup manifest lists an invalid missing original {bad:?}")));
     }
     Ok(())
 }

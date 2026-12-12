@@ -10,3 +10,4 @@ serde.workspace = true
 serde_json.workspace = true
 ts-rs = "12"
 uuid = { version = "1", features = ["v4"] }
+unicode-normalization = "0.1"

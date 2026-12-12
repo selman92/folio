@@ -60,3 +60,103 @@
 
 .doc-art { display: block; width: 100%; height: 100%; }
 .doc-art svg { width: 100%; height: 100%; }
+
+/* Chip: tag (inspector), add (dashed "+ Add tag"), filter (accent, removable). */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+}
+button.chip:hover { border-color: var(--ink-3); color: var(--ink); }
+.chip.active { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.chip-add { padding: 0 7px; gap: 3px; background: transparent; border-style: dashed; color: var(--ink-3); }
+button.chip-add:hover { border-color: var(--ink-2); }
+.chip-filter { background: var(--accent-soft); border-color: transparent; color: var(--accent-ink); }
+.chip:has(.chip-remove) { padding-right: 3px; gap: 4px; }
+.chip-remove { width: 17px; height: 17px; flex: none; border-radius: 4px; color: inherit; opacity: .7; }
+.chip-remove:hover { opacity: 1; background: var(--bg-hover); }
+
+/* Checkbox: native input, restyled; the check glyph sits on top of it. */
+.checkbox { display: inline-flex; align-items: flex-start; gap: 9px; cursor: pointer; font-size: 12.5px; color: var(--ink); }
+.checkbox-box { display: inline-grid; flex: none; margin-top: 1px; }
+.checkbox-box > * { grid-area: 1 / 1; }
+.checkbox input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 4px;
+  background: transparent;
+  cursor: inherit;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.checkbox input:checked { background: var(--accent); border-color: var(--accent); }
+.checkbox input:disabled { opacity: .5; cursor: default; }
+.checkbox-box svg { place-self: center; color: #FFF; pointer-events: none; opacity: 0; }
+.checkbox input:checked + svg { opacity: 1; }
+.checkbox-label { min-width: 0; }
+
+/* OptionMenu */
+.option-menu-anchor { display: contents; }
+.option-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 80;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: min(380px, calc(100vh - 16px));
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow-float);
+  animation: fade-in var(--dur-menu) var(--ease);
+}
+.option-menu-filter {
+  height: 30px;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  outline: none;
+}
+.option-menu-filter:focus { border-color: var(--ink-3); }
+.option-menu-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; outline: none; }
+.option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.option.active { background: var(--bg-hover); }
+.option-menu-list:focus-visible .option.active,
+.option-menu-filter:focus-visible ~ .option-menu-list .option.active { box-shadow: inset 0 0 0 1px var(--ink-3); }
+.option svg { color: var(--ink-3); flex: none; }
+.option-check { width: 14px; display: inline-grid; place-items: center; flex: none; }
+.option-check svg { color: var(--accent); }
+.option-create { color: var(--accent-ink); }
+.option-create .option-check svg { color: var(--accent-ink); }
+.option-hint { font: 500 11px/1 var(--font-mono); color: var(--ink-3); }
+.option-empty { padding: 8px; color: var(--ink-3); }
+.option-menu-footer { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); display: flex; gap: 6px; }

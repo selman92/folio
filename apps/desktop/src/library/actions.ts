@@ -36,6 +36,31 @@ export async function trashOrRestore(client: DocumentClient, ids: string[], rest
   if (s.selectedId && ids.includes(s.selectedId)) s.open(null);
 }
 
+/** Copies the documents' originals to a folder the user picks. Nothing is overwritten. */
+export async function exportDocuments(client: DocumentClient, ids: string[]) {
+  try {
+    const destinationDir = await client.pickDirectory();
+    if (!destinationDir) return;
+    const r = await client.exportDocuments({ documentIds: ids, destinationDir, useTitles: true, includeManifest: false, onConflict: 'rename' });
+    toast(`Exported ${files(r.written)} to ${destinationDir}`);
+  } catch (e) {
+    toast(isFolioError(e) ? `Could not export: ${e.message}` : 'Could not export');
+  }
+}
+
+/** Deletes trashed documents and their stored files for good. There is no undo. */
+export async function purge(client: DocumentClient, ids: string[]) {
+  try {
+    const r = await client.purgeDocuments({ documentIds: ids, mutationId: mutationId() });
+    toast(`${files(r.affected)} deleted permanently`);
+    const s = useApp.getState();
+    s.setSelection(s.selection.filter((id) => !ids.includes(id)));
+    if (s.selectedId && ids.includes(s.selectedId)) s.open(null);
+  } catch (e) {
+    failed(e);
+  }
+}
+
 export async function toggleStar(client: DocumentClient, doc: DocumentRecord) {
   const starred = !doc.starred;
   try {

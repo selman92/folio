@@ -10,4 +10,9 @@ imageUrl: string | null,
 /**
  * Page size in points.
  */
-width: number, height: number, textBoxes: Array<TextBox>, highlights: Array<Rect>, };
+width: number, height: number, textBoxes: Array<TextBox>, highlights: Array<Rect>, 
+/**
+ * The page's text, only for formats with no page image (plain text, Markdown):
+ * the reader shows it in place of the image.
+ */
+text: string | null, };

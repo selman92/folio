@@ -6,7 +6,7 @@ import {
   type DocumentFlag, type DocumentRecord, type GetPageRequest, type Rect,
 } from '../client';
 import { useUpdateDocument } from '../inspector/useUpdateDocument';
-import { Button, Icon, IconButton, isTyping, modalOpen } from '../ui';
+import { Button, Highlight, Icon, IconButton, isTyping, modalOpen } from '../ui';
 import * as actions from './actions';
 import { nextZoom, useReader, type Zoom } from './readerState';
 import './reader.css';
@@ -60,6 +60,21 @@ export const rectStyle = (r: Rect): CSSProperties => ({
 });
 
 /** The selected document's page with search, find and evidence highlights. Fills its container. */
+/**
+ * Where the search words occur in a text document.
+ * ponytail: plain case-insensitive matching; the core's diacritic folding is not mirrored,
+ * so "isik" does not light up "ışık" here though search finds it.
+ */
+function termOffsets(text: string, term: string): [number, number][] {
+  const lower = text.toLowerCase();
+  if (lower.length !== text.length) return []; // case mapping moved the offsets
+  const out: [number, number][] = [];
+  for (const w of term.toLowerCase().split(/\s+/).filter((w) => w.length > 1)) {
+    for (let i = lower.indexOf(w); i !== -1; i = lower.indexOf(w, i + w.length)) out.push([i, i + w.length]);
+  }
+  return out;
+}
+
 export function Reader() {
   const selectedId = useApp((s) => s.selectedId);
   const { data: doc, isError } = useDocument(selectedId);
@@ -256,6 +271,12 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
                   ))}
                 </div>
               )}
+            </div>
+          ) : view?.text != null && !cardFlag ? (
+            <div className="rd-paper rd-plain" ref={paperRef} style={paperStyle} data-fit={zoom === 'width' ? 'width' : undefined}>
+              <pre className="rd-plain-text">
+                <Highlight text={view.text} offsets={termOffsets(view.text, term)} />
+              </pre>
             </div>
           ) : cardFlag ? (
             <Recovery flag={cardFlag} doc={doc} card retry={error ? () => void pageQuery.refetch() : undefined} />

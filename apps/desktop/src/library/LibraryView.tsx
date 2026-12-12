@@ -15,12 +15,12 @@ import { VirtualItems } from './VirtualItems';
 import './library.css';
 
 /** Split rows (browse / hit), table rows and gallery search hits have fixed heights. */
-const SPLIT_ROW = 85;
-const SPLIT_HIT = 126;
-const TABLE_ROW = 58;
-const HIT_CARD = 94;
+const SPLIT_ROW = 94;
+const SPLIT_HIT = 138;
+const TABLE_ROW = 62;
+const HIT_CARD = 102;
 /** Gallery card: cover at the mockup's 1.22 aspect plus two lines of info. */
-const cardHeight = (w: number) => w / 1.22 + 54;
+const cardHeight = (w: number) => w / 1.22 + 62;
 
 /** The library region: header, the current view (or search results), batch bar and empty states. */
 export function LibraryView() {

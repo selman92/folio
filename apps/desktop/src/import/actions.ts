@@ -6,6 +6,7 @@ import { isFolioError, type DocumentClient, type DocumentRecord } from '../clien
 export type Flow =
   | { step: 'preview'; paths: string[]; folder: boolean; folderId: string | null; note?: string }
   | { step: 'scan'; paths: string[] }
+  | { step: 'receipt'; paths: string[]; folderId: string | null }
   | { step: 'password'; doc: DocumentRecord };
 
 interface ImportState {
@@ -68,12 +69,14 @@ export function previewDropped(paths: string[]): void {
  * The one entry point for Scan and Add files (topbar menu, first-run panel): `files` and `folder`
  * open their native picker, then the preview.
  */
-export function requestImport(kind: 'files' | 'folder' | 'scan'): void {
-  if (kind !== 'scan') return void pickAndPreview(kind);
+export function requestImport(kind: 'files' | 'folder' | 'scan' | 'receipt'): void {
+  if (kind === 'files' || kind === 'folder') return void pickAndPreview(kind);
   void (async () => {
     try {
-      const paths = await hostClient().pickImportPaths('images');
-      if (paths.length) openFlow({ step: 'scan', paths });
+      const paths = await hostClient().pickImportPaths(kind === 'receipt' ? 'receipt' : 'images');
+      if (!paths.length) return;
+      if (kind === 'receipt') openFlow({ step: 'receipt', paths, folderId: currentFolder() });
+      else openFlow({ step: 'scan', paths });
     } catch (e) {
       toast(errorText('Could not open the file picker', e));
     }

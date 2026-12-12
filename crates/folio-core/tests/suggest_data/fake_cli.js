@@ -34,6 +34,17 @@ function respond(text) {
   const out = (v) => process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v));
   switch (mode) {
     case 'valid': return out(valid);
+    case 'explanatory-tr': return out({
+      ...valid,
+      title: 'FORMA 2026 Aralık Ev Eşyası Satış Fişi',
+    });
+    case 'new-taxonomy': return out({
+      title: '2026-12-12 FORMA Receipt',
+      newCategory: 'Household',
+      newFolder: 'Home / Furniture',
+      newTags: ['Warranty', 'oak-desk', 'receipts'],
+      evidence: [{ page: 1, text: 'CUSTOMER / ADA KAYA' }],
+    });
     case 'fenced': return out('```json\n' + JSON.stringify(valid) + '\n```\n');
     case 'extra': return out({ ...valid, command: 'rm -rf / && move-all', confidence: 0.99,
       date: { ...valid.date, extra: 'exec' }, people: [{ ...valid.people[0], grantAccess: true }] });

@@ -4,7 +4,8 @@ import {
   isFolioError, mutationId, useCatalog, useClient, useDocument, useSettings, useSuggestion,
   type DocumentChange, type DocumentFlag, type DocumentRecord, type PersonLink,
 } from '../client';
-import { exportDocument } from '../reader/actions';
+import { exportDocuments, trashOrRestore } from '../library/actions';
+import { PurgeButton } from '../library/BatchBar';
 import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, formatBytes } from '../ui';
 import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions } from './names';
 import { Review } from './Review';
@@ -50,8 +51,20 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
   const catalog = useCatalog();
   const update = useUpdateDocument();
   const aiOff = useSettings().data?.ai.provider === 'off';
+  const [suggesting, setSuggesting] = useState(false);
   const save = (changes: DocumentChange[], message: string) => void update(doc, changes, message);
   const fail = (e: unknown) => useApp.getState().showToast(isFolioError(e) ? `Could not save: ${e.message}` : 'Could not save the change');
+
+  const requestAi = async () => {
+    setSuggesting(true);
+    try {
+      await client.requestSuggestion(doc.id);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setSuggesting(false);
+    }
+  };
 
   const folder = doc.folderId ? folderPath(catalog, doc.folderId) : null;
   const category = doc.categoryId ? catalog.categories.get(doc.categoryId) : undefined;
@@ -79,10 +92,14 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
       {doc.reviewState === 'inbox' && (
         <div className="insp-inbox">
           <span className="grow">In the Inbox, with no suggested filing.</span>
-          {aiOff && (
+          {aiOff ? (
             <button type="button" className="insp-ai-link" onClick={() => useApp.getState().openSettings('ai')}>
               Suggestions are off. Settings → AI suggestions
             </button>
+          ) : (
+            <Button icon="spark" disabled={suggesting} onClick={() => void requestAi()}>
+              {suggesting ? 'Analyzing…' : 'Suggest with AI'}
+            </Button>
           )}
           <Button
             variant="accent"
@@ -150,10 +167,13 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <OptionMenu
             label="People"
             searchable
-            placeholder="Find a person…"
+            placeholder="Find or add a person…"
             options={personOptions(catalog)}
             value={[]}
             onChange={([id]) => save([{ op: 'addPeople', people: [{ personId: id, role: null }] }], `Linked ${catalog.people.get(id)?.name ?? 'person'}`)}
+            onCreate={(name) =>
+              client.savePerson({ name, aliases: [] }).then((p) => save([{ op: 'addPeople', people: [{ personId: p.id, role: null }] }], `Linked ${p.name}`), fail)
+            }
           >
             <Chip variant="add">Add person</Chip>
           </OptionMenu>
@@ -196,10 +216,26 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <Icon name="shield" size={14} />
           <span>{integrity(doc.flags)}</span>
         </p>
-        <div className="insp-actions">
-          <Button icon="download" className="grow" onClick={() => exportDocument(doc)}>Export</Button>
-          <Button icon="trash" aria-label="Move to trash" title="Move to trash" onClick={() => void trash()} />
-        </div>
+        {doc.hasSourceScan && (
+          <button
+            type="button"
+            className="insp-ai-link"
+            onClick={() => void client.openSourceScan(doc.id).catch(fail)}
+          >
+            View original
+          </button>
+        )}
+        {doc.trashedAt === null ? (
+          <div className="insp-actions">
+            <Button icon="download" className="grow" onClick={() => void exportDocuments(client, [doc.id])}>Export</Button>
+            <Button icon="trash" aria-label="Move to trash" title="Move to trash" onClick={() => void trash()} />
+          </div>
+        ) : (
+          <div className="insp-actions">
+            <Button icon="check" className="grow" onClick={() => void trashOrRestore(client, [doc.id], true)}>Restore</Button>
+            <PurgeButton ids={[doc.id]} />
+          </div>
+        )}
       </section>
     </div>
   );

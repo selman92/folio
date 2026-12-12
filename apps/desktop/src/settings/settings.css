@@ -7,7 +7,7 @@
   min-height: min(520px, 62vh);
 }
 .set-nav { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 2px; }
-.set-tab { justify-content: flex-start; height: 34px; padding: 0 10px; font-size: 13px; color: var(--ink-2); }
+.set-tab { justify-content: flex-start; height: 34px; padding: 0 10px; font-size: 0.8125rem; color: var(--ink-2); }
 .set-tab svg { color: var(--ink-3); }
 .set-tab[aria-selected="true"] { background: var(--bg-active); color: var(--ink); font-weight: 550; }
 .set-tab[aria-selected="true"] svg { color: var(--ink); }
@@ -15,22 +15,22 @@
 .set-panel { display: flex; flex-direction: column; gap: 22px; padding-bottom: 6px; animation: fade-in var(--dur-fast) var(--ease); }
 .set-group { display: flex; flex-direction: column; gap: 10px; }
 .set-group + .set-group { padding-top: 20px; border-top: 1px solid var(--line-subtle); }
-.set-group h3 { font-size: 13.5px; font-weight: 600; color: var(--ink); }
-.set-group h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.set-group h3 { font-size: 0.8438rem; font-weight: 600; color: var(--ink); }
+.set-group h4 { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--ink); }
 
 .set-strong { display: block; font-weight: 550; color: var(--ink); }
-.set-hint { display: block; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
-.set-label { font-size: 12px; font-weight: 550; color: var(--ink-2); }
+.set-hint { display: block; font-size: 0.75rem; line-height: 1.45; color: var(--ink-3); }
+.set-label { font-size: 0.75rem; font-weight: 550; color: var(--ink-2); }
 .set-label-block { display: flex; flex-direction: column; gap: 5px; }
 .set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .set-row .checkbox { flex: 1; min-width: 0; }
 
 .set-field { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 6px; }
-.set-field legend { padding: 0; margin-bottom: 6px; font-size: 12px; font-weight: 550; color: var(--ink-2); }
+.set-field legend { padding: 0; margin-bottom: 6px; font-size: 0.75rem; font-weight: 550; color: var(--ink-2); }
 
 /* Segmented radio group: native radios, styled by their label. */
 .set-seg { align-self: flex-start; display: inline-flex; gap: 2px; padding: 2px; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; }
-.set-seg label { position: relative; padding: 4px 12px; border-radius: 6px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+.set-seg label { position: relative; padding: 4px 12px; border-radius: 6px; font-size: 0.7813rem; color: var(--ink-2); cursor: pointer; }
 .set-seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .set-seg label:has(:checked) { background: var(--bg-card); color: var(--ink); font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
 .set-seg label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -41,7 +41,7 @@
 .set-radio:has(:checked) { border-color: var(--ink-3); background: var(--bg-rail); }
 .set-radio input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
 
-.set-input { width: 100%; height: 32px; padding: 0 10px; font-size: 12.5px; color: var(--ink); background: var(--bg-input); border: 1px solid var(--line-field); border-radius: 8px; }
+.set-input { width: 100%; height: 32px; padding: 0 10px; font-size: 0.7813rem; color: var(--ink); background: var(--bg-input); border: 1px solid var(--line-field); border-radius: 8px; }
 .set-input:focus { border-color: var(--ink-3); }
 .set-input[aria-invalid="true"] { border-color: var(--accent); }
 
@@ -54,20 +54,20 @@
   .set-pathrow { grid-template-columns: minmax(0, 1fr) auto; }
   .set-pathrow > .set-label { grid-column: 1 / -1; }
 }
-.set-path { min-height: 30px; padding: 6px 10px; font-size: 11.5px; color: var(--ink); background: var(--bg-well); border-radius: 7px; overflow-wrap: anywhere; }
+.set-path { min-height: 30px; padding: 6px 10px; font-size: 0.7188rem; color: var(--ink); background: var(--bg-well); border-radius: 7px; overflow-wrap: anywhere; }
 .set-box { display: flex; flex-direction: column; gap: 6px; }
 
-.set-note { min-height: 1em; font-size: 12px; color: var(--status-ok); }
+.set-note { min-height: 1em; font-size: 0.75rem; color: var(--status-ok); }
 /* Empty live regions leave the flow but stay in the accessibility tree, so later text is announced. */
 .set-note:empty, .set-result-host:empty { position: absolute; }
 .set-error, .set-note-error { color: var(--accent-ink); }
-p.set-error { font-size: 12.5px; }
+p.set-error { font-size: 0.7813rem; }
 
 .set-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ink-3); vertical-align: 1px; }
 .set-dot-ok { background: var(--status-ok); }
 .set-okline { color: var(--ink-2); }
 
-.set-warn { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; font-size: 12.5px; color: var(--accent-ink); background: var(--accent-soft); border-radius: 8px; }
+.set-warn { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; font-size: 0.7813rem; color: var(--accent-ink); background: var(--accent-soft); border-radius: 8px; }
 .set-warn svg { margin-top: 2px; }
 
 /* AI: current state and the disclosure step. */
@@ -85,7 +85,7 @@ p.set-error { font-size: 12.5px; }
   overflow: auto;
   margin: 0;
   padding: 10px 12px;
-  font: 11.5px/1.55 var(--font-mono);
+  font: 0.7188rem/1.55 var(--font-mono);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -99,5 +99,5 @@ p.set-error { font-size: 12.5px; }
 
 /* Backup, restore and export forms. */
 .set-form { display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--bg-rail); border: 1px solid var(--line); border-radius: 10px; }
-.set-result { padding: 10px 12px; font-size: 12.5px; color: var(--ink); background: var(--bg-rail); border-left: 3px solid var(--status-ok); border-radius: 6px; overflow-wrap: anywhere; }
+.set-result { padding: 10px 12px; font-size: 0.7813rem; color: var(--ink); background: var(--bg-rail); border-left: 3px solid var(--status-ok); border-radius: 6px; overflow-wrap: anywhere; }
 .set-result-warn { border-left-color: var(--accent); background: var(--accent-soft); }

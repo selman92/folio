@@ -18,6 +18,10 @@ const ADD: MenuOption[] = [
   { id: 'files', label: 'Files…', icon: 'plus' },
   { id: 'folder', label: 'Folder…', icon: 'folderPlus' },
 ];
+const SCAN: MenuOption[] = [
+  { id: 'receipt', label: 'Scan receipt…', icon: 'spark', hint: 'Parse items' },
+  { id: 'scan', label: 'Scan document…', icon: 'scan', hint: 'Multi-page' },
+];
 
 /** Add files: a small menu, Files… or Folder…, each straight to its native picker. */
 export function AddMenu() {
@@ -116,9 +120,11 @@ export function Topbar() {
           </Button>
         </OptionMenu>
         <IconButton icon="settings" label="Settings" size={15} onClick={() => openSettings()} />
-        <Button icon="scan" aria-label="Scan" onClick={() => requestImport('scan')}>
-          <span className="shell-label">Scan</span>
-        </Button>
+        <OptionMenu label="Scan" menu options={SCAN} value={[]} onChange={([kind]) => requestImport(kind as 'scan' | 'receipt')}>
+          <Button icon="scan" aria-label="Scan">
+            <span className="shell-label">Scan</span>
+          </Button>
+        </OptionMenu>
         <AddMenu />
       </div>
     </div>

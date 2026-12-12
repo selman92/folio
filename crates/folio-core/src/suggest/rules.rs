@@ -10,7 +10,7 @@ use crate::contract::{DatePrecision, FieldKey, PersonLink};
 use crate::db::{Library, load_documents};
 use crate::error::FolioError;
 
-pub(super) fn propose(lib: &Library, ctx: &Ctx) -> Result<Proposal, FolioError> {
+pub(super) fn propose(lib: &Library, ctx: &Ctx, title_language: &str) -> Result<Proposal, FolioError> {
     let mut p = Proposal::default();
     let Some(first) = ctx.blocks.first() else { return Ok(p) };
     let quote = |page: u32, line: &str| Quote { page, text: line.chars().take(super::MAX_QUOTE_CHARS).collect() };
@@ -134,7 +134,9 @@ pub(super) fn propose(lib: &Library, ctx: &Ctx) -> Result<Proposal, FolioError> 
     // Title from verified fields: date · issuer · kind (+ identifier); issuer · kind when the
     // date is uncertain.
     let kind_label = category.as_ref().map(|(c, _, _)| c.label.clone()).or_else(|| {
-        kind.as_ref().map(|(k, ..)| k.label.to_owned()).filter(|l| find_word(&all, &fold(l)).is_some())
+        kind.as_ref()
+            .filter(|(k, ..)| title_language == "tr" || find_word(&all, &fold(k.label)).is_some())
+            .map(|(k, ..)| if title_language == "tr" { k.label_tr.to_owned() } else { k.label.to_owned() })
     });
     let subject = match (&kind_label, &ident) {
         (Some(k), Some((id, _))) if !id.contains('/') => Some(format!("{k} {id}")),
@@ -146,7 +148,7 @@ pub(super) fn propose(lib: &Library, ctx: &Ctx) -> Result<Proposal, FolioError> 
             _ => d.value.clone(),
         });
         let parts: Vec<String> = [date_part, issuer.as_ref().map(|(n, _)| n.clone()), subject].into_iter().flatten().collect();
-        if parts.len() >= 2 || issuer.is_some() {
+        if parts.len() >= 2 {
             p.title = Some(parts.join(" · "));
             p.preselect.push(FieldKey::Title);
         }
@@ -167,6 +169,7 @@ fn line_with<'a>(blocks: &'a [Block], word: &str) -> Option<(u32, &'a str)> {
 struct Kind {
     /// Title word when no category exists to name it.
     label: &'static str,
+    label_tr: &'static str,
     /// Category names (English and Turkish) this kind files under.
     names: &'static [&'static str],
     strong: &'static [&'static str],
@@ -176,42 +179,49 @@ struct Kind {
 const KINDS: &[Kind] = &[
     Kind {
         label: "Invoice",
+        label_tr: "Fatura",
         names: &["invoice", "fatura"],
         strong: &["invoice", "fatura", "faturası"],
         weak: &["invoice number", "due date", "billed to", "bill to", "vat", "kdv", "amount due"],
     },
     Kind {
         label: "Receipt",
+        label_tr: "Makbuz",
         names: &["receipt", "makbuz", "fiş"],
         strong: &["receipt", "makbuz", "fiş", "fişi"],
         weak: &["store", "paid in full", "total", "cashier", "kasa", "warranty", "toplam"],
     },
     Kind {
         label: "Contract",
+        label_tr: "Sözleşme",
         names: &["contract", "agreement", "sözleşme"],
         strong: &["contract", "agreement", "lease", "sözleşme", "sözleşmesi"],
         weak: &["tenant", "landlord", "kiracı", "kiraya veren", "signature", "imza", "deposit", "depozito"],
     },
     Kind {
         label: "Statement",
+        label_tr: "Hesap Özeti",
         names: &["statement", "ekstre", "hesap özeti"],
         strong: &["statement", "ekstre", "hesap özeti"],
         weak: &["closing balance", "opening balance", "account holder", "balance"],
     },
     Kind {
         label: "Policy",
+        label_tr: "Poliçe",
         names: &["policy", "insurance", "poliçe", "sigorta"],
         strong: &["policy", "insurance", "poliçe", "sigorta"],
         weak: &["insured", "premium", "coverage", "covered", "dependent"],
     },
     Kind {
         label: "Travel",
+        label_tr: "Seyahat",
         names: &["travel", "seyahat"],
         strong: &["boarding pass", "itinerary", "flight", "uçuş"],
         weak: &["gate", "seat", "booking reference", "departure", "passenger"],
     },
     Kind {
         label: "Report",
+        label_tr: "Rapor",
         names: &["report", "rapor"],
         strong: &["report", "rapor", "raporu"],
         weak: &["dividend", "annual", "outlook", "fiscal"],
@@ -257,13 +267,24 @@ fn issuer(text: &str) -> Option<(String, &str)> {
     labelled.or_else(|| ls.iter().take(6).find(|l| issuer_like(l)).map(|l| (l.to_string(), *l)))
 }
 
+const NON_ISSUER_HEADINGS: &[&str] = &[
+    "billed to", "bill to", "to", "customer", "page", "sayfa",
+    "başvuru sahibi", "başvuru", "başvuran", "kimlik bilgileri", "kişisel bilgiler",
+    "genel bilgiler", "hasta bilgileri", "müşteri bilgileri", "iletişim bilgileri",
+    "adres bilgileri", "rapor bilgileri", "belge bilgileri", "t.c.", "tc",
+    "ad soyad", "adı soyadı", "tarih", "sayı", "konu", "ek", "not", "notlar",
+    "açıklama", "özet", "imza", "gizli", "form", "belge",
+    "applicant", "summary", "overview", "details", "information", "personal information",
+    "confidential", "draft", "subject", "date", "address", "signature", "notes", "appendix",
+];
+
 fn issuer_like(l: &str) -> bool {
     let f = fold(l);
     (1..=4).contains(&l.split_whitespace().count())
         && l.chars().count() <= 40
         && l.chars().any(char::is_alphabetic)
         && !l.chars().any(|c| c.is_ascii_digit() || "@:/\\|<>$€£₺%".contains(c))
-        && !ISSUER_LABELS.iter().chain(&["billed to", "bill to", "to", "customer", "page", "sayfa"]).any(|w| fold(w) == f)
+        && !ISSUER_LABELS.iter().chain(NON_ISSUER_HEADINGS).any(|w| fold(w) == f)
         && !KINDS.iter().flat_map(|k| k.strong).any(|w| find_word(&f, &fold(w)).is_some())
 }
 

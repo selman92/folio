@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import { mutationId, useClient } from '../client';
 import { Button, Dialog, IconButton } from '../ui';
-import { closeFlow, errorText, toast, type Flow } from './actions';
+import { closeFlow, errorText, openFlow, toast, type Flow } from './actions';
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
@@ -70,6 +70,9 @@ export function ScanDialog({ flow }: { flow: Extract<Flow, { step: 'scan' }> }) 
       footer={
         <>
           {error && <p className="imp-error grow" role="alert">{error}</p>}
+          <Button icon="spark" disabled={busy} onClick={() => openFlow({ step: 'receipt', paths: pages, folderId: null })}>
+            Parse as receipt
+          </Button>
           <Button onClick={closeFlow}>Cancel</Button>
           <Button variant="primary" disabled={busy} onClick={() => void submit()}>
             {busy ? 'Adding…' : 'Add to Inbox'}

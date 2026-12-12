@@ -516,17 +516,17 @@ fn retarget_saved_views(tx: &Connection, log: &mut Log, kind: &str, from: &str, 
 /// The pending proposal for a document, if any. Trashed documents have none.
 pub fn get_suggestion(lib: &Library, document_id: &str) -> Result<Option<Suggestion>, FolioError> {
     lib.read(|c| {
-        let row: Option<(String, u32, String, String)> = c
+        let row: Option<(String, u32, String, String, String)> = c
             .query_row(
-                "SELECT s.id, s.source_version, s.evidence_json, s.fields_json
+                "SELECT s.id, s.source_version, s.provider, s.evidence_json, s.fields_json
                  FROM suggestion s JOIN document d ON d.id = s.document_id
                  WHERE s.document_id = ?1 AND s.library_id = ?2 AND s.state = 'pending' AND d.trashed_at IS NULL
                  ORDER BY s.created_at DESC, s.id LIMIT 1",
                 (document_id, lib.id()),
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        let Some((id, document_version, evidence, fields)) = row else { return Ok(None) };
+        let Some((id, document_version, provider, evidence, fields)) = row else { return Ok(None) };
         let mut fields: Vec<SuggestedField> = serde_json::from_str(&fields)?;
         for f in &mut fields {
             f.preselected &= f.key != FieldKey::People; // people are never preselected
@@ -535,6 +535,7 @@ pub fn get_suggestion(lib: &Library, document_id: &str) -> Result<Option<Suggest
             id,
             document_id: document_id.to_owned(),
             document_version,
+            provider,
             evidence: serde_json::from_str(&evidence)?,
             fields,
         }))
@@ -596,11 +597,65 @@ pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<
             log.keep = false;
             return Ok(UpdateOutcome::Conflict { current: load_one(tx, &doc)? });
         }
-        let mut changes: Vec<DocumentChange> = proposed
-            .into_iter()
-            .filter(|f| req.accepted_keys.contains(&f.key) && !edited.contains(&f.key))
-            .map(|f| f.change)
-            .collect();
+        let mut changes: Vec<DocumentChange> = Vec::new();
+        for f in proposed {
+            if !req.accepted_keys.contains(&f.key) || edited.contains(&f.key) {
+                continue;
+            }
+            if f.create_names.is_empty() {
+                changes.push(f.change);
+                continue;
+            }
+            match (f.key, f.change) {
+                (FieldKey::Category, DocumentChange::SetCategory { category_id: None }) => {
+                    let name = required_name(&f.create_names[0], "category")?;
+                    let color = category_color(&name);
+                    let cat_fields = fields([("name", json!(name)), ("color", json!(color))]);
+                    let cat_id = save_named(tx, log, "category", None, &cat_fields)?;
+                    changes.push(DocumentChange::SetCategory { category_id: Some(cat_id) });
+                }
+                (FieldKey::Folder, DocumentChange::SetFolder { folder_id: None }) => {
+                    let mut parent_id: Option<String> = None;
+                    for raw_seg in f.create_names[0].split(" / ") {
+                        let name = required_name(raw_seg, "folder")?;
+                        let existing: Option<String> = tx
+                            .query_row(
+                                "SELECT id FROM folder WHERE library_id = ?1 AND coalesce(parent_id, '') = coalesce(?2, '') AND name = ?3 COLLATE NOCASE",
+                                (&log.lib, &parent_id, &name),
+                                |r| r.get(0),
+                            )
+                            .optional()?;
+                        let id = match existing {
+                            Some(id) => id,
+                            None => {
+                                let id = new_id("f");
+                                let folder_fields = fields([("name", json!(name)), ("parentId", json!(parent_id))]);
+                                create_entity(tx, log, "folder", &id, &folder_fields)?;
+                                id
+                            }
+                        };
+                        parent_id = Some(id);
+                    }
+                    if let Some(folder_id) = parent_id {
+                        changes.push(DocumentChange::SetFolder { folder_id: Some(folder_id) });
+                    }
+                }
+                (FieldKey::Tags, DocumentChange::AddTags { mut tag_ids }) => {
+                    for raw in &f.create_names {
+                        let name = required_name(raw, "tag")?;
+                        let tag_fields = fields([("name", json!(name))]);
+                        let tag_id = save_named(tx, log, "tag", None, &tag_fields)?;
+                        if !tag_ids.contains(&tag_id) {
+                            tag_ids.push(tag_id);
+                        }
+                    }
+                    if !tag_ids.is_empty() {
+                        changes.push(DocumentChange::AddTags { tag_ids });
+                    }
+                }
+                (_, change) => changes.push(change),
+            }
+        }
         changes.extend(req.edits.iter().cloned());
         if req.mark_reviewed {
             changes.push(DocumentChange::SetReviewState { review_state: ReviewState::Reviewed });
@@ -621,6 +676,12 @@ pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
+
+fn category_color(name: &str) -> &'static str {
+    const PALETTE: &[&str] = &["#B84A27", "#2D6A4F", "#3A6EA5", "#8B5CF6", "#C97B2B", "#4F6D7A", "#A64D79"];
+    let hash = name.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    PALETTE[hash % PALETTE.len()]
+}
 
 fn doc_version(tx: &Connection, lib: &str, id: &str) -> Result<u32, FolioError> {
     tx.query_row("SELECT version FROM document WHERE id = ?1 AND library_id = ?2", (id, lib), |r| r.get(0))

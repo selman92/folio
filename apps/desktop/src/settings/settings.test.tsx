@@ -147,7 +147,7 @@ describe('AI opt-in', () => {
 
   it('secureAi never lets updateSettings turn the CLI on or write an acceptance', () => {
     const base: Settings = {
-      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [] },
+      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '' },
       hideThumbnails: false,
       ocrLanguages: ['eng'],
     };

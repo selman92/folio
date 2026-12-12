@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import { useClient, useSidebar, type Filters, type Scope, type SortOrder } from '../client';
+import { InboxOrganizer } from '../inbox/InboxOrganizer';
 import { personLabel } from '../manage/EntityDialog';
 import { openCatalogList } from '../manage/ManageHost';
-import { Button, Chip, OptionMenu, type MenuOption } from '../ui';
+import { Button, Chip, Icon, OptionMenu, type MenuOption } from '../ui';
 import { saveCurrentView } from './actions';
 import { datePresets, filterChips } from './filters';
 import type { Catalog } from './items';
@@ -40,6 +41,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
   const setFilters = useApp((s) => s.setFilters);
   const layout = useApp((s) => s.layout);
   const { data: sidebar } = useSidebar();
+  const [organizing, setOrganizing] = useState(false);
   const chips = filterChips(filters, catalog);
   const view = scope.kind === 'savedView' ? catalog.savedViews.get(scope.id) : undefined;
   const split = layout === 'split';
@@ -57,9 +59,15 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
     </div>
   );
 
+  const canOrganize = scope.kind === 'inbox' && (count ?? 0) > 0;
   const sortOptions = SORTS.filter((s) => searching || s.id !== 'relevance');
   const tools = (
     <div className="lib-tools">
+      {!split && canOrganize && (
+        <Button icon="spark" className="lib-tool lib-ai-tool" onClick={() => setOrganizing(true)}>
+          Organize with AI
+        </Button>
+      )}
       <FilterMenu filters={filters} onChange={setFilters} />
       <OptionMenu label="Sort by" options={sortOptions} value={[sort]} onChange={([s]) => onSort(s as SortOrder)}>
         <Button className="lib-tool" aria-label={`Sort: ${SORTS.find((s) => s.id === sort)?.label}`}>
@@ -80,6 +88,13 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
         {!split && categoryRow}
         {tools}
       </div>
+      {split && canOrganize && (
+        <button type="button" className="lib-ai-bar" onClick={() => setOrganizing(true)}>
+          <Icon name="spark" size={14} />
+          <span className="trunc grow">Organize Inbox with AI</span>
+          <Icon name="right" size={13} />
+        </button>
+      )}
       {split && categoryRow}
       {chips.length > 0 && (
         <div className="lib-constraints">
@@ -91,6 +106,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
           <SaveView />
         </div>
       )}
+      {organizing && <InboxOrganizer onClose={() => setOrganizing(false)} />}
     </div>
   );
 }
@@ -185,9 +201,10 @@ function SaveView() {
 }
 
 /** Inline name field: Enter saves, Escape or blur with nothing typed cancels. */
-export function NameInput({ label, placeholder, onDone, className = 'lib-name-input' }: {
+export function NameInput({ label, placeholder, defaultValue, onDone, className = 'lib-name-input' }: {
   label: string;
   placeholder?: string;
+  defaultValue?: string;
   className?: string;
   onDone: (name: string | null) => void;
 }) {
@@ -202,7 +219,11 @@ export function NameInput({ label, placeholder, onDone, className = 'lib-name-in
       className={className}
       aria-label={label}
       placeholder={placeholder ?? label}
+      defaultValue={defaultValue}
       autoFocus
+      onFocus={(e) => {
+        if (defaultValue) e.currentTarget.select();
+      }}
       onKeyDown={(e) => {
         e.stopPropagation(); // Escape here cancels the field, not the search
         if (e.key === 'Enter' && e.currentTarget.value.trim()) finish(e.currentTarget.value.trim());

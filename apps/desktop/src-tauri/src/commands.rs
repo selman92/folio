@@ -31,11 +31,12 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         list_documents, search, get_document, get_page, sidebar, library_status, get_suggestion,
         import_preview, update_document, bulk_update, trash_documents, restore_documents,
         purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
+        parse_receipt, import_receipt,
         cancel_import, set_processing_paused, retry_failed, list_failures, prioritize,
         get_watch_folder, set_watch_folder, export_documents, backup_now, backup_status,
         restore_backup, get_settings, update_settings, enable_cli_provider, request_suggestion,
         preview_suggestion_payload, detect_cli_agents, pick_import_paths, pick_directory,
-        pick_file, open_original, reveal_library_folder, open_library, save_folder,
+        pick_file, open_original, open_source_scan, reveal_library_folder, open_library, save_folder,
         save_category, save_tag, save_person, save_saved_view, delete_entity,
     ]
 }
@@ -164,6 +165,16 @@ async fn import_batch(h: H<'_>, req: ImportBatchRequest) -> R<ImportBatchReceipt
 #[tauri::command]
 async fn import_scan(h: H<'_>, req: ImportScanRequest) -> R<ImportBatchReceipt> {
     run(&h, move |h| h.import_scan(req)).await
+}
+
+#[tauri::command]
+async fn parse_receipt(h: H<'_>, req: ParseReceiptRequest) -> R<ParsedReceipt> {
+    run(&h, move |h| h.parse_receipt(req)).await
+}
+
+#[tauri::command]
+async fn import_receipt(h: H<'_>, req: ImportReceiptRequest) -> R<ImportBatchReceipt> {
+    run(&h, move |h| h.import_receipt(req)).await
 }
 
 #[tauri::command]
@@ -331,6 +342,7 @@ async fn pick_import_paths(h: H<'_>, window: WebviewWindow, kind: String) -> R<V
         let picked = match kind.as_str() {
             "files" => paths(d.blocking_pick_files()),
             "images" => paths(d.add_filter("Images", &["jpg", "jpeg", "png", "tif", "tiff"]).blocking_pick_files()),
+            "receipt" => paths(d.add_filter("Receipts (Images & PDF)", &["jpg", "jpeg", "png", "tif", "tiff", "pdf"]).blocking_pick_files()),
             "folder" => paths(d.blocking_pick_folder().map(|p| vec![p])),
             _ => return Err(FolioError::Invalid(format!("unknown picker kind {kind}"))),
         };
@@ -368,6 +380,17 @@ async fn open_original(h: H<'_>, app: AppHandle, document_id: String) -> R<()> {
         app.opener()
             .open_path(copy.to_string_lossy(), None::<&str>)
             .map_err(|e| FolioError::Io(format!("could not open the original: {e}")))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_source_scan(h: H<'_>, app: AppHandle, document_id: String) -> R<()> {
+    run(&h, move |h| {
+        let copy = h.source_scan_copy(&document_id)?;
+        app.opener()
+            .open_path(copy.to_string_lossy(), None::<&str>)
+            .map_err(|e| FolioError::Io(format!("could not open the source scan: {e}")))
     })
     .await
 }

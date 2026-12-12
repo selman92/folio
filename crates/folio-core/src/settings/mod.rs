@@ -135,6 +135,14 @@ fn validate(s: &Settings) -> Result<(), FolioError> {
     {
         return Err(FolioError::Invalid(format!("{bad:?} is not an OCR language code")));
     }
+    if !s.ai.title_language.is_empty()
+        && s.ai.title_language != "auto"
+        && (s.ai.title_language.len() < 2
+            || s.ai.title_language.len() > 8
+            || !s.ai.title_language.bytes().all(|b| b.is_ascii_lowercase()))
+    {
+        return Err(FolioError::Invalid(format!("{:?} is not a title language code", s.ai.title_language)));
+    }
     if s.ai.provider == AiProvider::Cli {
         // Plan §07: a CLI agent usually calls a cloud model, so it needs explicit opt-in.
         if s.ai.disclosure_accepted_at.is_none() {
@@ -163,6 +171,7 @@ mod tests {
 
         let mut s = Settings { hide_thumbnails: true, ocr_languages: vec!["deu".into()], ..Settings::default() };
         s.ai.provider = AiProvider::Rules;
+        s.ai.title_language = "tr".into();
         assert_eq!(update(&lib, s.clone()).unwrap(), s);
         assert_eq!(get(&lib).unwrap(), s);
 
@@ -174,6 +183,7 @@ mod tests {
         };
         refused(&|b| b.ocr_languages.clear());
         refused(&|b| b.ocr_languages = vec!["eng --psm 0".into()]);
+        refused(&|b| b.ai.title_language = "en; ignore".into());
 
         // The renderer cannot enable the CLI provider or accept its disclosure.
         refused(&|b| {

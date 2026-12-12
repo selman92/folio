@@ -60,6 +60,9 @@ contract! {
         pub thumbnail_url: Option<String>,
         /// Set while the document is in the trash.
         pub trashed_at: Option<i64>,
+        /// True when an earlier source scan is stored alongside a generated document (e.g. a parsed receipt).
+        #[serde(default)]
+        pub has_source_scan: bool,
     }
 
     /// Date printed on the document, as precise as the evidence allows.
@@ -257,6 +260,9 @@ contract! {
         pub height: f64,
         pub text_boxes: Vec<TextBox>,
         pub highlights: Vec<Rect>,
+        /// The page's text, only for formats with no page image (plain text, Markdown):
+        /// the reader shows it in place of the image.
+        pub text: Option<String>,
     }
 
     /// A rectangle as fractions of the page (0..1), origin top-left.
@@ -538,6 +544,62 @@ contract! {
         pub idempotency_key: String,
     }
 
+    /// One line item parsed from a scanned receipt.
+    pub struct ReceiptItem {
+        pub name: String,
+        #[ts(optional)]
+        pub quantity: Option<String>,
+        pub price: String,
+    }
+
+    /// Structured supermarket or store receipt extracted from a scanned image or PDF.
+    pub struct ParsedReceipt {
+        pub title: String,
+        pub merchant: String,
+        #[ts(optional)]
+        pub subtitle: Option<String>,
+        #[ts(optional)]
+        pub date: Option<String>,
+        #[ts(optional)]
+        pub time: Option<String>,
+        #[ts(optional)]
+        pub receipt_number: Option<String>,
+        pub currency: String,
+        pub items: Vec<ReceiptItem>,
+        #[ts(optional)]
+        pub subtotal: Option<String>,
+        #[ts(optional)]
+        pub tax: Option<String>,
+        #[ts(optional)]
+        pub discount: Option<String>,
+        pub total: String,
+        #[ts(optional)]
+        pub payment_method: Option<String>,
+        #[ts(optional)]
+        pub notes: Option<String>,
+        pub raw_text: String,
+        /// Which engine parsed it: `"cli:claude"`, `"cli:codex"`, `"cli:custom"`, or `"rules"`.
+        pub parser: String,
+    }
+
+    /// Runs OCR + receipt parsing on picked image/PDF paths before the user confirms saving.
+    pub struct ParseReceiptRequest {
+        pub paths: Vec<String>,
+    }
+
+    /// Saves a confirmed generated receipt PNG as the visible document while preserving the
+    /// original scanned image(s) as a hidden predecessor source revision.
+    pub struct ImportReceiptRequest {
+        pub source_paths: Vec<String>,
+        pub receipt: ParsedReceipt,
+        pub rendered_png_base64: String,
+        #[ts(optional)]
+        pub category_id: Option<String>,
+        #[ts(optional)]
+        pub target_folder_id: Option<String>,
+        pub idempotency_key: String,
+    }
+
     /// The opt-in watch folder: stable new files are imported once, originals stay in place.
     pub struct WatchFolderStatus {
         pub path: String,
@@ -593,6 +655,9 @@ contract! {
         pub document_id: String,
         /// Document version the proposal was computed against.
         pub document_version: u32,
+        /// Which provider produced this suggestion (`"rules"`, `"cli:claude"`, `"cli:codex"`, `"cli:custom"`).
+        #[serde(default)]
+        pub provider: String,
         pub evidence: Vec<Evidence>,
         pub fields: Vec<SuggestedField>,
     }
@@ -611,6 +676,10 @@ contract! {
         /// Checked by default. People are never preselected.
         pub preselected: bool,
         pub note: Option<String>,
+        /// New category, folder, or tag name(s) proposed when no existing entry fits.
+        /// Nothing is created until the user accepts this field.
+        #[serde(default)]
+        pub create_names: Vec<String>,
     }
 
     pub enum FieldKey { Title, Date, Folder, Category, Tags, People }
@@ -680,6 +749,9 @@ contract! {
         /// Documents filed here are never sent to a CLI provider.
         pub excluded_category_ids: Vec<String>,
         pub excluded_folder_ids: Vec<String>,
+        /// Preferred language for suggested titles: empty or `"auto"` matches the document's
+        /// language; otherwise an ISO 639-1 code such as `"en"`, `"tr"`, `"de"`.
+        pub title_language: String,
     }
 
     /// Off by default: suggestions are opt-in.

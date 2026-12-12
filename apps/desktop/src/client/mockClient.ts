@@ -191,7 +191,7 @@ function seedDocs(): Map<string, MockDoc> {
         format: s.orig.split('.').pop()!.toUpperCase(), mediaType: media, sizeBytes: s.size, pageCount: s.pages.length,
         date: dayDate(s.date), addedAt: day(s.date), folderId: s.folder, categoryId: s.category, tagIds: s.tags,
         people: s.people.map(([personId, role]) => ({ personId, role })), starred: s.star,
-        reviewState: s.inbox ? 'inbox' : 'reviewed', version: 1, flags: [], thumbnailUrl: null, trashedAt: null,
+        reviewState: s.inbox ? 'inbox' : 'reviewed', version: 1, flags: [], thumbnailUrl: null, trashedAt: null, hasSourceScan: false,
       };
       return [s.id, { rec, art: s.art, excerpt: s.excerpt, pages: s.pages, clauses: s.clauses }];
     }),
@@ -200,14 +200,14 @@ function seedDocs(): Map<string, MockDoc> {
 
 function seedSuggestions(): Map<string, Suggestion> {
   const make = (documentId: string, evidence: string, rect: Rect | null, title: string, category: string, folder: string, tags: string[], person: PersonLink, note: string): Suggestion => ({
-    id: `s_${documentId.slice(2)}`, documentId, documentVersion: 1,
+    id: `s_${documentId.slice(2)}`, documentId, documentVersion: 1, provider: 'rules',
     evidence: [{ page: 1, text: evidence, rect }],
     fields: [
-      { key: 'title', change: { op: 'setTitle', title }, preselected: true, note: null },
-      { key: 'category', change: { op: 'setCategory', categoryId: category }, preselected: true, note: null },
-      { key: 'folder', change: { op: 'setFolder', folderId: folder }, preselected: true, note: null },
-      { key: 'tags', change: { op: 'addTags', tagIds: tags }, preselected: true, note: null },
-      { key: 'people', change: { op: 'addPeople', people: [person] }, preselected: false, note },
+      { key: 'title', change: { op: 'setTitle', title }, preselected: true, note: null, createNames: [] },
+      { key: 'category', change: { op: 'setCategory', categoryId: category }, preselected: true, note: null, createNames: [] },
+      { key: 'folder', change: { op: 'setFolder', folderId: folder }, preselected: true, note: null, createNames: [] },
+      { key: 'tags', change: { op: 'addTags', tagIds: tags }, preselected: true, note: null, createNames: [] },
+      { key: 'people', change: { op: 'addPeople', people: [person] }, preselected: false, note, createNames: [] },
     ],
   });
   return new Map([
@@ -286,6 +286,8 @@ function fieldOf(c: DocumentChange): FieldKey | null {
 function validSettings(s: Settings, prev: Settings): FolioError | null {
   if (!s.ocrLanguages.length) return fail('invalid', 'choose at least one OCR language');
   if (s.ocrLanguages.some((l) => !/^[a-z0-9_]{3,16}$/.test(l))) return fail('invalid', 'not an OCR language code');
+  const lang = s.ai.titleLanguage ?? '';
+  if (lang && lang !== 'auto' && !/^[a-z]{2,8}$/.test(lang)) return fail('invalid', `${JSON.stringify(lang)} is not a title language code`);
   const a = s.ai, p = prev.ai;
   if (a.provider === 'cli' && (p.provider !== 'cli' || a.cliPreset !== p.cliPreset || a.cliCommand !== p.cliCommand || a.disclosureAcceptedAt !== p.disclosureAcceptedAt))
     return fail('invalid', 'the CLI provider can only be turned on with your confirmation');
@@ -473,7 +475,7 @@ export function createMockClient(): DocumentClient {
   let watch: WatchFolderStatus | null = null;
   let backup: BackupStatus = { lastVerifiedAt: null, destination: null, destinationAvailable: false, stale: true };
   let settings: Settings = {
-    ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [] },
+    ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '' },
     hideThumbnails: false,
     ocrLanguages: ['eng', 'tur'],
   };
@@ -489,7 +491,7 @@ export function createMockClient(): DocumentClient {
       id, revisionId: `r_${id.slice(2)}`, title: name.replace(/\.[^.]+$/, ''), originalFilename: name,
       format: (name.split('.').pop() ?? 'file').toUpperCase(), mediaType, sizeBytes: 250_000 * pageCount, pageCount,
       date: null, addedAt: Date.now(), folderId, categoryId: null, tagIds: [], people: [], starred: false,
-      reviewState: 'inbox', version: 1, flags: [], thumbnailUrl: null, trashedAt: null,
+      reviewState: 'inbox', version: 1, flags: [], thumbnailUrl: null, trashedAt: null, hasSourceScan: false,
     };
     docs.set(id, { rec, art: -1, excerpt: '', pages: Array.from({ length: pageCount }, () => '') });
     return id;
@@ -587,7 +589,7 @@ export function createMockClient(): DocumentClient {
       const clause = m.clauses?.[req.page];
       return {
         revisionId: req.revisionId, page: req.page, imageUrl: documentArtUrl(spec(m), req.page),
-        width: artWidth(spec(m)), height: 552, textBoxes: [], highlights: onPage && clause ? [clause] : [],
+        width: artWidth(spec(m)), height: 552, textBoxes: [], highlights: onPage && clause ? [clause] : [], text: null,
       };
     },
 
@@ -689,14 +691,57 @@ export function createMockClient(): DocumentClient {
         const edited = req.edits.map(fieldOf);
         if (edited.some((k) => !k || !req.acceptedKeys.includes(k))) throw fail('invalid', 'an edit must be for an accepted field');
         if (m.rec.version !== req.expectedVersion) return { status: 'conflict' as const, current: out(m) };
-        const changes = [
-          ...s.fields.filter((f) => req.acceptedKeys.includes(f.key) && !edited.includes(f.key)).map((f) => f.change),
-          ...req.edits,
-          ...(req.markReviewed ? [{ op: 'setReviewState', reviewState: 'reviewed' } as const] : []),
-        ];
-        const undoId = record([s.documentId], { suggestions: [s.documentId] });
+        const undoId = record([s.documentId], { suggestions: [s.documentId], catalog: true });
+        let createdCatalog = false;
+        const changes: DocumentChange[] = [];
+        for (const f of s.fields) {
+          if (!req.acceptedKeys.includes(f.key) || edited.includes(f.key)) continue;
+          const names = f.createNames ?? [];
+          if (!names.length) {
+            changes.push(f.change);
+            continue;
+          }
+          if (f.key === 'category' && f.change.op === 'setCategory' && !f.change.categoryId) {
+            let existing = cat.categories.find((c) => c.name.toLowerCase() === names[0].toLowerCase());
+            if (!existing) {
+              existing = { id: rid('c'), name: names[0], color: '#B84A27', documentCount: 0 };
+              cat.categories.push(existing);
+              createdCatalog = true;
+            }
+            changes.push({ op: 'setCategory', categoryId: existing.id });
+          } else if (f.key === 'folder' && f.change.op === 'setFolder' && !f.change.folderId) {
+            let parentId: string | null = null;
+            for (const seg of names[0].split(' / ').map((s) => s.trim()).filter(Boolean)) {
+              let existing = cat.folders.find((x) => x.parentId === parentId && x.name.toLowerCase() === seg.toLowerCase());
+              if (!existing) {
+                existing = { id: rid('f'), name: seg, parentId, documentCount: 0 };
+                cat.folders.push(existing);
+                createdCatalog = true;
+              }
+              parentId = existing.id;
+            }
+            if (parentId) changes.push({ op: 'setFolder', folderId: parentId });
+          } else if (f.key === 'tags' && f.change.op === 'addTags') {
+            const ids = [...f.change.tagIds];
+            for (const tn of names) {
+              let existing = cat.tags.find((t) => t.name.toLowerCase() === tn.toLowerCase());
+              if (!existing) {
+                existing = { id: rid('t'), name: tn, documentCount: 0 };
+                cat.tags.push(existing);
+                createdCatalog = true;
+              }
+              if (!ids.includes(existing.id)) ids.push(existing.id);
+            }
+            if (ids.length) changes.push({ op: 'addTags', tagIds: ids });
+          } else {
+            changes.push(f.change);
+          }
+        }
+        changes.push(...req.edits);
+        if (req.markReviewed) changes.push({ op: 'setReviewState', reviewState: 'reviewed' });
         if (changes.length) change([s.documentId], changes);
         suggestions.delete(s.documentId);
+        if (createdCatalog) catalogChanged();
         docsChanged([s.documentId]);
         return { status: 'updated' as const, document: out(m), undoId };
       });
@@ -727,6 +772,54 @@ export function createMockClient(): DocumentClient {
         if (!req.paths.length) throw fail('invalid', 'pick at least one image');
         const day = new Date().toISOString().slice(0, 10);
         const id = newDoc(`Scan ${day}.pdf`, req.paths.length, req.targetFolderId ?? null, 'application/pdf');
+        docsChanged([id]);
+        return { batchId: rid('b'), documentIds: [id], duplicates: [], skipped: [] };
+      });
+    },
+
+    async parseReceipt(req) {
+      if (!req.paths.length) throw fail('invalid', 'pick at least one receipt image');
+      const isTr = settings.ai.titleLanguage === 'tr';
+      return {
+        title: isTr ? '2026-12-12 Migros Market Fişi' : '2026-12-12 Migros Grocery Receipt',
+        merchant: 'MİGROS',
+        subtitle: 'KADIKÖY ŞUBESİ',
+        date: '2026-12-12',
+        time: '16:42',
+        receiptNumber: 'FİŞ NO: 0042',
+        currency: '₺',
+        items: [
+          { name: 'Tam Yağlı Süt 1L', quantity: '2 × 42.50', price: '85.00' },
+          { name: 'Salkım Domates', quantity: '0.85 kg', price: '54.90' },
+          { name: 'Ekşi Mayalı Ekmek', price: '35.00' },
+          { name: 'Zeytinyağı 1L', price: '289.00' },
+        ],
+        subtotal: '463.90',
+        tax: '4.64',
+        total: '463.90',
+        paymentMethod: 'KREDİ KARTI',
+        rawText: 'MİGROS\nKADIKÖY ŞUBESİ\nSÜT 1L 85,00\nDOMATES 54,90\nEKMEK 35,00\nZEYTİNYAĞI 289,00\nTOPLAM 463,90',
+        parser: settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules',
+      };
+    },
+
+    async importReceipt(req) {
+      return once(req.idempotencyKey, () => {
+        if (!req.sourcePaths.length) throw fail('invalid', 'pick at least one receipt image');
+        const id = `d_rcpt_${++seq}`;
+        const revisionId = `r_rcpt_${seq}`;
+        const title = req.receipt.title.trim() || `${req.receipt.merchant} Receipt`;
+        const catId = req.categoryId ?? cat.categories.find((c) => /receipt|fiş|makbuz/i.test(c.name))?.id ?? null;
+        const rec: DocumentRecord = {
+          id, revisionId, title, format: 'PNG', originalFilename: `${title}.png`, mediaType: 'image/png',
+          sizeBytes: Math.round((req.renderedPngBase64.length * 3) / 4), pageCount: 1,
+          date: req.receipt.date ? { value: req.receipt.date, precision: 'day', source: 'document' } : null,
+          addedAt: Date.now(), folderId: req.targetFolderId ?? null, categoryId: catId, tagIds: [], people: [],
+          starred: false, reviewState: 'reviewed', version: 1, flags: [], thumbnailUrl: null, trashedAt: null,
+          hasSourceScan: true,
+        };
+        const text = [req.receipt.merchant, ...req.receipt.items.map((i) => `${i.name} ${i.price}`), `TOTAL ${req.receipt.total}`].join('\n');
+        docs.set(id, { rec, art: 1, excerpt: `${req.receipt.merchant} · ${req.receipt.currency}${req.receipt.total}`, pages: [text], clauses: [] });
         docsChanged([id]);
         return { batchId: rid('b'), documentIds: [id], duplicates: [], skipped: [] };
       });
@@ -820,7 +913,50 @@ export function createMockClient(): DocumentClient {
     },
 
     async requestSuggestion(documentId) {
-      get(documentId);
+      const m = get(documentId);
+      if (m.rec.trashedAt !== null) throw fail('invalid', 'the document is in the trash');
+      if (settings.ai.provider === 'off') return;
+      const body = m.pages[0] ?? m.excerpt ?? m.rec.originalFilename;
+      const lower = body.toLowerCase();
+      const pickCat = (...words: string[]) =>
+        cat.categories.find((c) => words.some((w) => c.name.toLowerCase().includes(w)))?.id ?? cat.categories[0]?.id ?? null;
+      const isReceipt = /receipt|makbuz|fiş|total|paid/.test(lower);
+      const isInvoice = /invoice|fatura|due|kdv/.test(lower);
+      const isContract = /lease|contract|agreement|tenant|sözleşme/.test(lower);
+      const categoryId = isReceipt ? pickCat('receipt', 'makbuz')
+        : isInvoice ? pickCat('invoice', 'fatura')
+        : isContract ? pickCat('contract', 'sözleşme')
+        : pickCat('receipt', 'invoice', 'contract');
+      const catName = cat.categories.find((c) => c.id === categoryId)?.name ?? 'Document';
+      const firstLine = body.split('\n').map((l) => l.trim()).find(Boolean) ?? m.rec.title;
+      const stem = m.rec.originalFilename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+      const title = settings.ai.titleLanguage === 'tr'
+        ? (isReceipt ? `${stem} — Alışveriş Fişi` : isInvoice ? `${stem} — Fatura Belgesi` : isContract ? `${stem} — Sözleşme Belgesi` : `${stem} — ${catName} Belgesi`)
+        : (isReceipt ? `${stem} — Purchase Receipt` : isInvoice ? `${stem} — Invoice Statement` : isContract ? `${stem} — Signed Agreement` : `${stem} — ${catName} Document`);
+      const fields: Suggestion['fields'] = [];
+      if (title !== m.rec.title) {
+        fields.push({ key: 'title', change: { op: 'setTitle', title }, preselected: true, note: null, createNames: [] });
+      }
+      if (categoryId && categoryId !== m.rec.categoryId) {
+        fields.push({ key: 'category', change: { op: 'setCategory', categoryId }, preselected: true, note: null, createNames: [] });
+      }
+      const folderId = cat.folders[0]?.id ?? null;
+      if (folderId && folderId !== m.rec.folderId) {
+        fields.push({ key: 'folder', change: { op: 'setFolder', folderId }, preselected: false, note: null, createNames: [] });
+      }
+      const tagName = isReceipt ? 'receipt' : isInvoice ? 'invoice' : 'archive';
+      fields.push({ key: 'tags', change: { op: 'addTags', tagIds: [] }, preselected: false, note: 'Creates new tag', createNames: [tagName] });
+      if (fields.length > 0) {
+        suggestions.set(documentId, {
+          id: `s_${++seq}`,
+          documentId,
+          documentVersion: m.rec.version,
+          provider: settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules',
+          evidence: [{ page: 1, text: firstLine.slice(0, 120), rect: null }],
+          fields,
+        });
+        docsChanged([documentId]);
+      }
     },
 
     async previewSuggestionPayload(documentId) {
@@ -832,7 +968,8 @@ export function createMockClient(): DocumentClient {
         ...cat.tags.map((t) => `tag ${t.id} ${t.name}`),
         ...cat.people.map((p) => `person ${p.id} ${p.name}`),
       ];
-      const text = [`Filename: ${m.rec.originalFilename}`, `Page 1: ${m.pages[0] ?? ''}`, 'Candidates:', ...candidates].join('\n');
+      const lang = ex.titleLanguage || 'auto';
+      const text = [`Title language: ${lang}`, `Filename: ${m.rec.originalFilename}`, `Page 1: ${m.pages[0] ?? ''}`, 'Candidates:', ...candidates].join('\n');
       return { provider: ex.provider, text, candidateCount: candidates.length };
     },
 
@@ -846,6 +983,7 @@ export function createMockClient(): DocumentClient {
     async pickImportPaths(kind) {
       if (kind === 'folder') return ['C:\\Scans'];
       if (kind === 'images') return ['C:\\Scans\\IMG_0001.jpg', 'C:\\Scans\\IMG_0002.jpg'];
+      if (kind === 'receipt') return ['C:\\Scans\\migros_receipt.jpg'];
       return ['C:\\Scans\\lease_scan_final_v2.pdf', 'C:\\Scans\\INV-2026-0031.pdf'];
     },
 
@@ -859,6 +997,11 @@ export function createMockClient(): DocumentClient {
 
     async openOriginal(documentId) {
       get(documentId);
+    },
+
+    async openSourceScan(documentId) {
+      const m = get(documentId);
+      if (!m.rec.hasSourceScan) throw fail('notFound', 'this document has no stored source scan');
     },
 
     async revealLibraryFolder() {},

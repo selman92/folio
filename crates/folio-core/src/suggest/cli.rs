@@ -348,6 +348,10 @@ pub(super) fn parse(out: &[u8]) -> Result<Proposal, String> {
         .into_iter()
         .map(|t| t.as_str().map(str::to_owned).ok_or("tagIds must be strings".to_owned()))
         .collect::<Result<_, _>>()?;
+    let new_tags = list("newTags")?
+        .into_iter()
+        .map(|t| t.as_str().map(str::to_owned).ok_or("newTags must be strings".to_owned()))
+        .collect::<Result<_, _>>()?;
     let people = list("people")?
         .iter()
         .map(|p| {
@@ -362,8 +366,11 @@ pub(super) fn parse(out: &[u8]) -> Result<Proposal, String> {
         title: string(o.get("title"), "title")?,
         date,
         folder_id: string(o.get("folderId"), "folderId")?,
+        new_folder: string(o.get("newFolder"), "newFolder")?,
         category_id: string(o.get("categoryId"), "categoryId")?,
+        new_category: string(o.get("newCategory"), "newCategory")?,
         tag_ids,
+        new_tags,
         people,
         evidence: list("evidence")?.iter().map(quote).collect::<Result<_, _>>()?,
         // Only the date is checked against our own parser; everything else stays unchecked.

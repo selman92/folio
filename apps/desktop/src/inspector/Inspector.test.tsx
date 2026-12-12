@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, type DocumentClient } from '../client';
@@ -159,6 +159,32 @@ describe('Inspector edits', () => {
     await waitFor(() => expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Title' }).value).toBe('Lease (edited elsewhere)'));
     expect(useApp.getState().toast?.message).toMatch(/changed elsewhere/);
     expect(useApp.getState().toast?.undoId).toBeUndefined();
+  });
+
+  it('creates a person from the People menu and links them', async () => {
+    const client = setup('d_lease');
+    const update = vi.spyOn(client, 'updateDocument');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add person' }));
+    fireEvent.change(screen.getByPlaceholderText('Find or add a person…'), { target: { value: 'Deniz Arslan' } });
+    fireEvent.click(screen.getByText('Create “Deniz Arslan”'));
+    await waitFor(() => expect(useApp.getState().toast?.message).toBe('Linked Deniz Arslan'));
+    const created = (await client.getSidebar()).people.find((p) => p.name === 'Deniz Arslan')!;
+    expect(update.mock.calls[0][0].changes).toEqual([{ op: 'addPeople', people: [{ personId: created.id, role: null }] }]);
+  });
+
+  it('offers Restore and a confirmed permanent delete for a trashed document', async () => {
+    const client = createMockClient();
+    await client.trashDocuments({ documentIds: ['d_lease'], mutationId: 'm_test_trash' });
+    act(() => useApp.setState({ selectedId: 'd_lease' }));
+    render(<ClientProvider client={client}><Inspector /></ClientProvider>);
+    const purge = vi.spyOn(client, 'purgeDocuments');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete permanently' }));
+    expect(purge).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Move to trash' })).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'Delete 1 file permanently?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
+    await waitFor(() => expect(purge).toHaveBeenCalledWith({ documentIds: ['d_lease'], mutationId: expect.any(String) }));
+    await waitFor(() => expect(useApp.getState().selectedId).toBeNull());
   });
 
   it('shows Mark as reviewed for an Inbox item without a suggestion', async () => {

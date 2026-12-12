@@ -32,6 +32,7 @@ export const ICONS = {
   lock: 'M6 11h12a1 1 0 011 1v8a1 1 0 01-1 1H6a1 1 0 01-1-1v-8a1 1 0 011-1zM8 11V7a4 4 0 018 0v4',
   alert: 'M12 3.5l9.5 16.5h-19zM12 10v4.5M12 17.5h.01',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  edit: 'M16.5 3.5a2.1 2.1 0 013 3L8 18l-4 1 1-4z',
 } as const;
 
 export type IconName = keyof typeof ICONS;

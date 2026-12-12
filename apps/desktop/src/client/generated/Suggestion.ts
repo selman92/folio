@@ -6,4 +6,8 @@ export type Suggestion = { id: string, documentId: string,
 /**
  * Document version the proposal was computed against.
  */
-documentVersion: number, evidence: Array<Evidence>, fields: Array<SuggestedField>, };
+documentVersion: number, 
+/**
+ * Which provider produced this suggestion (`"rules"`, `"cli:claude"`, `"cli:codex"`, `"cli:custom"`).
+ */
+provider: string, evidence: Array<Evidence>, fields: Array<SuggestedField>, };

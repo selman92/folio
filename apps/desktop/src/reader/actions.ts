@@ -49,8 +49,3 @@ export function replaceScan(doc: DocumentRecord) {
 export function locateOriginal(doc: DocumentRecord) {
   void pickAndPreview('files', doc.folderId, `Choose ${doc.originalFilename} where it is now. Folio copies it in as a new document; the old record keeps its filing and text.`);
 }
-
-/** Export lives in Settings (track K). */
-export function exportDocument(_doc: DocumentRecord) {
-  useApp.getState().openSettings('backup');
-}

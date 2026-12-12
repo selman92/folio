@@ -92,13 +92,14 @@
 .app-modal .app-inspector { width: var(--w-inspector); flex: none; }
 
 /* Toasts: the same dark chip in both themes. */
-.app-toast-host { position: fixed; right: 22px; bottom: 20px; z-index: 60; max-width: calc(100vw - 32px); }
+/* Sits above the inspector's bottom actions, so it never covers Export or Trash. */
+.app-toast-host { position: fixed; right: 22px; bottom: 76px; z-index: 60; max-width: calc(100vw - 32px); }
 .app-toast {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 9px 12px 9px 14px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   color: #F4F4F5;
   background: #18181B;
   border: 1px solid rgba(255, 255, 255, .12);

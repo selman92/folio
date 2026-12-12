@@ -396,3 +396,93 @@ fn detect_reports_both_presets() {
         }
     }
 }
+
+#[test]
+fn title_language_preference_is_sent_and_explanatory_titles_are_accepted() {
+    suggest::CLI_TIMEOUT_MS.store(TIMEOUT_MS, Ordering::Relaxed);
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    let tax = taxonomy(lib);
+    let record = record_path();
+    fake_cli(lib, &record, "explanatory-tr");
+    set_ai(lib, |ai| ai.title_language = "tr".into());
+    let doc = seed_doc(lib, "IMG_4821", &[RECEIPT]);
+
+    suggest::request_suggestion(lib, &doc).unwrap();
+    while folio_core::jobs::run_next(lib).unwrap() {}
+
+    let stdin = std::fs::read_to_string(stdin_file(&record)).unwrap();
+    assert!(stdin.contains("write the title in Turkish"));
+    assert!(stdin.contains(r#""titleLanguage":"Turkish""#));
+
+    let s = pending(lib, &doc);
+    assert_eq!(
+        field(&s, FieldKey::Title).unwrap().change,
+        DocumentChange::SetTitle { title: "FORMA 2026 Aralık Ev Eşyası Satış Fişi".into() }
+    );
+    assert_eq!(
+        field(&s, FieldKey::Category).unwrap().change,
+        DocumentChange::SetCategory { category_id: Some(tax.receipt) }
+    );
+    let _ = std::fs::remove_file(&record);
+    let _ = std::fs::remove_file(stdin_file(&record));
+}
+
+#[test]
+fn ai_can_propose_new_category_folder_and_tags_created_only_on_accept() {
+    suggest::CLI_TIMEOUT_MS.store(TIMEOUT_MS, Ordering::Relaxed);
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    let tax = taxonomy(lib);
+    let record = record_path();
+    fake_cli(lib, &record, "new-taxonomy");
+    let doc = seed_doc(lib, "IMG_4821", &[RECEIPT]);
+
+    let before = catalog::sidebar(lib).unwrap();
+    suggest::generate(lib, &doc).unwrap();
+    // Generating a suggestion NEVER creates folders, categories, or tags automatically.
+    let during = catalog::sidebar(lib).unwrap();
+    assert_eq!(during.categories.len(), before.categories.len());
+    assert_eq!(during.folders.len(), before.folders.len());
+    assert_eq!(during.tags.len(), before.tags.len());
+
+    let s = pending(lib, &doc);
+    let cat_f = field(&s, FieldKey::Category).unwrap();
+    assert_eq!(cat_f.create_names, ["Household"]);
+    let folder_f = field(&s, FieldKey::Folder).unwrap();
+    assert_eq!(folder_f.create_names, ["Home / Furniture"]);
+    assert_eq!(folder_f.note.as_deref(), Some("New subfolder"));
+    let tags_f = field(&s, FieldKey::Tags).unwrap();
+    // "Warranty" matched existing tag ID; "oak-desk" and "receipts" are proposed as new.
+    assert_eq!(tags_f.change, DocumentChange::AddTags { tag_ids: vec![tax.tags[0].clone()] });
+    assert_eq!(tags_f.create_names, ["oak-desk", "receipts"]);
+
+    // Accepting creates the new category, subfolder under existing "Home", and tags atomically.
+    let UpdateOutcome::Updated { document, .. } = catalog::review_suggestion(
+        lib,
+        ReviewSuggestionRequest {
+            suggestion_id: s.id,
+            expected_version: s.document_version,
+            accepted_keys: vec![FieldKey::Title, FieldKey::Category, FieldKey::Folder, FieldKey::Tags],
+            edits: vec![],
+            mark_reviewed: true,
+            mutation_id: new_id("m"),
+        },
+    )
+    .unwrap() else {
+        panic!("expected updated");
+    };
+    let after = catalog::sidebar(lib).unwrap();
+    assert!(after.categories.iter().any(|c| Some(&c.id) == document.category_id.as_ref() && c.name == "Household"));
+    assert!(after.folders.iter().any(|f| {
+        Some(&f.id) == document.folder_id.as_ref() && f.name == "Furniture" && f.parent_id.as_deref() == Some(tax.home.as_str())
+    }));
+    // "Home" was reused, not duplicated: only 1 new subfolder was added.
+    assert_eq!(after.folders.len(), before.folders.len() + 1);
+    assert_eq!(document.tag_ids.len(), 3);
+    assert!(after.tags.iter().any(|t| t.name == "oak-desk" && document.tag_ids.contains(&t.id)));
+    assert!(after.tags.iter().any(|t| t.name == "receipts" && document.tag_ids.contains(&t.id)));
+
+    let _ = std::fs::remove_file(&record);
+    let _ = std::fs::remove_file(stdin_file(&record));
+}

@@ -15,11 +15,11 @@ export function formatBytes(bytes: number): string {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** "Dec 9" (short) or "Dec 9, 2026" (long), honouring the date's precision. */
+/** "Dec 9" (short, this year only) or "Dec 9, 2026", honouring the date's precision. */
 export function formatDocDate(date: DocDate | null, style: 'short' | 'long' = 'short'): string {
   if (!date) return 'Undated';
   const [y, m, d] = date.value.split('-').map(Number);
   if (date.precision === 'year') return String(y);
   if (date.precision === 'month') return `${MONTHS[m - 1]} ${y}`;
-  return style === 'short' ? `${MONTHS[m - 1]} ${d}` : `${MONTHS[m - 1]} ${d}, ${y}`;
+  return style === 'short' && y === new Date().getFullYear() ? `${MONTHS[m - 1]} ${d}` : `${MONTHS[m - 1]} ${d}, ${y}`;
 }

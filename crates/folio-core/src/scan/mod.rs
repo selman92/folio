@@ -3,7 +3,10 @@
 //! (`worker.rs`). The PDF is then stored like any import: staged while hashing, placed by
 //! hash, and committed with its import sources and queued jobs in one transaction.
 
+mod receipt;
 pub(crate) mod worker;
+
+pub use receipt::{import_receipt, parse_receipt};
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -63,15 +66,15 @@ pub fn import_scan(lib: &Library, req: ImportScanRequest) -> Result<ImportBatchR
     Ok(receipt)
 }
 
-struct Image {
-    path: PathBuf,
-    name: String,
-    size: u64,
-    modified_ms: Option<i64>,
+pub(super) struct Image {
+    pub(super) path: PathBuf,
+    pub(super) name: String,
+    pub(super) size: u64,
+    pub(super) modified_ms: Option<i64>,
 }
 
 /// Every path must be a regular, non-empty JPEG, PNG or TIFF file outside the library.
-fn inspect(lib: &Library, paths: &[String]) -> Result<Vec<Image>, FolioError> {
+pub(super) fn inspect(lib: &Library, paths: &[String]) -> Result<Vec<Image>, FolioError> {
     if paths.is_empty() {
         return Err(FolioError::Invalid("pick at least one image".into()));
     }
@@ -111,7 +114,7 @@ fn inspect(lib: &Library, paths: &[String]) -> Result<Vec<Image>, FolioError> {
 /// Has the worker write the PDF into staging, then stages a hashed copy of it.
 // ponytail: the PDF is written twice (worker, then the hashing copy); let `store` adopt an
 // existing file if large scans make that cost visible.
-fn assemble(lib: &Library, images: &[Image]) -> Result<Staged, FolioError> {
+pub(super) fn assemble(lib: &Library, images: &[Image]) -> Result<Staged, FolioError> {
     let dir = store::staging_dir(lib);
     fs::create_dir_all(&dir)?;
     let tmp = dir.join(format!("{}-{}.scan.pdf", std::process::id(), new_id("s")));
@@ -190,7 +193,7 @@ fn run_worker(request: &[u8], timeout: Duration) -> Result<ScanReply, FolioError
 }
 
 
-fn stored_receipt(c: &Connection, lib_id: &str, key: &str) -> Result<Option<ImportBatchReceipt>, FolioError> {
+pub(super) fn stored_receipt(c: &Connection, lib_id: &str, key: &str) -> Result<Option<ImportBatchReceipt>, FolioError> {
     let json: Option<Option<String>> = c
         .query_row("SELECT receipt_json FROM import_batch WHERE library_id = ?1 AND idempotency_key = ?2", (lib_id, key), |r| {
             r.get(0)

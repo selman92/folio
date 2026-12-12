@@ -12,6 +12,10 @@ import { ClientProvider, createClient } from './client';
 
 applyTheme(useApp.getState().theme); // before first paint, so there is no theme flash
 
+// The webview's own right-click menu (Back, Reload, Inspect…) never shows; Folio's own
+// context menus open from their React handlers, which run before this.
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ClientProvider client={createClient()}>

@@ -1,7 +1,45 @@
+import { useState } from 'react';
 import { useApp } from '../app/state';
 import { isFolioError, useClient, useSidebar, type DocumentRecord, type Folder } from '../client';
-import { Button, OptionMenu } from '../ui';
-import { bulkChange, files, trashOrRestore } from './actions';
+import { Button, Dialog, OptionMenu } from '../ui';
+import { bulkChange, exportDocuments, files, purge, trashOrRestore } from './actions';
+
+/** "Delete permanently" with its confirmation: the one change in Folio that has no Undo. */
+export function PurgeButton({ ids, className }: { ids: string[]; className?: string }) {
+  const client = useClient();
+  const [asking, setAsking] = useState(false);
+  const one = ids.length === 1;
+  return (
+    <>
+      <Button icon="trash" className={className} onClick={() => setAsking(true)}>Delete permanently</Button>
+      {asking && (
+        <Dialog
+          title={`Delete ${files(ids.length)} permanently?`}
+          onClose={() => setAsking(false)}
+          footer={
+            <>
+              <Button onClick={() => setAsking(false)}>Cancel</Button>
+              <Button
+                className="mng-danger"
+                onClick={() => {
+                  setAsking(false);
+                  void purge(client, ids);
+                }}
+              >
+                Delete permanently
+              </Button>
+            </>
+          }
+        >
+          <p>
+            Folio removes {one ? 'its copy of this file, with its' : 'its copies of these files, with their'} text, filing and history.
+            This cannot be undone. The {one ? 'file' : 'files'} you imported from elsewhere on this computer {one ? 'is' : 'are'} not touched.
+          </p>
+        </Dialog>
+      )}
+    </>
+  );
+}
 
 /** "Home / Apartment" for nested folders. */
 export function folderPath(f: Folder, all: Folder[]): string {
@@ -26,6 +64,16 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
 
   const tag = async (tagId: string, name: string) =>
     bulkChange(client, ids, [{ op: 'addTags', tagIds: [tagId] }], (n) => `Tagged ${n} “${name}”`);
+  const link = (personId: string, name: string) =>
+    bulkChange(client, ids, [{ op: 'addPeople', people: [{ personId, role: null }] }], (n) => `${n} linked to ${name}`);
+  const createPerson = async (name: string) => {
+    try {
+      const p = await client.savePerson({ name, aliases: [] });
+      await link(p.id, p.name);
+    } catch (e) {
+      showToast(isFolioError(e) ? `Could not add person: ${e.message}` : 'Could not add person');
+    }
+  };
   const createTag = async (name: string) => {
     try {
       const t = await client.saveTag({ name });
@@ -40,7 +88,10 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
       <span className="lib-batch-count">{docs.length} selected</span>
       <span className="lib-batch-sep" />
       {inTrash ? (
-        <Button icon="check" className="lib-batch-btn" onClick={() => void trashOrRestore(client, ids, true)}>Restore</Button>
+        <>
+          <Button icon="check" className="lib-batch-btn" onClick={() => void trashOrRestore(client, ids, true)}>Restore</Button>
+          <PurgeButton ids={ids} className="lib-batch-btn" />
+        </>
       ) : (
         <>
           <OptionMenu
@@ -68,12 +119,11 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
           <OptionMenu
             label="Associate person"
             searchable
+            placeholder="Find or add a person…"
             options={(data?.people ?? []).map((p) => ({ id: p.id, label: p.name, hint: p.note ?? undefined }))}
             value={[]}
-            onChange={([id]) =>
-              void bulkChange(client, ids, [{ op: 'addPeople', people: [{ personId: id, role: null }] }], (n) =>
-                `${n} linked to ${data?.people.find((p) => p.id === id)?.name}`)
-            }
+            onChange={([id]) => void link(id, data?.people.find((p) => p.id === id)?.name ?? 'person')}
+            onCreate={(name) => void createPerson(name)}
           >
             <Button className="lib-batch-btn">Associate</Button>
           </OptionMenu>
@@ -86,10 +136,7 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
           >
             {allStarred ? 'Unstar' : 'Star'}
           </Button>
-          {/* ponytail: placeholder until backup/export (track H) ships a portable export. */}
-          <Button icon="download" className="lib-batch-btn" onClick={() => showToast('Export arrives with backup and restore')}>
-            Export
-          </Button>
+          <Button icon="download" className="lib-batch-btn" onClick={() => void exportDocuments(client, ids)}>Export</Button>
           <Button icon="trash" className="lib-batch-btn" onClick={() => void trashOrRestore(client, ids, false)}>Trash</Button>
         </>
       )}

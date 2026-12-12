@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use folio_core::contract::{
     BackupReceipt, BackupRequest, DocumentFlag, DocumentRecord, ExportReceipt, ExportRequest, FolioEvent,
-    GetPageRequest, ImportBatchReceipt, ImportBatchRequest, ImportPreview, ImportPreviewRequest, ImportScanRequest,
-    LibraryStatus, PageView, RestoreReceipt, RestoreRequest, ScaleBucket, SetWatchFolderRequest, UnlockRequest,
-    UpdateOutcome, WatchFolderStatus,
+    GetPageRequest, ImportBatchReceipt, ImportBatchRequest, ImportPreview, ImportPreviewRequest, ImportReceiptRequest,
+    ImportScanRequest, LibraryStatus, PageView, ParseReceiptRequest, ParsedReceipt, RestoreReceipt, RestoreRequest,
+    ScaleBucket, SetWatchFolderRequest, UnlockRequest, UpdateOutcome, WatchFolderStatus,
 };
 use folio_core::db::{Library, enum_to_sql, new_id};
 use folio_core::error::FolioError;
@@ -134,6 +134,16 @@ impl Host {
         scan::import_scan(&self.lib(), req)
     }
 
+    pub fn parse_receipt(&self, req: ParseReceiptRequest) -> R<ParsedReceipt> {
+        self.check_all(&req.paths)?;
+        scan::parse_receipt(&self.lib(), req)
+    }
+
+    pub fn import_receipt(&self, req: ImportReceiptRequest) -> R<ImportBatchReceipt> {
+        self.check_all(&req.source_paths)?;
+        scan::import_receipt(&self.lib(), req)
+    }
+
     pub fn set_watch_folder(&self, req: SetWatchFolderRequest) -> R<Option<WatchFolderStatus>> {
         self.check_all(&req.path)?;
         watch::set_watch_folder(&self.lib(), req)
@@ -243,6 +253,7 @@ impl Host {
                 height: 0.0,
                 text_boxes: Vec::new(),
                 highlights: Vec::new(),
+                text: None,
             },
             Err(e) => return Err(e),
         };
@@ -287,6 +298,35 @@ impl Host {
         let dir = open_copies_dir().join(new_id("o"));
         std::fs::create_dir_all(&dir)?;
         let dest = dir.join(open_name(&doc.original_filename, &doc.media_type));
+        std::fs::copy(&blob, &dest)?;
+        let mut perms = std::fs::metadata(&dest)?.permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&dest, perms)?;
+        Ok(dest)
+    }
+
+    /// A read-only temporary copy of a document's hidden source scan (its predecessor
+    /// revision, e.g. the original supermarket receipt photo), for `openSourceScan`.
+    pub fn source_scan_copy(&self, document_id: &str) -> R<PathBuf> {
+        let lib = self.lib();
+        let (rev_id, filename, media_type): (String, String, String) = lib.read(|c| {
+            c.query_row(
+                "SELECT prev.id, prev.original_filename, b.media_type
+                 FROM document d
+                 JOIN revision cur ON cur.id = d.current_revision_id
+                 JOIN revision prev ON prev.id = cur.predecessor_id
+                 JOIN blob b ON b.id = prev.blob_id
+                 WHERE d.id = ?1 AND d.library_id = ?2",
+                (document_id, lib.id()),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| FolioError::NotFound("this document has no stored source scan".into()))
+        })?;
+        let blob = store::blob_path(&lib, &rev_id)?;
+        let dir = open_copies_dir().join(new_id("o"));
+        std::fs::create_dir_all(&dir)?;
+        let dest = dir.join(open_name(&filename, &media_type));
         std::fs::copy(&blob, &dest)?;
         let mut perms = std::fs::metadata(&dest)?.permissions();
         perms.set_readonly(true);
@@ -695,7 +735,16 @@ mod tests {
         assert_eq!(cached_pngs(), 0);
 
         // Right password: page 1 and the cover render, served uncacheable, and nothing lands on disk.
+        // The unlock is announced, so a reader showing "waiting for password" reloads.
+        let announced = Arc::new(Mutex::new(Vec::new()));
+        let sink = announced.clone();
+        lib.set_event_sink(move |e| {
+            if let FolioEvent::DocumentsChanged { document_ids, .. } = e {
+                sink.lock().unwrap().extend(document_ids.iter().cloned());
+            }
+        });
         let doc = h.unlock(UnlockRequest { document_id: doc_id.clone(), password: "folio-test".into() }).unwrap();
+        assert_eq!(*announced.lock().unwrap(), [doc_id.clone()]);
         assert!(!doc.flags.contains(&DocumentFlag::NeedsPassword));
         assert_eq!(doc.thumbnail_url.as_deref(), Some(format!("{IMAGE_BASE}{thumb}").as_str()));
         assert!(h.get_page(page1()).unwrap().image_url.is_some_and(|u| u.ends_with(&page_path)));

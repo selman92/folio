@@ -15,4 +15,9 @@ disclosureAcceptedAt: number | null,
 /**
  * Documents filed here are never sent to a CLI provider.
  */
-excludedCategoryIds: Array<string>, excludedFolderIds: Array<string>, };
+excludedCategoryIds: Array<string>, excludedFolderIds: Array<string>, 
+/**
+ * Preferred language for suggested titles: empty or `"auto"` matches the document's
+ * language; otherwise an ISO 639-1 code such as `"en"`, `"tr"`, `"de"`.
+ */
+titleLanguage: string, };

@@ -9,8 +9,8 @@ import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from '
 
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'Folio makes no filing suggestions.' },
-  { id: 'rules', label: 'Rules only (on this device)', hint: 'Built-in rules spot dates, issuers and reference numbers. Nothing leaves this computer.' },
-  { id: 'cli', label: 'Installed CLI agent', hint: 'Uses an AI command-line tool you already have, such as Claude Code or Codex. These usually send text to the cloud.' },
+  { id: 'rules', label: 'Rules only (on this device)', hint: 'Basic keyword & date rules (not an AI model). Cannot understand document meaning or write descriptive titles. Nothing leaves this computer.' },
+  { id: 'cli', label: 'Installed CLI agent', hint: 'Real AI (Claude Code or Codex) that reads and understands each document to write explanatory names and pick categories. Usually sends extracted text to the cloud.' },
 ];
 
 const PRESETS: { id: CliPreset; label: string }[] = [
@@ -18,6 +18,29 @@ const PRESETS: { id: CliPreset; label: string }[] = [
   { id: 'codex', label: 'Codex' },
   { id: 'custom', label: 'Custom command' },
 ];
+
+export const TITLE_LANGUAGES: { code: string; label: string }[] = [
+  { code: '', label: 'Match document language' },
+  { code: 'en', label: 'English' },
+  { code: 'tr', label: 'Türkçe (Turkish)' },
+  { code: 'de', label: 'Deutsch (German)' },
+  { code: 'fr', label: 'Français (French)' },
+  { code: 'es', label: 'Español (Spanish)' },
+  { code: 'it', label: 'Italiano (Italian)' },
+  { code: 'pt', label: 'Português (Portuguese)' },
+  { code: 'nl', label: 'Nederlands (Dutch)' },
+  { code: 'pl', label: 'Polski (Polish)' },
+  { code: 'ru', label: 'Русский (Russian)' },
+  { code: 'ar', label: 'العربية (Arabic)' },
+  { code: 'ja', label: '日本語 (Japanese)' },
+  { code: 'ko', label: '한국어 (Korean)' },
+  { code: 'zh', label: '中文 (Chinese)' },
+];
+
+export function titleLanguageLabel(code: string): string {
+  const norm = code === 'auto' ? '' : code;
+  return TITLE_LANGUAGES.find((l) => l.code === norm)?.label ?? code;
+}
 
 /** What the user sees as the receiving agent: a preset's name or the custom command's program. */
 export function agentName(preset: CliPreset, command: string): string {
@@ -62,6 +85,27 @@ export function AiSection() {
           ))}
         </fieldset>
         <SaveNote note={note} at="provider" />
+        <label className="set-label-block">
+          <span className="set-label">Suggested name language</span>
+          <select
+            className="set-input"
+            value={ai.titleLanguage === 'auto' ? '' : ai.titleLanguage}
+            onChange={(e) => {
+              const titleLanguage = e.target.value;
+              void save(
+                'titleLanguage',
+                (s) => ({ ...s, ai: { ...s.ai, titleLanguage } }),
+                titleLanguage ? `Suggested names will use ${titleLanguageLabel(titleLanguage)}` : 'Suggested names will match each document’s language',
+              );
+            }}
+          >
+            {TITLE_LANGUAGES.map((l) => (
+              <option key={l.code || 'auto'} value={l.code}>{l.label}</option>
+            ))}
+          </select>
+          <span className="set-hint">AI writes an explanatory title so you know what is inside without opening the file.</span>
+        </label>
+        <SaveNote note={note} at="titleLanguage" />
         {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} setNote={setNote} keepOpen={() => setChoice('cli')} />}
       </section>
       <Exclusions ai={ai} save={save} note={note} />
@@ -107,7 +151,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   const keptLocal = !!doc && ((doc.categoryId !== null && ai.excludedCategoryIds.includes(doc.categoryId)) ||
     (doc.folderId !== null && ai.excludedFolderIds.includes(doc.folderId)));
   const preview = useQuery({
-    queryKey: ['set-preview', docId, ai.excludedCategoryIds, ai.excludedFolderIds],
+    queryKey: ['set-preview', docId, ai.titleLanguage, ai.excludedCategoryIds, ai.excludedFolderIds],
     queryFn: () => client.previewSuggestionPayload(docId),
     enabled: !!docId && !keptLocal,
   });
@@ -230,7 +274,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
           <span className="set-hint">
             {!runnable
               ? preset === 'custom' ? 'Enter the command to run.' : `${name} was not found. Install it or choose another agent.`
-              : 'Choose a document to see what would be sent before you turn this on.'}
+              : 'Step 1: Choose any document above to preview what text is sent, then click Turn on.'}
           </span>
         )}
       </div>

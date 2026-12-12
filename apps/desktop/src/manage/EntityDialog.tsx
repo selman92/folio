@@ -94,7 +94,7 @@ export function EntityDialog({ target }: { target: ManageTarget }) {
       </Dialog>
     );
   }
-  return <Manage kind={target.kind} entity={entity} data={data} />;
+  return <Manage kind={target.kind} entity={entity} data={data} initialStep={target.step} />;
 }
 
 type Step = { action: 'edit' } | { action: 'merge'; into: string } | { action: 'delete' };
@@ -102,12 +102,14 @@ type Note = { ok?: string; error?: string; mergeInto?: string } | null;
 /** A dry run for one step (`key` = merge target, or '' for delete). */
 type Preview = { key: string; receipt?: ChangeReceipt; error?: string };
 
-function Manage({ kind, entity, data }: { kind: CatalogKind; entity: Entity; data: SidebarSummary }) {
+function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity: Entity; data: SidebarSummary; initialStep?: 'edit' | 'merge' | 'delete' }) {
   const client = useClient();
   const catalog = useCatalog();
   const close = () => useApp.getState().setManage(null);
   const formId = useId();
-  const [step, setStep] = useState<Step>({ action: 'edit' });
+  const [step, setStep] = useState<Step>(() =>
+    initialStep === 'delete' ? { action: 'delete' } : initialStep === 'merge' ? { action: 'merge', into: '' } : { action: 'edit' },
+  );
   const [draft, setDraft] = useState(() => draftOf(entity));
   const [note, setNote] = useState<Note>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -121,8 +123,12 @@ function Manage({ kind, entity, data }: { kind: CatalogKind; entity: Entity; dat
 
   // Keyboard and screen-reader users follow the step; the Dialog only focuses on open.
   useEffect(() => {
-    if (firstStep.current) firstStep.current = false;
-    else stepStart.current?.focus();
+    if (firstStep.current) {
+      firstStep.current = false;
+      if (initialStep === 'delete') void dryRun(null);
+    } else {
+      stepStart.current?.focus();
+    }
   }, [step.action]);
 
   const edit = (patch: Partial<Draft>) => {

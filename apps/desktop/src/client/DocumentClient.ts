@@ -24,11 +24,14 @@ import type {
   ImportBatchRequest,
   ImportPreview,
   ImportPreviewRequest,
+  ImportReceiptRequest,
   ImportScanRequest,
   JobFailure,
   LibraryStatus,
   ListDocumentsRequest,
   PageView,
+  ParseReceiptRequest,
+  ParsedReceipt,
   Person,
   PersonInput,
   PrioritizeRequest,
@@ -54,8 +57,8 @@ import type {
   WatchFolderStatus,
 } from './generated';
 
-/** What the import pickers choose: files, one folder, or images for a scan. */
-export type PickKind = 'files' | 'folder' | 'images';
+/** What the import pickers choose: files, one folder, images for a scan, or receipt images/PDFs. */
+export type PickKind = 'files' | 'folder' | 'images' | 'receipt';
 
 /** A native file-dialog filter, e.g. `{ name: 'Folio backup', extensions: ['folio'] }`. */
 export interface FileFilter {
@@ -99,6 +102,10 @@ export interface DocumentClient {
   importBatch(req: ImportBatchRequest): Promise<ImportBatchReceipt>;
   /** Picked images become one multi-page document. */
   importScan(req: ImportScanRequest): Promise<ImportBatchReceipt>;
+  /** OCRs and parses receipt image(s)/PDF into structured items for preview before saving. */
+  parseReceipt(req: ParseReceiptRequest): Promise<ParsedReceipt>;
+  /** Saves a generated receipt PNG as the document and preserves original photo(s) as source. */
+  importReceipt(req: ImportReceiptRequest): Promise<ImportBatchReceipt>;
   /** Cancels only work still pending; imported files stay. */
   cancelImport(batchId: string): Promise<void>;
   setProcessingPaused(paused: boolean): Promise<void>;
@@ -149,6 +156,8 @@ export interface DocumentClient {
   pickFile(filters: FileFilter[]): Promise<string | null>;
   /** Opens the original in its default app. */
   openOriginal(documentId: string): Promise<void>;
+  /** Opens the preserved original scan photo of a generated receipt in its default app. */
+  openSourceScan(documentId: string): Promise<void>;
   revealLibraryFolder(): Promise<void>;
   /** Switches the app to the library in libraryDir (a picked folder or a restore target). */
   openLibrary(libraryDir: string): Promise<LibraryStatus>;

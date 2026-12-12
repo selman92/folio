@@ -26,6 +26,7 @@ fn searchable_lease_has_native_text_boxes_and_highlights() {
 
     assert_eq!(page_count(lib, &rev), Some(2));
     assert!(flags(lib, &doc).is_empty());
+    assert!(get(lib, &rev, 1, None).text.is_none(), "a PDF page is shown as its image");
     let p1 = page(lib, &rev, 1);
     assert!(squash(&p1.text).contains("The term begins on 1 January 2027 and ends on 31 December 2027."));
     let p2 = page(lib, &rev, 2);
@@ -158,6 +159,8 @@ fn legacy_encoded_text_decodes_like_utf8() {
     assert!(m.text.contains("<script") && m.text.contains("| Bulaşık makinesi | Arçelik bayi | 2029-03 |"));
     let view = get(lib, &md, 1, None);
     assert_eq!((view.width, view.height, view.text_boxes.len()), (0.0, 0.0, 0));
+    // No page image exists for text, so the reader gets the text itself.
+    assert_eq!(view.text.as_deref(), Some(m.text.as_str()));
     assert!(render_page(lib, &md, 1, ScaleBucket::Thumb).is_err());
 }
 

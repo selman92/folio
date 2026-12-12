@@ -23,12 +23,12 @@
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
-.rd-title { display: inline; font-size: 12.5px; font-weight: 550; color: var(--ink); }
-.rd-orig { margin-left: 8px; font-size: 11px; color: var(--ink-3); }
+.rd-title { display: inline; font-size: 0.7813rem; font-weight: 550; color: var(--ink); }
+.rd-orig { margin-left: 8px; font-size: 0.6875rem; color: var(--ink-3); }
 .rd-badge {
   flex: none;
   padding: 1px 6px;
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   font-weight: 600;
   white-space: nowrap;
   color: var(--accent-ink);
@@ -50,8 +50,8 @@
   border-radius: var(--rad);
   animation: fade-in var(--dur-menu) var(--ease);
 }
-.rd-recover-title { font-size: 12.5px; font-weight: 600; letter-spacing: -0.01em; }
-.rd-recover-body { margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
+.rd-recover-title { font-size: 0.7813rem; font-weight: 600; letter-spacing: -0.01em; }
+.rd-recover-body { margin-top: 2px; font-size: 0.75rem; line-height: 1.45; color: var(--ink-2); }
 .rd-recover-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .rd-recover-card {
   margin: auto;
@@ -62,7 +62,7 @@
   padding: 20px;
   box-shadow: var(--shadow-paper);
 }
-.rd-recover-card .rd-recover-title { font-size: 14px; }
+.rd-recover-card .rd-recover-title { font-size: 0.875rem; }
 
 /* Reading well. The paper is sized from the well (a size container): zoom 1 shows the whole page,
    other zooms are multiples of that, fit-width fills the well's width. */
@@ -95,6 +95,19 @@
 /* Slate: softly damped paper so a white page never glares. */
 [data-theme="slate"] .rd-paper { background: #EDEDEA; }
 [data-theme="slate"] .rd-paper img { filter: brightness(.93); }
+
+/* Text documents (plain text, Markdown) have no page image: the text is the page. */
+.rd-plain { height: auto; min-height: var(--rd-h); overflow: visible; container-type: normal; }
+.rd-plain[data-fit="width"] { height: auto; min-height: calc(100cqw / var(--rd-aspect)); }
+.rd-plain-text {
+  margin: 0;
+  padding: 7% 8%;
+  font: calc(0.7813rem * var(--rd-zoom)) / 1.6 var(--font-mono);
+  color: #1F1F1D;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 
 .rd-skeleton { background: var(--bg-card); box-shadow: none; animation: rd-pulse 1.1s ease-in-out infinite alternate; }
 @keyframes rd-pulse { from { opacity: .4; } to { opacity: .85; } }
@@ -140,9 +153,9 @@
 }
 .rd-find:focus-within { border-color: var(--ink-3); }
 .rd-find:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.rd-find input { height: 26px; padding: 0; font-size: 12.5px; color: var(--ink); background: transparent; border: 0; outline: none; }
+.rd-find input { height: 26px; padding: 0; font-size: 0.7813rem; color: var(--ink); background: transparent; border: 0; outline: none; }
 .rd-find .btn-icon { width: 26px; height: 26px; }
-.rd-find-status { font-size: 11px; white-space: nowrap; }
+.rd-find-status { font-size: 0.6875rem; white-space: nowrap; }
 @keyframes rd-drop { from { opacity: 0; transform: translateY(-4px); } }
 
 .rd-dock {
@@ -155,7 +168,7 @@
   gap: 4px;
   max-width: calc(100% - 16px);
   padding: 4px 6px;
-  font-size: 12px;
+  font-size: 0.75rem;
   background: var(--bg-card);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -163,12 +176,12 @@
 }
 .rd-dock .btn-icon { width: 26px; height: 26px; }
 .rd-dock-sep { width: 1px; height: 16px; margin: 0 3px; flex: none; background: var(--line); }
-.rd-page { height: 26px; padding: 0 6px; font-size: 11.5px; font-weight: 500; color: var(--ink-2); }
+.rd-page { height: 26px; padding: 0 6px; font-size: 0.7188rem; font-weight: 500; color: var(--ink-2); }
 .rd-page-input {
   width: 6ch;
   height: 24px;
   padding: 0 4px;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   text-align: center;
   background: var(--bg-input);
   border: 1px solid var(--line);

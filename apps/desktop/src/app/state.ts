@@ -17,6 +17,8 @@ export type SettingsSection = 'general' | 'import' | 'ai' | 'backup';
 export interface ManageTarget {
   kind: CatalogKind;
   id: string;
+  /** Optional initial step when opened from a context menu action. */
+  step?: 'edit' | 'merge' | 'delete';
 }
 
 export interface Toast {

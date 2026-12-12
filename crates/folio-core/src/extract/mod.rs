@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{DocumentRecord, GetPageRequest, PageView, Rect, ScaleBucket, TextBox, UnlockRequest};
+use crate::contract::{DocumentRecord, FolioEvent, GetPageRequest, PageView, Rect, ScaleBucket, TextBox, UnlockRequest};
 use crate::db::{Library, enum_to_sql, load_documents, new_id, now_ms};
 use crate::error::FolioError;
 use crate::{settings, store};
@@ -49,8 +49,8 @@ const MAX_WORD_BYTES: usize = 512;
 const MAX_PAGE_TEXT_BYTES: usize = 1 << 20;
 const MAX_MESSAGE_BYTES: u64 = 16 << 20;
 const MAX_PNG_BYTES: u64 = 64 << 20;
-/// Render height cap as a multiple of the bucket width (tall receipts).
-const MAX_RENDER_ASPECT: u32 = 3;
+/// Render height cap as a multiple of the bucket width (tall supermarket receipts).
+const MAX_RENDER_ASPECT: u32 = 10;
 /// Longest the worker may stay silent: one OCR page, or one render.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(120);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -158,7 +158,12 @@ pub fn unlock_document(lib: &Library, req: UnlockRequest) -> Result<DocumentReco
             .ok_or_else(|| FolioError::NotFound(format!("document {}", req.document_id)))
     })?;
     extract_revision_with_password(lib, &revision, &req.password)?;
-    let mut docs = lib.read(|c| load_documents(c, std::slice::from_ref(&req.document_id)))?;
+    let (mut docs, seq) = lib.read(|c| {
+        let seq: i64 = c.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
+        Ok((load_documents(c, std::slice::from_ref(&req.document_id))?, seq))
+    })?;
+    // Flags, page count and text just changed: open views of this document must reload.
+    lib.emit(FolioEvent::DocumentsChanged { seq: seq as u64, document_ids: vec![req.document_id] });
     Ok(docs.remove(0))
 }
 
@@ -176,6 +181,12 @@ pub fn get_page(lib: &Library, req: GetPageRequest) -> Result<PageView, FolioErr
         let Some((page_id, width, height, text)) = row else {
             return Err(FolioError::NotFound(format!("page {} of {} is not extracted", req.page, req.revision_id)));
         };
+        let (media, filename): (String, String) = c.query_row(
+            "SELECT b.media_type, r.original_filename FROM revision r JOIN blob b ON b.id = r.blob_id WHERE r.id = ?1",
+            [&req.revision_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let plain = matches!(kind_of(&media, &filename), Some(Kind::Text));
         let mut stmt = c.prepare_cached(
             "SELECT start_offset, end_offset, x, y, w, h FROM text_span
              WHERE page_id = ?1 AND x IS NOT NULL ORDER BY start_offset",
@@ -202,6 +213,7 @@ pub fn get_page(lib: &Library, req: GetPageRequest) -> Result<PageView, FolioErr
             height: height.unwrap_or(0.0),
             text_boxes,
             highlights,
+            text: plain.then_some(text),
         })
     })
 }
@@ -808,8 +820,43 @@ fn accept_png(path: &PathBuf, claimed: (u32, u32), max_w: u32, max_h: u32) -> Re
     }
 }
 
+/// Runs the sandboxed extraction/OCR worker on a standalone file path (used before import,
+/// e.g. receipt scanning) and returns the extracted pages joined by blank lines.
+pub(crate) fn extract_file_text(lib: &Library, path: &std::path::Path, media_type: &str) -> Result<String, FolioError> {
+    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let kind = match kind_of(media_type, &name) {
+        Some(k @ (Kind::Pdf | Kind::Image)) => k,
+        _ => return Err(FolioError::Unsupported("only image or PDF receipts can be scanned".into())),
+    };
+    let ocr_langs = settings::get(lib)?.ocr_languages;
+    let req = Request::Extract { path: path.to_path_buf(), kind, password: None, ocr_langs };
+    let mut pages: Vec<(u32, String)> = Vec::new();
+    let mut failed: Option<(Fail, String)> = None;
+    run_worker(&req, PAGE_TIMEOUT, |msg| match msg {
+        Msg::Doc { .. } => Ok(()),
+        Msg::Page(p) => {
+            let (text, _) = assemble(&p)?;
+            pages.push((p.n, text));
+            Ok(())
+        }
+        Msg::Fail { class, message } => {
+            failed = Some((class, message));
+            Ok(())
+        }
+        other => Err(unexpected(&other)),
+    })?;
+    if let Some((class, message)) = failed {
+        return Err(match class {
+            Fail::NeedsPassword => FolioError::NeedsPassword(message),
+            Fail::PreviewUnavailable => FolioError::Unsupported(message),
+        });
+    }
+    pages.sort_by_key(|(n, _)| *n);
+    Ok(pages.into_iter().map(|(_, t)| t).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n\n"))
+}
+
 /// Width and height from a PNG's IHDR chunk.
-fn png_size(b: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     let ok = b.len() > 24 && b.starts_with(b"\x89PNG\r\n\x1a\n") && &b[12..16] == b"IHDR";
     ok.then(|| {
         let be = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);

@@ -43,6 +43,17 @@ describe('Reader', () => {
     expect(pct(text, 'top')).toBeCloseTo(33);
   });
 
+  it('shows a text document as its text, with the search words marked', async () => {
+    const { container } = setup({ selectedId: 'd_lease', page: 1, query: 'kombi' }, (c) => {
+      const get = c.getPage.bind(c);
+      c.getPage = async (r) => ({ ...(await get(r)), imageUrl: null, text: '# Notes\nKombi bakımı Çarşamba günü' });
+    });
+    const mark = await screen.findByText('Kombi');
+    expect(mark.tagName).toBe('MARK');
+    expect(container.querySelector('.rd-plain-text')!.textContent).toBe('# Notes\nKombi bakımı Çarşamba günü');
+    expect(container.querySelector('.rd-skeleton')).toBeNull();
+  });
+
   it('draws review evidence on its page', async () => {
     const { container } = setup({ selectedId: 'd_img4821' });
     act(() => useReader.getState().setEvidence({

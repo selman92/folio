@@ -10,13 +10,14 @@ interface DialogProps {
   /** Actions, right-aligned under the body. */
   footer?: ReactNode;
   wide?: boolean;
+  className?: string;
 }
 
 /**
  * Modal dialog in a portal: focuses its first field (or itself), keeps Tab inside, closes on
  * Escape and backdrop click, and returns focus where it was. Mount it to open, unmount to close.
  */
-export function Dialog({ title, onClose, children, footer, wide }: DialogProps) {
+export function Dialog({ title, onClose, children, footer, wide, className }: DialogProps) {
   const box = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
@@ -40,7 +41,7 @@ export function Dialog({ title, onClose, children, footer, wide }: DialogProps) 
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         ref={box}
-        className={`dialog${wide ? ' dialog-wide' : ''}`}
+        className={`dialog${wide ? ' dialog-wide' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

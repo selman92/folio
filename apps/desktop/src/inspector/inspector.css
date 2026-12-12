@@ -12,7 +12,7 @@
 
 .insp-head { display: flex; align-items: flex-start; gap: 8px; }
 .insp-head > .btn-icon { margin: -4px -6px 0 0; }
-.insp-title { font-size: 15px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.3; overflow-wrap: anywhere; }
+.insp-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.02em; line-height: 1.3; overflow-wrap: anywhere; }
 .insp-title-input {
   display: block;
   width: calc(100% + 8px);
@@ -25,21 +25,21 @@
   resize: none;
   overflow: hidden;
   field-sizing: content;
-  font: 600 15px/1.3 var(--font-sans);
+  font: 600 0.9375rem/1.3 var(--font-sans);
   letter-spacing: -0.02em;
   transition: background var(--dur-fast) var(--ease);
 }
 .insp-title-input:hover { background: var(--bg-hover); }
 .insp-title-input:focus { background: var(--bg-input); }
-.insp-sub { margin-top: 3px; font-size: 11px; color: var(--ink-3); word-break: break-all; }
+.insp-sub { margin-top: 3px; font-size: 0.6875rem; color: var(--ink-3); word-break: break-all; }
 
 .insp-group { display: flex; flex-direction: column; gap: 7px; }
-.insp-label { font-size: 11px; font-weight: 550; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
-.insp-grid { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 7px 10px; align-items: center; font-size: 12.5px; }
-.insp-k { font-size: 12px; color: var(--ink-3); }
+.insp-label { font-size: 0.6875rem; font-weight: 550; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
+.insp-grid { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 7px 10px; align-items: center; font-size: 0.7813rem; }
+.insp-k { font-size: 0.75rem; color: var(--ink-3); }
 .insp-v { min-width: 0; display: flex; align-items: center; gap: 6px; font-weight: 500; color: var(--ink); }
-.insp-small { font-size: 12px; }
-.insp-hint { font-size: 11px; line-height: 1.4; color: var(--ink-3); }
+.insp-small { font-size: 0.75rem; }
+.insp-hint { font-size: 0.6875rem; line-height: 1.4; color: var(--ink-3); }
 
 /* Field controls look like the mockup's plain values until hovered or focused. */
 .insp-pick {
@@ -53,7 +53,7 @@
   height: 26px;
   margin-left: -6px;
   padding: 0 5px;
-  font-size: 12px;
+  font-size: 0.75rem;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -68,21 +68,21 @@
   gap: 6px;
   max-width: 100%;
   padding: 3px 4px 3px 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--ink);
   background: var(--bg-input);
   border: 1px solid var(--line);
   border-radius: 20px;
 }
 .insp-person .avatar { border: 0; }
-.insp-role { height: 18px; padding: 0 3px; font-size: 10.5px; color: var(--ink-3); border-radius: 4px; }
+.insp-role { height: 18px; padding: 0 3px; font-size: 0.6563rem; color: var(--ink-3); border-radius: 4px; }
 .insp-role.empty { opacity: .75; }
 .insp-role:hover { color: var(--ink); }
 .insp-role-input {
   width: 10ch;
   height: 18px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   background: var(--bg-card);
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -90,13 +90,13 @@
 .insp-person-remove { width: 17px; height: 17px; flex: none; color: var(--ink-3); border-radius: 50%; }
 .insp-person-remove:hover { color: var(--ink); }
 
-.insp-ai-link { align-self: flex-start; min-height: 24px; padding: 0; font-size: 11.5px; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+.insp-ai-link { align-self: flex-start; min-height: 24px; padding: 0; font-size: 0.7188rem; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
 .insp-inbox {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--ink-2);
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
@@ -104,7 +104,7 @@
 }
 
 .insp-storage { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
-.insp-integrity { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-2); }
+.insp-integrity { display: flex; align-items: center; gap: 6px; font-size: 0.7188rem; color: var(--ink-2); }
 .insp-actions { display: flex; gap: 8px; margin-top: 4px; }
 
 /* Suggested filing */
@@ -117,11 +117,11 @@
   border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
   border-radius: 10px;
 }
-.insp-review-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--accent-ink); }
+.insp-review-head { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 600; color: var(--accent-ink); }
 .insp-evidence {
   display: block;
   padding: 0;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.45;
   text-align: left;
   white-space: normal;
@@ -140,13 +140,13 @@
 .insp-prop:hover { border-color: var(--ink-3); }
 .insp-prop-check { display: flex; padding: 8px 9px; min-width: 0; }
 .insp-prop-check .checkbox-box { margin-top: 2px; }
-.insp-prop-k { display: block; font-size: 10.5px; color: var(--ink-3); }
-.insp-prop-v { display: block; font-size: 12.5px; font-weight: 550; color: var(--ink); overflow-wrap: anywhere; }
+.insp-prop-k { display: block; font-size: 0.6563rem; color: var(--ink-3); }
+.insp-prop-v { display: block; font-size: 0.7813rem; font-weight: 550; color: var(--ink); overflow-wrap: anywhere; }
 .insp-prop-swap { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; }
 .insp-prop-swap svg { color: var(--ink-3); }
 .insp-prop-old { font-weight: 450; color: var(--ink-3); }
-.insp-prop-note { display: block; margin-top: 2px; font-size: 10.5px; color: var(--accent-ink); }
-.insp-prop-edit { position: absolute; top: 5px; right: 6px; height: 24px; padding: 0 7px; font-size: 11px; color: var(--ink-3); background: var(--bg-card); border-radius: 5px; }
+.insp-prop-note { display: block; margin-top: 2px; font-size: 0.6563rem; color: var(--accent-ink); }
+.insp-prop-edit { position: absolute; top: 5px; right: 6px; height: 24px; padding: 0 7px; font-size: 0.6875rem; color: var(--ink-3); background: var(--bg-card); border-radius: 5px; }
 .insp-prop-edit:hover { color: var(--ink); }
 .insp-prop:not(:hover):not(:focus-within) .insp-prop-edit:not([aria-expanded="true"]) { opacity: 0; }
 .insp-prop-input {
@@ -155,7 +155,7 @@
   height: 28px;
   margin: 0 9px 9px 34px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   background: var(--bg-input);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -163,6 +163,6 @@
 
 .insp-decide { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
 .insp-decide .btn { width: 100%; }
-.insp-skip { height: 28px; font-size: 12px; color: var(--ink-3); }
+.insp-skip { height: 28px; font-size: 0.75rem; color: var(--ink-3); }
 .insp-skip:hover { color: var(--ink); }
-.insp-notice { font-size: 11.5px; line-height: 1.45; color: var(--accent-ink); }
+.insp-notice { font-size: 0.7188rem; line-height: 1.45; color: var(--accent-ink); }

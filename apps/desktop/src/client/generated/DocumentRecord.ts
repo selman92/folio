@@ -43,4 +43,8 @@ thumbnailUrl: string | null,
 /**
  * Set while the document is in the trash.
  */
-trashedAt: number | null, };
+trashedAt: number | null, 
+/**
+ * True when an earlier source scan is stored alongside a generated document (e.g. a parsed receipt).
+ */
+hasSourceScan: boolean, };

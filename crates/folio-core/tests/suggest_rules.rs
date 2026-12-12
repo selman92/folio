@@ -211,3 +211,16 @@ fn provider_off_produces_nothing() {
     suggest::generate(lib, &doc).unwrap();
     assert!(rows(lib, &doc).is_empty());
 }
+
+#[test]
+fn form_section_heading_is_never_suggested_as_a_bare_title() {
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    taxonomy(lib);
+    rules(lib);
+    let doc = seed_doc(lib, "RaporPdf-1", &["BAŞVURU SAHİBİ\nAd Soyad: Selman\nT.C. Kimlik No: 12345678901"]);
+    suggest::generate(lib, &doc).unwrap();
+    let pending = catalog::get_suggestion(lib, &doc).unwrap();
+    let has_title = pending.as_ref().is_some_and(|s| s.fields.iter().any(|f| f.key == FieldKey::Title));
+    assert!(!has_title, "rules must never suggest a generic form heading like BAŞVURU SAHİBİ as the title: {pending:?}");
+}

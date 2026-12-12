@@ -1,9 +1,9 @@
 /* Primitives ported from the mockup. */
 
 .btn {
-  height: 32px;
-  padding: 0 11px;
-  font-size: 12.5px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 0.7813rem;
   font-weight: 500;
   border-radius: 8px;
 }
@@ -11,7 +11,7 @@
 .btn-outline:hover { background: var(--bg-hover); }
 .btn-primary { padding: 0 13px; background: var(--btn-primary); color: var(--btn-primary-ink); font-weight: 550; }
 .btn-primary:hover { background: var(--btn-primary); opacity: .88; }
-.btn-accent { height: 34px; padding: 0 14px; background: var(--accent); color: var(--accent-on); font-weight: 550; }
+.btn-accent { height: 36px; padding: 0 14px; background: var(--accent); color: var(--accent-on); font-weight: 550; }
 .btn-accent:hover { background: var(--accent); filter: brightness(.93); }
 
 .btn-icon { width: 30px; height: 30px; color: var(--ink-2); border-radius: 7px; }
@@ -19,7 +19,7 @@
 .btn-icon.active { background: var(--bg-active); color: var(--ink); }
 
 .kbd {
-  font: 500 10.5px/1 var(--font-mono);
+  font: 500 0.6563rem/1 var(--font-mono);
   color: var(--ink-3);
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -49,7 +49,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   color: var(--ink-2);
   background: var(--bg-hover);
@@ -67,10 +67,10 @@
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  height: 23px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 500;
   color: var(--ink-2);
   background: var(--bg-input);
@@ -86,7 +86,7 @@ button.chip-add:hover { border-color: var(--ink-2); }
 .chip-remove:hover { opacity: 1; background: var(--bg-hover); }
 
 /* Checkbox: native input, restyled; the check glyph sits on top of it. */
-.checkbox { display: inline-flex; align-items: flex-start; gap: 9px; cursor: pointer; font-size: 12.5px; color: var(--ink); }
+.checkbox { display: inline-flex; align-items: flex-start; gap: 9px; cursor: pointer; font-size: 0.7813rem; color: var(--ink); }
 .checkbox-box { display: inline-grid; flex: none; margin-top: 1px; }
 .checkbox-box > * { grid-area: 1 / 1; }
 .checkbox input {
@@ -119,7 +119,7 @@ button.chip-add:hover { border-color: var(--ink-2); }
   display: flex;
   flex-direction: column;
   padding: 4px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   color: var(--ink);
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -131,7 +131,7 @@ button.chip-add:hover { border-color: var(--ink-2); }
   height: 30px;
   margin-bottom: 4px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   color: var(--ink);
   background: var(--bg-input);
   border: 1px solid var(--line-field);
@@ -143,11 +143,15 @@ button.chip-add:hover { border-color: var(--ink-2); }
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 30px;
+  height: 33px;
   padding: 0 8px 0 6px;
   border-radius: 6px;
   cursor: pointer;
 }
+.option.is-danger { color: var(--danger, #c43d32); }
+.option.is-danger svg { color: inherit; }
+.option.is-disabled { opacity: .45; cursor: default; }
+.context-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); list-style: none; }
 .option.active { background: var(--bg-hover); }
 .option-menu-list:focus-visible .option.active,
 .option-menu-filter:focus-visible ~ .option-menu-list .option.active { box-shadow: inset 0 0 0 1px var(--ink-3); }
@@ -156,7 +160,7 @@ button.chip-add:hover { border-color: var(--ink-2); }
 .option-check svg { color: var(--accent); }
 .option-create { color: var(--accent-ink); }
 .option-create .option-check svg { color: var(--accent-ink); }
-.option-hint { font: 500 11px/1 var(--font-mono); color: var(--ink-3); }
+.option-hint { font: 500 0.6875rem/1 var(--font-mono); color: var(--ink-3); }
 .option-empty { padding: 8px; color: var(--ink-3); }
 .option-menu-footer { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); display: flex; gap: 6px; }
 
@@ -187,6 +191,6 @@ button.chip-add:hover { border-color: var(--ink-2); }
 .dialog-wide { width: min(760px, 100%); }
 .dialog:focus { outline: none; }
 .dialog-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 20px; }
-.dialog-title { flex: 1; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.dialog-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 16px; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.dialog-title { flex: 1; font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; }
+.dialog-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 16px; font-size: 0.8125rem; line-height: 1.5; color: var(--ink-2); }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--line-subtle); }

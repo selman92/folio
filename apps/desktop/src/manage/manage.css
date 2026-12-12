@@ -1,12 +1,12 @@
 /* Catalog management dialogs (rename, merge, delete), within the shared tokens. */
 
-.mng-meta { margin-bottom: 12px; font-size: 12px; color: var(--ink-3); }
+.mng-meta { margin-bottom: 12px; font-size: 0.75rem; color: var(--ink-3); }
 .mng-form { display: flex; flex-direction: column; gap: 14px; }
 .mng-form .mng-meta { margin-bottom: -4px; }
 
 .mng-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .mng-field > span:first-child,
-.mng-field > legend { padding: 0; margin-bottom: 5px; font-size: 11.5px; font-weight: 550; color: var(--ink-2); }
+.mng-field > legend { padding: 0; margin-bottom: 5px; font-size: 0.7188rem; font-weight: 550; color: var(--ink-2); }
 .mng-field > span:first-child { margin-bottom: 0; }
 fieldset.mng-field { gap: 8px; }
 
@@ -15,7 +15,7 @@ fieldset.mng-field { gap: 8px; }
   width: 100%;
   min-width: 0;
   padding: 0 10px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--ink);
   background: var(--bg-input);
   border: 1px solid var(--line);
@@ -31,27 +31,27 @@ select.mng-input { padding-right: 6px; }
 .mng-inline .mng-input { flex: 1; }
 .mng-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
-.mng-callout { display: flex; gap: 9px; padding: 10px 12px; font-size: 12.5px; color: var(--ink-2); background: var(--bg-well); border-radius: 9px; }
+.mng-callout { display: flex; gap: 9px; padding: 10px 12px; font-size: 0.7813rem; color: var(--ink-2); background: var(--bg-well); border-radius: 9px; }
 .mng-callout svg { margin-top: 2px; color: var(--ink-3); }
 .mng-warn { color: var(--accent-ink); background: var(--accent-soft); }
 .mng-warn svg { color: var(--accent-ink); }
-.mng-hint { font-size: 12px; color: var(--ink-3); }
+.mng-hint { font-size: 0.75rem; color: var(--ink-3); }
 
-.mng-step { margin-bottom: 12px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.mng-step { margin-bottom: 12px; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
 .mng-step:focus:not(:focus-visible) { outline: none; }
 
 .mng-preview { margin-top: 14px; padding: 14px 16px; background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--rad); }
 .mng-preview p + p { margin-top: 8px; }
 .mng-big { display: flex; align-items: baseline; gap: 8px; font-weight: 550; color: var(--ink); }
-.mng-big strong { font: 600 26px/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.mng-big strong { font: 600 1.625rem/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 
 .mng-note:empty { display: none; }
 .mng-note { margin-top: 12px; }
 .mng-ok,
-.mng-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
+.mng-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.7813rem; font-weight: 500; }
 .mng-ok { color: var(--status-ok); }
 .mng-error { color: var(--accent-ink); }
-.mng-link { height: 24px; padding: 0 6px; font-size: 12.5px; font-weight: 600; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+.mng-link { height: 24px; padding: 0 6px; font-size: 0.7813rem; font-weight: 600; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
 .mng-link:hover { background: var(--accent-soft); }
 
 .mng-spacer { flex: 1; }
@@ -60,15 +60,15 @@ select.mng-input { padding-right: 6px; }
 
 /* Tags and categories list. */
 .mng-section + .mng-section { margin-top: 16px; }
-.mng-heading { margin-bottom: 6px; font-size: 11px; font-weight: 550; letter-spacing: 0.01em; color: var(--ink-3); }
+.mng-heading { margin-bottom: 6px; font-size: 0.6875rem; font-weight: 550; letter-spacing: 0.01em; color: var(--ink-3); }
 .mng-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--rad); overflow: hidden; }
 .mng-rows li + li { border-top: 1px solid var(--line-subtle); }
-.mng-row { width: 100%; min-height: 40px; padding: 0 12px; justify-content: flex-start; gap: 10px; font-size: 13px; text-align: left; color: var(--ink); border-radius: 0; }
+.mng-row { width: 100%; min-height: 40px; padding: 0 12px; justify-content: flex-start; gap: 10px; font-size: 0.8125rem; text-align: left; color: var(--ink); border-radius: 0; }
 .mng-row:focus-visible { outline-offset: -2px; }
 .mng-row > svg { color: var(--ink-3); }
-.mng-count { font-size: 11.5px; color: var(--ink-3); }
+.mng-count { font-size: 0.7188rem; color: var(--ink-3); }
 
 /* The "Manage tags and categories…" entry under the Filters menu's date range. */
 .option-menu-footer:has(.mng-filters-link) { flex-wrap: wrap; }
-.mng-filters-link { flex-basis: 100%; height: 28px; justify-content: flex-start; padding: 0 8px; font-size: 12px; font-weight: 550; color: var(--accent-ink); }
+.mng-filters-link { flex-basis: 100%; height: 28px; justify-content: flex-start; padding: 0 8px; font-size: 0.75rem; font-weight: 550; color: var(--accent-ink); }
 .mng-filters-link:hover { background: var(--accent-soft); }

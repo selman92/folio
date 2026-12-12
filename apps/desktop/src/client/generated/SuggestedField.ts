@@ -10,4 +10,9 @@ change: DocumentChange,
 /**
  * Checked by default. People are never preselected.
  */
-preselected: boolean, note: string | null, };
+preselected: boolean, note: string | null, 
+/**
+ * New category, folder, or tag name(s) proposed when no existing entry fits.
+ * Nothing is created until the user accepts this field.
+ */
+createNames: Array<string>, };

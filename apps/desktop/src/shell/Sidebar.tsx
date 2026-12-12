@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useApp } from '../app/state';
-import { isFolioError, queryKeys, useClient, useSidebar, type Folder, type JobProgress, type Scope } from '../client';
+import { isFolioError, queryKeys, useClient, useSidebar, type CatalogKind, type Folder, type JobProgress, type Scope } from '../client';
 import { saveCurrentView } from '../library/actions';
 import { hasFilters, viewFilters } from '../library/filters';
 import { NameInput } from '../library/LibraryHead';
@@ -17,6 +17,7 @@ export function Sidebar() {
   const current = scopeKey(scope);
   const setScope = useApp((s) => s.setScope);
   const filters = useApp((s) => s.filters);
+  const setManage = useApp((s) => s.setManage);
   const [naming, setNaming] = useState<'folder' | 'view' | null>(null);
   const viewable = hasFilters(viewFilters(scope, filters));
 
@@ -35,11 +36,19 @@ export function Sidebar() {
     </button>
   );
 
+  /** A folder, person or saved view row, with "Manage…" (rename, merge, delete) beside it. */
+  const managed = (kind: CatalogKind, target: Scope & { id: string }, label: string, lead: ReactNode, badge?: number, indent = 0) => (
+    <div key={scopeKey(target)} className="shell-nav-row">
+      {nav(target, label, lead, badge, false, indent)}
+      <IconButton icon="more" label={`Manage ${label}…`} size={14} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
+    </div>
+  );
+
   const folders = data?.folders ?? [];
   const tree = (parentId: string | null, depth: number): ReactNode[] =>
     folders
       .filter((f) => f.parentId === parentId)
-      .flatMap((f) => [nav({ kind: 'folder', id: f.id }, f.name, <Icon name="folder" size={15} />, f.documentCount, false, depth), ...tree(f.id, depth + 1)]);
+      .flatMap((f) => [managed('folder', { kind: 'folder', id: f.id }, f.name, <Icon name="folder" size={15} />, f.documentCount, depth), ...tree(f.id, depth + 1)]);
 
   return (
     <div className="shell-sidebar" onKeyDown={arrowNav}>
@@ -59,12 +68,12 @@ export function Sidebar() {
 
       <Section title="People" />
       {data?.people.map((p) =>
-        nav({ kind: 'person', id: p.id }, p.name, <span aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
+        managed('person', { kind: 'person', id: p.id }, p.name, <span aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
       )}
 
       <Section title="Saved views" addLabel="Save current filters as a view" addDisabled={!viewable} onAdd={() => setNaming('view')} />
       {naming === 'view' && <NewView onDone={() => setNaming(null)} />}
-      {data?.savedViews.map((v) => nav({ kind: 'savedView', id: v.id }, v.name, <Icon name="view" size={15} />))}
+      {data?.savedViews.map((v) => managed('savedView', { kind: 'savedView', id: v.id }, v.name, <Icon name="view" size={15} />))}
 
       <div className="shell-spacer" />
       <LibraryStatus />

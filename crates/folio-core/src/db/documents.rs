@@ -27,7 +27,7 @@ pub fn load_documents(conn: &Connection, ids: &[String]) -> Result<Vec<DocumentR
         "SELECT person_id, role FROM document_person WHERE document_id = ?1 ORDER BY created_at, rowid",
     )?;
     let mut jobs = conn.prepare_cached(
-        "SELECT DISTINCT state, coalesce(error_class, '') FROM job
+        "SELECT DISTINCT state, stage, coalesce(error_class, '') FROM job
          WHERE revision_id = ?1 AND state IN ('queued', 'running', 'failed')",
     )?;
 
@@ -83,14 +83,16 @@ pub fn load_documents(conn: &Connection, ids: &[String]) -> Result<Vec<DocumentR
             })?
             .collect::<Result<_, _>>()?;
 
-        let job_rows: Vec<(String, String)> =
-            jobs.query_map([&rec.revision_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        for (state, class) in job_rows {
-            let flag = match (state.as_str(), class.as_str()) {
-                ("queued" | "running", _) => Some(DocumentFlag::Indexing),
-                ("failed", "needsPassword") => Some(DocumentFlag::NeedsPassword),
-                ("failed", "previewUnavailable") => Some(DocumentFlag::PreviewUnavailable),
-                ("failed", "poorScan") => Some(DocumentFlag::PoorScan),
+        let job_rows: Vec<(String, String, String)> = jobs
+            .query_map([&rec.revision_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        for (state, stage, class) in job_rows {
+            let flag = match (state.as_str(), stage.as_str(), class.as_str()) {
+                ("queued" | "running", _, _) => Some(DocumentFlag::Indexing),
+                ("failed", _, "needsPassword") => Some(DocumentFlag::NeedsPassword),
+                ("failed", _, "previewUnavailable") => Some(DocumentFlag::PreviewUnavailable),
+                ("failed", _, "poorScan") => Some(DocumentFlag::PoorScan),
+                ("failed", "ocr", "unsupported") => Some(DocumentFlag::OcrUnavailable),
                 _ => None,
             };
             if let Some(flag) = flag.filter(|f| !rec.flags.contains(f)) {

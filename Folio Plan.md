@@ -179,9 +179,9 @@ Define offsets as zero-based half-open UTF-16 ranges into the returned excerpt a
 
 ### OCR quality
 
-Benchmark a PDF parser and renderer such as PDFium in an isolated worker and Tesseract for local OCR. Test licenses and redistribution of each binary and language pack before committing. Evaluate native alternatives with the same corpus. Start with English and Turkish as a proposed test pair, then select packs from the user’s actual documents.
+Parse and render PDFs with PDFium in an isolated worker. OCR is hybrid (decided 2026-12-12, replacing Tesseract): **PaddleOCR (PP-OCR) models on ONNX Runtime** inside the Rust worker on Windows and as the cross-platform engine, and **Apple Vision** on macOS. Neither needs a separate install or a Python runtime; models and the runtime ship with the app. Test licenses and redistribution of each binary and model before bundling. English and Turkish are the test pair; a Latin-script recognition model must cover both.
 
-Measure text density, character validity and page coverage before OCR. For mixed layouts, retain reliable native spans and OCR uncovered regions. Test rendering near 300 dpi, orientation correction, deskew, contrast and border cleanup against unmodified pages. Store the transform back to source coordinates. Deduplicate overlapping spans and preserve reading order. See the [Tesseract quality guide](https://tesseract-ocr.github.io/tessdoc/ImproveQuality.html).
+Measure text density, character validity and page coverage before OCR. For mixed layouts, retain reliable native spans and OCR uncovered regions. Test rendering near 300 dpi, orientation correction, deskew, contrast and border cleanup against unmodified pages. Store the transform back to source coordinates. Deduplicate overlapping spans and preserve reading order.
 
 Make low-confidence words easy to correct. Keep corrections searchable and reversible. For searchable PDF export, create a derivative with aligned invisible text. Never rewrite the original, including digitally signed files. Explicitly flag handwriting and poor photographs as best effort.
 
@@ -354,8 +354,14 @@ Built by parallel agents under one orchestrator. Each agent works in its own git
 | 1 · Build | D · Catalog and undo | `folio-core/src/catalog` | The shared lease is one record under two people. Undo restores prior values |
 | 1 · Build | E · Shell and library views | `apps/desktop/src/shell`, `library` | Split, Gallery and List match the mockup in both themes against the mock client |
 | 1 · Build | F · Reader, inspector, review | `apps/desktop/src/reader`, `inspector` | Search hit opens page 2 highlighted. Inbox review applies and undoes |
-| 2 · Connect | G · Integration | `src-tauri`, `apps/desktop/src/client`, job pipeline | The first-build demo in §11 passes end to end |
+| 2 · Connect | Prep (serial) | Contract additions, module stubs, mock client, shared UI fixes, mount points | Checks pass; every Wave 2 track has its seam |
+| 2 · Connect | G · Integration | `src-tauri`, `apps/desktop/src/client/tauriClient.ts`, `folio` CLI, job pipeline | The first-build demo in §11 passes end to end |
 | 2 · Connect | H · Backup, restore, export | `folio-core/src/backup` | Restore into a clean directory, rebuild indexes, counts match |
 | 2 · Connect | I · Suggestions | `folio-core/src/suggest` | Rules and the CLI adapter reject invented values. No unconfirmed person link |
-| 2 · Connect | J · Import UI and recovery | `apps/desktop/src/import`, `folio-core/src/watch` | Import progress, failure list and every recovery state are reachable |
+| 2 · Connect | J · Import UI and recovery | `apps/desktop/src/import` | Import progress, failure list and every recovery state are reachable |
+| 2 · Connect | K · Settings | `apps/desktop/src/settings` | AI opt-in shows exactly what is sent. Backup and restore are reachable |
+| 2 · Connect | L · Catalog management | `apps/desktop/src/manage` | Rename, merge and delete show the affected count first and undo |
+| 2 · Connect | M · Intake | `folio-core/src/watch`, `folio-core/src/scan` | Watch folder imports a stable file once. Picked images become one document |
+
+**Decided during Wave 1.** A document whose pages could not be read because no OCR engine is installed shows an "OCR unavailable" state. OCR is whole-page in v1; region-level OCR of mixed pages is deferred. User-authored rules with run history are deferred until the built-in rules and the CLI provider are measured.
 | 3 · Harden | Performance, accessibility, adversarial review, Windows installer | Cross-cutting, one finding list per track | Release checklist items testable on one machine |

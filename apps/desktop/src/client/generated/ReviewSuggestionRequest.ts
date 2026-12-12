@@ -5,9 +5,15 @@ import type { FieldKey } from "./FieldKey";
 /**
  * Apply: accepted keys, `markReviewed`. Keep as-is: no keys, `markReviewed`.
  * Skip: no keys, not `markReviewed` (the same proposal will not come back).
+ *
+ * Edits: `acceptedKeys` lists every field the user checked. For each accepted key, an
+ * edit for that field replaces the suggestion's change; without one, the suggestion's
+ * change applies. An edit for a field not in `acceptedKeys` is `Invalid`. Fields:
+ * SetTitle→title, SetDate→date, SetFolder→folder, SetCategory→category,
+ * Add/RemoveTags→tags, Add/RemovePeople→people (other changes have no field).
  */
 export type ReviewSuggestionRequest = { suggestionId: string, expectedVersion: number, acceptedKeys: Array<FieldKey>, 
 /**
- * User-edited values, applied in the same transaction.
+ * User-edited values for accepted fields, applied in the same transaction.
  */
 edits: Array<DocumentChange>, markReviewed: boolean, mutationId: string, };

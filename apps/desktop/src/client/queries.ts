@@ -12,6 +12,8 @@ export const queryKeys = {
   suggestion: (documentId: string) => ['suggestion', documentId] as const,
   sidebar: ['sidebar'] as const,
   jobProgress: ['jobProgress'] as const,
+  /** After `updateSettings`, set this key to the result so every reader updates. */
+  settings: ['settings'] as const,
 };
 
 export function useDocuments(req: ListDocumentsRequest) {
@@ -48,6 +50,11 @@ export function useSuggestion(documentId: string | null) {
 export function useSidebar() {
   const client = useClient();
   return useQuery({ queryKey: queryKeys.sidebar, queryFn: () => client.getSidebar() });
+}
+
+export function useSettings() {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.settings, queryFn: () => client.getSettings(), staleTime: Infinity });
 }
 
 /** ID -> entity lookups for rendering names, colours and avatars from record IDs. */

@@ -96,4 +96,35 @@ describe('mock client', () => {
     await c.restoreDocuments({ documentIds: ['d_lease'], mutationId: 't2' });
     expect((await c.search(searchReq('deposit'))).hits).toHaveLength(1);
   });
+
+  it('an edit replaces the suggestion change for an accepted field; an edit without its key is refused', async () => {
+    const c = createMockClient();
+    const s = await c.getSuggestion('d_img4821');
+    if (!s) throw new Error('expected a suggestion');
+    const edits = [{ op: 'addPeople' as const, people: [{ personId: 'p_emre', role: 'Buyer' }] }];
+    const req = { suggestionId: s.id, expectedVersion: s.documentVersion, edits, markReviewed: true, mutationId: 'r1' };
+
+    await expect(c.reviewSuggestion({ ...req, acceptedKeys: ['title'] })).rejects.toMatchObject({ class: 'invalid' });
+    const res = await c.reviewSuggestion({ ...req, acceptedKeys: ['people'] });
+    if (res.status !== 'updated') throw new Error('expected update');
+    expect(res.document.people).toEqual([{ personId: 'p_emre', role: 'Buyer' }]);
+    expect(res.document.title).not.toBe('Oak desk receipt');
+  });
+
+  it('counts a folder with its subfolders, and keeps settings valid', async () => {
+    const c = createMockClient();
+    const count = async (id: string) => (await c.getSidebar()).folders.find((f) => f.id === id)!.documentCount;
+    const home = await count('f_home');
+    const sub = await c.saveFolder({ name: 'Kitchen', parentId: 'f_home' });
+    const lease = await c.getDocument('d_lease');
+    const moved = lease.folderId === 'f_home' ? 0 : 1;
+    await c.updateDocument({ documentId: 'd_lease', expectedVersion: lease.version, changes: [{ op: 'setFolder', folderId: sub.id }], mutationId: 'f1' });
+    expect(await count(sub.id)).toBe(1);
+    expect(await count('f_home')).toBe(home + moved);
+
+    const settings = await c.getSettings();
+    await expect(c.updateSettings({ ...settings, ai: { ...settings.ai, provider: 'cli' } })).rejects.toMatchObject({ class: 'invalid' });
+    const saved = await c.updateSettings({ ...settings, hideThumbnails: true });
+    expect((await c.getSettings()).hideThumbnails).toBe(saved.hideThumbnails);
+  });
 });

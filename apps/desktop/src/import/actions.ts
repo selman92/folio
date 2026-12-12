@@ -2,7 +2,8 @@ import { useApp } from '../app/state';
 
 /**
  * The one entry point for Scan and Add files (topbar, first-run panel).
- * ponytail: toast only; the import wave (track J) replaces this function with the picker and preview.
+ * ponytail: toast only; track J replaces this with the picker (`client.pickImportPaths`), the
+ * preview and `importBatch` / `importScan`.
  */
 export function requestImport(kind: 'files' | 'scan'): void {
   useApp

@@ -18,9 +18,10 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{GetPageRequest, PageView, Rect, ScaleBucket, TextBox};
-use crate::db::{Library, enum_to_sql, new_id, now_ms};
+use crate::contract::{DocumentRecord, GetPageRequest, PageView, Rect, ScaleBucket, TextBox, UnlockRequest};
+use crate::db::{Library, enum_to_sql, load_documents, new_id, now_ms};
 use crate::error::FolioError;
+use crate::{settings, store};
 
 #[doc(hidden)]
 pub use worker::worker_main;
@@ -32,10 +33,6 @@ pub const ENGINE_VERSION: &str = "b1-pdfium8179";
 // `job.error_class`; a dedicated flag column would stop them counting as failed jobs.
 pub const FLAG_ENGINE: &str = "extract-flag";
 
-/// OCR language candidates; the best-scoring one on a document's first OCR page is used
-/// for the rest of it.
-// ponytail: fixed eng/tur pair; read the library's chosen packs once settings exist.
-const OCR_LANGS: &[&str] = &["eng", "tur"];
 
 // Caps on untrusted input and on what the worker may send back.
 const MAX_INPUT_BYTES: u64 = 512 << 20;
@@ -134,6 +131,20 @@ pub fn extract_revision(lib: &Library, revision_id: &str) -> Result<(), FolioErr
 /// and is never stored.
 pub fn extract_revision_with_password(lib: &Library, revision_id: &str, password: &str) -> Result<(), FolioError> {
     extract(lib, revision_id, Some(password))
+}
+
+/// `unlockDocument`: extracts the document's current revision with `req.password` and
+/// returns the record, whose flags show whether it worked (`NeedsPassword` stays on a wrong
+/// password). The password is never stored or logged.
+pub fn unlock_document(lib: &Library, req: UnlockRequest) -> Result<DocumentRecord, FolioError> {
+    let revision: String = lib.read(|c| {
+        c.query_row("SELECT current_revision_id FROM document WHERE id = ?1", [&req.document_id], |r| r.get(0))
+            .optional()?
+            .ok_or_else(|| FolioError::NotFound(format!("document {}", req.document_id)))
+    })?;
+    extract_revision_with_password(lib, &revision, &req.password)?;
+    let mut docs = lib.read(|c| load_documents(c, std::slice::from_ref(&req.document_id)))?;
+    Ok(docs.remove(0))
 }
 
 /// Page size, text boxes and highlight rectangles for `req.highlight`. `image_url` is
@@ -294,29 +305,11 @@ fn source(lib: &Library, revision_id: &str) -> Result<Source, FolioError> {
 
 /// Path and size of the managed bytes; `NotFound` when they are missing.
 fn blob_file(lib: &Library, revision_id: &str) -> Result<(PathBuf, u64), FolioError> {
-    let path = blob_path(lib, revision_id)?;
+    let path = store::blob_path(lib, revision_id)?;
     let size = std::fs::metadata(&path)
         .map_err(|e| FolioError::NotFound(format!("original bytes of {revision_id}: {e}")))?
         .len();
     Ok((path, size))
-}
-
-/// Absolute path of a revision's managed bytes.
-// ponytail: stand-in for `store::blob_path` (track A, a stub in this worktree), same
-// signature and layout `<library>/blobs/<sha[..2]>/<sha>`. Delete it and call the store's
-// at integration.
-fn blob_path(lib: &Library, revision_id: &str) -> Result<PathBuf, FolioError> {
-    let sha256: String = lib.read(|c| {
-        Ok(c.query_row(
-            "SELECT b.sha256 FROM revision r JOIN blob b ON b.id = r.blob_id WHERE r.id = ?1",
-            [revision_id],
-            |r| r.get(0),
-        )?)
-    })?;
-    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(FolioError::Internal("malformed blob hash".into()));
-    }
-    Ok(lib.root().join("blobs").join(&sha256[..2]).join(&sha256))
 }
 
 fn kind_of(media_type: &str, filename: &str) -> Option<Kind> {
@@ -348,11 +341,13 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
         return lib.write(|tx| replace_flags(tx, lib.id(), revision_id, &[flag]));
     }
 
+    // The best-scoring language on a document's first OCR page is used for the rest of it.
+    let ocr_langs = settings::get(lib)?.ocr_languages;
     let req = Request::Extract {
         path,
         kind,
         password: password.map(Into::into),
-        ocr_langs: OCR_LANGS.iter().map(|l| l.to_string()).collect(),
+        ocr_langs: ocr_langs.clone(),
     };
     let mut sizes: Vec<[f64; 2]> = Vec::new();
     let mut seen: Vec<bool> = Vec::new();
@@ -390,7 +385,7 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
                 flags.push(("ocr", p.n, "unsupported", "no OCR engine available; install Tesseract and re-run".into()));
             }
             let [w, h] = sizes[i];
-            lib.write(|tx| write_page(tx, revision_id, &p, (w, h), &text, &spans))
+            lib.write(|tx| write_page(tx, revision_id, &p, (w, h), &text, &spans, &ocr_langs))
         }
         Msg::Fail { class, message } if sizes.is_empty() && failed.is_none() => {
             failed = Some((class, message));
@@ -511,6 +506,7 @@ fn write_page(
     (w, h): (f64, f64),
     text: &str,
     spans: &[Span],
+    ocr_langs: &[String],
 ) -> Result<(), FolioError> {
     let size = |v: f64| (v > 0.0).then_some(v);
     let old: Option<(i64, String)> = tx
@@ -534,7 +530,7 @@ fn write_page(
     };
     let confs: Vec<f64> = spans.iter().filter_map(|s| s.conf).collect();
     let confidence = (!confs.is_empty()).then(|| confs.iter().sum::<f64>() / confs.len() as f64);
-    let language = if p.ocr { p.lang.as_deref().filter(|l| OCR_LANGS.contains(l)) } else { None };
+    let language = if p.ocr { p.lang.as_deref().filter(|l| ocr_langs.iter().any(|o| o == l)) } else { None };
     let page_id: i64 = tx.query_row(
         "INSERT INTO page (revision_id, ordinal, width_pt, height_pt, text_origin, language, confidence, text, engine_version)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)

@@ -92,4 +92,26 @@ describe('OptionMenu', () => {
     expect(onCreate).toHaveBeenCalledWith('Garage');
     expect(screen.queryByRole('listbox')).toBeNull();
   });
+
+  it('Tab moves into footer fields, which keep their own keys; past the last stop it closes', () => {
+    const onDate = vi.fn();
+    render(
+      <OptionMenu label="Folders" options={FOLDERS} value={[]} onChange={() => {}} footer={<input aria-label="From" onKeyDown={onDate} />}>
+        <Chip variant="add" onClick={() => {}}>Pick</Chip>
+      </OptionMenu>,
+    );
+    fireEvent.click(screen.getByText('Pick'));
+    expect(document.activeElement).toBe(screen.getByRole('listbox'));
+    key('Tab');
+    expect(document.activeElement).toBe(screen.getByLabelText('From'));
+    key('ArrowDown');
+    expect(onDate).toHaveBeenCalled();
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole('listbox'));
+    key('Tab');
+    key('Tab');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByText('Pick').closest('button'));
+  });
 });

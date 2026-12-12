@@ -40,6 +40,11 @@ export const RECOVERY: Record<DocumentFlag, { title: string; body: string; actio
     body: 'The stored file cannot be found. Title, filing and extracted text are still here.',
     actions: [['Locate original', actions.locateOriginal]],
   },
+  ocrUnavailable: {
+    title: 'OCR unavailable',
+    body: 'This scan needs text recognition, but no OCR engine is installed. It stays findable by title, tags and people.',
+    actions: [['Try again', actions.retryText]],
+  },
 };
 
 /** Flags that leave nothing to show when the page has no image. */
@@ -67,7 +72,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   const page = useApp((s) => s.page);
   const setPage = useApp((s) => s.setPage);
   const query = useApp((s) => s.query);
-  const layout = useApp((s) => s.layout);
+  const readerOpen = useApp((s) => s.readerOpen);
   const inspectorOpen = useApp((s) => s.inspectorOpen);
   const toggleInspector = useApp((s) => s.toggleInspector);
   const closeReader = useApp((s) => s.closeReader);
@@ -224,7 +229,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
           }
         />
         <IconButton icon="panel" label="Inspector" active={inspectorOpen} onClick={toggleInspector} />
-        {layout !== 'split' && <IconButton icon="close" label="Close reader" onClick={closeReader} />}
+        {readerOpen && <IconButton icon="close" label="Close reader" onClick={closeReader} />}
       </div>
 
       {notes.length > 0 && (
@@ -296,9 +301,9 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
           <PageJump current={current} pages={pages} go={go} />
           <IconButton icon="right" label="Next page" size={14} disabled={current >= pages} onClick={() => go(current + 1)} />
           <span className="rd-dock-sep" />
-          <GlyphButton d={ZOOM_OUT} label="Zoom out" onClick={() => stepZoom(-1)} />
+          <IconButton icon="zoomOut" label="Zoom out" size={14} onClick={() => stepZoom(-1)} />
           <IconButton icon="zoom" label="Zoom in" size={14} onClick={() => stepZoom(1)} />
-          <GlyphButton d={FIT_WIDTH} label="Fit width" active={zoom === 'width'} onClick={() => setZoom(zoom === 'width' ? 1 : 'width')} />
+          <IconButton icon="fitWidth" label="Fit width" size={14} active={zoom === 'width'} onClick={() => setZoom(zoom === 'width' ? 1 : 'width')} />
           <span className="rd-dock-sep" />
           <IconButton
             icon="search"
@@ -373,19 +378,5 @@ function PageJump({ current, pages, go }: { current: number; pages: number; go: 
         }
       }}
     />
-  );
-}
-
-// Two dock glyphs the shared icon set lacks (requested from the orchestrator), drawn the same way.
-const ZOOM_OUT = 'M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35M8 11h6';
-const FIT_WIDTH = 'M4 5v14M20 5v14M8 12h8M10.5 9.5L8 12l2.5 2.5M13.5 9.5L16 12l-2.5 2.5';
-
-function GlyphButton({ d, label, active, onClick }: { d: string; label: string; active?: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className={`btn-icon ${active ? 'active' : ''}`} aria-label={label} title={label} aria-pressed={active} onClick={onClick}>
-      <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d={d} />
-      </svg>
-    </button>
   );
 }

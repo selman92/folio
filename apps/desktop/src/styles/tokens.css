@@ -31,6 +31,8 @@
   --accent: #B84A27;
   --accent-soft: #FBECE6;
   --accent-ink: #9A3B1C;
+  /* Text and glyphs on --accent: white on terracotta is 5.2:1 (WCAG AA). */
+  --accent-on: #FFFFFF;
   --highlight: #FFF0A6;
   --highlight-ink: #573D00;
   --btn-primary: #181816;
@@ -60,6 +62,8 @@
   --accent: #E2A354;
   --accent-soft: rgba(226,163,84,.14);
   --accent-ink: #F3C483;
+  /* White on amber is 2.1:1; obsidian ink is 9.2:1 (WCAG AA). */
+  --accent-on: #0E1012;
   --highlight: rgba(245,196,81,.26);
   --highlight-ink: #FFE49E;
   --btn-primary: #F2F4F7;

@@ -1,5 +1,5 @@
 import type { ChangeEvent, MouseEvent } from 'react';
-import type { DocumentFlag, DocumentRecord, SearchHit, useCatalog } from '../client';
+import { useSettings, type DocumentFlag, type DocumentRecord, type SearchHit, type useCatalog } from '../client';
 import { AvatarStack, CategoryPill, Checkbox, Highlight, Icon, formatDocDate } from '../ui';
 
 export type Catalog = ReturnType<typeof useCatalog>;
@@ -26,6 +26,7 @@ const FLAG_LABEL: Record<DocumentFlag, string> = {
   previewUnavailable: 'Preview unavailable',
   poorScan: 'Choose a clearer scan',
   originalMissing: 'Original missing',
+  ocrUnavailable: 'OCR unavailable',
 };
 
 function Flags({ flags }: { flags: DocumentFlag[] }) {
@@ -36,9 +37,10 @@ function Flags({ flags }: { flags: DocumentFlag[] }) {
   ));
 }
 
-/** Upright, uncropped first page; a format label until a cover exists. */
+/** Upright, uncropped first page; a format label until a cover exists or while covers are hidden. */
 function Thumb({ doc, className }: { doc: DocumentRecord; className: string }) {
-  const url = doc.flags.includes('previewUnavailable') ? null : doc.thumbnailUrl;
+  const hidden = useSettings().data?.hideThumbnails;
+  const url = hidden || doc.flags.includes('previewUnavailable') ? null : doc.thumbnailUrl;
   return (
     <span className={`lib-thumb ${className}`}>
       {url ? <img src={url} alt="" decoding="async" draggable={false} /> : <span className="lib-thumb-none mono">{doc.format}</span>}

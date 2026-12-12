@@ -60,6 +60,7 @@
   border-left: 1px solid var(--line);
   animation: app-slide-in var(--dur-panel) var(--ease);
 }
+.app-inspector[data-closing] { pointer-events: none; animation: app-slide-out var(--dur-panel) var(--ease) forwards; }
 
 /* Reader overlay: gallery, list, and split at narrow widths. */
 .app-backdrop {
@@ -108,6 +109,7 @@
 .app-toast-undo:hover { background: rgba(255, 255, 255, .1); }
 
 @keyframes app-slide-in { from { transform: translateX(24px); opacity: 0; } }
+@keyframes app-slide-out { to { transform: translateX(24px); opacity: 0; } }
 @keyframes app-rise { from { transform: translateY(8px) scale(.99); opacity: 0; } }
 
 /* Mockup breakpoints. */

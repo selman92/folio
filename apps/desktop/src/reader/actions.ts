@@ -23,6 +23,10 @@ export function indexFirst(doc: DocumentRecord) {
   notYet(`Indexing "${doc.title}" first`);
 }
 
+export function retryText(doc: DocumentRecord) {
+  notYet(`Reading the text of "${doc.title}" again`);
+}
+
 export function replaceScan(doc: DocumentRecord) {
   notYet(`Replacing the scan of "${doc.title}"`);
 }

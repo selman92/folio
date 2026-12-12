@@ -1,0 +1,15 @@
+/* Import (track J). */
+
+.imp-drop {
+  position: fixed;
+  inset: 10px;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  pointer-events: none;
+  animation: fade-in var(--dur-fast) ease-out;
+}
+.imp-drop-text { font-size: 15px; font-weight: 600; color: var(--ink); }

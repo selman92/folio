@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use folio_core::catalog::{self, undo, undo_with_report};
+use folio_core::catalog::{self, undo};
 use folio_core::contract::*;
 use folio_core::db::{Library, new_id, now_ms};
 use folio_core::error::FolioError;
@@ -159,7 +159,7 @@ fn shared_lease_is_one_record_under_two_people() {
     assert_eq!(count_of(&s.people, &selman, |p| (&p.id, p.document_count)), 1);
     assert_eq!(count_of(&s.people, &ada, |p| (&p.id, p.document_count)), 1);
     assert_eq!(count_of(&s.folders, &apartment, |f| (&f.id, f.document_count)), 1);
-    assert_eq!(count_of(&s.folders, &home, |f| (&f.id, f.document_count)), 0);
+    assert_eq!(count_of(&s.folders, &home, |f| (&f.id, f.document_count)), 1, "a folder counts its subfolders");
     assert_eq!(s.folders.iter().find(|f| f.id == apartment).unwrap().parent_id.as_deref(), Some(home.as_str()));
     assert_eq!(count_of(&s.categories, &contract, |c| (&c.id, c.document_count)), 1);
     assert_eq!(count_of(&s.tags, &rent, |c| (&c.id, c.document_count)), 1);
@@ -207,7 +207,7 @@ fn every_change_applies_and_undoes() {
         assert_ne!(state(lib, &d), before, "{change:?} changed nothing");
         assert_eq!(doc(lib, &d).version, v + 1);
         let receipt = undo(lib, &undo_id(&out)).unwrap();
-        assert_eq!(receipt.document_ids, vec![d.clone()]);
+        assert_eq!(receipt.receipt.document_ids, vec![d.clone()]);
         assert_eq!(state(lib, &d), before, "{change:?} did not undo");
         assert_eq!(doc(lib, &d).version, v + 2, "undo is a change too");
     }
@@ -305,7 +305,7 @@ fn bulk_edit_is_one_undo_with_accurate_count() {
 
     undo(lib, r2.undo_id.as_ref().unwrap()).unwrap();
     let back = undo(lib, r.undo_id.as_ref().unwrap()).unwrap();
-    assert_eq!(back.affected, 2);
+    assert_eq!(back.receipt.affected, 2);
     assert_eq!(docs.iter().map(|d| state(lib, d)).collect::<Vec<_>>(), before);
 
     let err = catalog::bulk_update(
@@ -334,19 +334,19 @@ fn undo_never_clobbers_newer_values() {
     ));
     update(lib, &d, vec![DocumentChange::SetTitle { title: "C".into() }]);
 
-    let report = undo_with_report(lib, &g1).unwrap();
+    let report = undo(lib, &g1).unwrap();
     let rec = doc(lib, &d);
     assert_eq!(rec.title, "C", "a later edit wins over undo");
     assert!(!rec.starred);
     assert!(rec.tag_ids.is_empty());
     assert_eq!(
         report.skipped,
-        vec![catalog::Skipped { entity_kind: "document".into(), entity_id: d.clone(), field: "title".into() }]
+        vec![Skipped { entity_kind: "document".into(), entity_id: d.clone(), field: "title".into() }]
     );
 
     // Retrying the same undo returns the first result and changes nothing.
     let v = rec.version;
-    assert_eq!(undo_with_report(lib, &g1).unwrap(), report);
+    assert_eq!(undo(lib, &g1).unwrap(), report);
     assert_eq!(doc(lib, &d).version, v);
 
     // Undoing the undo is redo.
@@ -394,9 +394,9 @@ fn foreign_change_rows_and_purged_documents_are_tolerated() {
         Ok(())
     })
     .unwrap();
-    let report = undo_with_report(lib, r.undo_id.as_ref().unwrap()).unwrap();
+    let report = undo(lib, r.undo_id.as_ref().unwrap()).unwrap();
     assert_eq!(report.receipt.document_ids, vec![b.clone()]);
-    assert_eq!(report.skipped, vec![catalog::Skipped { entity_kind: "document".into(), entity_id: a, field: "*".into() }]);
+    assert_eq!(report.skipped, vec![Skipped { entity_kind: "document".into(), entity_id: a, field: "*".into() }]);
     assert!(!doc(lib, &b).starred);
     assert_eq!(undo(lib, "purge_1").unwrap_err().class(), "notFound");
 }
@@ -715,11 +715,22 @@ fn suggestion_review_applies_only_what_was_accepted() {
     assert_eq!(state(lib, &d), original);
     assert!(catalog::get_suggestion(lib, &d).unwrap().is_some());
 
-    // Explicitly accepting People links the person.
+    // An edit only counts for an accepted field: an edited person without People is refused.
+    let emre = person(lib, "Emre", None);
     let v = doc(lib, &d).version;
-    review(lib, &s, v, vec![FieldKey::People], vec![], true).unwrap();
-    assert_eq!(doc(lib, &d).people, vec![link(&ada, None)]);
+    let edit = || vec![DocumentChange::AddPeople { people: vec![link(&emre, Some("Buyer"))] }];
+    assert_eq!(review(lib, &s, v, vec![FieldKey::Title], edit(), true).unwrap_err().class(), "invalid");
+    assert_eq!(state(lib, &d), original);
+
+    // With People accepted, the edited person replaces the proposed one.
+    review(lib, &s, v, vec![FieldKey::People], edit(), true).unwrap();
+    assert_eq!(doc(lib, &d).people, vec![link(&emre, Some("Buyer"))], "the edit replaces the suggestion's change");
     assert_eq!(review(lib, &s, v + 1, vec![], vec![], true).unwrap_err().class(), "invalid", "already decided");
+
+    // Explicitly accepting People unedited links the proposed person.
+    let s2 = seed_suggestion(lib, &d, v + 1, &fields, "h2");
+    review(lib, &s2, v + 1, vec![FieldKey::People], vec![], true).unwrap();
+    assert!(doc(lib, &d).people.contains(&link(&ada, None)));
 }
 
 #[test]

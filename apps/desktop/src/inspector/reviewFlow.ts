@@ -9,7 +9,8 @@ export function initialChecks(s: Suggestion): Set<FieldKey> {
 }
 
 /**
- * Apply: checked keys, with any changed value sent as an edit instead of its key.
+ * Apply: every checked key; a changed value goes along as an edit, which replaces the
+ * suggestion's change for that key (see `ReviewSuggestionRequest`).
  * Keep as-is: no keys, reviewed. Skip: no keys, still in the Inbox.
  */
 export function reviewRequest(
@@ -23,7 +24,7 @@ export function reviewRequest(
   return {
     suggestionId: s.id,
     expectedVersion,
-    acceptedKeys: fields.filter((f) => !edits[f.key]).map((f) => f.key),
+    acceptedKeys: fields.map((f) => f.key),
     edits: fields.flatMap((f) => edits[f.key] ?? []),
     markReviewed: mode !== 'skip',
     mutationId: mutationId(),

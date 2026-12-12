@@ -42,11 +42,26 @@ describe('app frame', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(10);
     expect(document.documentElement.dataset.theme).toBe('vellum');
     const nav = screen.getByRole('navigation', { name: 'Library navigation' });
-    expect(await within(nav).findByRole('button', { name: /Ada Kaya/ })).toBeTruthy();
+    expect(await within(nav).findByRole('button', { name: /^Ada Kaya/ })).toBeTruthy();
 
     act(() => useApp.getState().setTheme('slate'));
     expect(document.documentElement.dataset.theme).toBe('slate');
     expect(within(list).getByText('Apartment lease')).toBeTruthy();
+  });
+
+  it('opens the settings and manage hosts from the topbar and sidebar; Escape closes them', async () => {
+    renderApp();
+    const nav = screen.getByRole('navigation', { name: 'Library navigation' });
+    fireEvent.click(await within(nav).findByRole('button', { name: 'Manage Ada Kaya…' }));
+    const manage = screen.getByRole('dialog', { name: /Ada Kaya/ });
+    fireEvent.keyDown(manage, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(useApp.getState().manage).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(useApp.getState().settings).toBeNull();
   });
 
   it('opens a search hit on its matching page with the clause highlighted', async () => {

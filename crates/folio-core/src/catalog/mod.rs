@@ -5,46 +5,29 @@
 //! emits `DocumentsChanged` / `CatalogChanged` after commit.
 //!
 //! Undo semantics: a field is reverted only while it still holds the value the action set.
-//! Fields changed since are left as they are and reported by `undo_with_report`.
+//! Fields changed since are left as they are and listed in the `UndoReport`.
 
 mod log;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::contract::{
     BulkUpdateRequest, Category, CategoryInput, ChangeReceipt, DatePrecision, DeleteEntityRequest, DocDate,
-    DocumentChange, DocumentIdsRequest, DocumentRecord, FieldKey, Filters, Folder, FolderInput, LibraryStatus, Person,
+    DocumentChange, DocumentIdsRequest, DocumentRecord, FieldKey, Filters, Folder, FolderInput, Person,
     PersonInput, ReviewState, ReviewSuggestionRequest, SavedView, SavedViewInput, SidebarSummary, SuggestedField,
-    Suggestion, Tag, TagInput, UpdateDocumentRequest, UpdateOutcome,
+    Suggestion, Tag, TagInput, UndoReport, UpdateDocumentRequest, UpdateOutcome,
 };
 use crate::db::{Library, enum_to_sql, load_documents, name_key, new_id, now_ms};
 use crate::error::FolioError;
+use crate::store;
 use log::{
     Fields, Log, change_doc, create_entity, exists, fields, ids, load_one, missing_ref, read_entity, remove_entity,
     run, update_entity,
 };
-
-/// A field undo left alone because a later edit changed it. `field` is a document field
-/// (`title`, `tag/<id>`, `person/<id>/<role>`, ...), an entity field, or `*` for the whole
-/// entity.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Skipped {
-    pub entity_kind: String,
-    pub entity_id: String,
-    pub field: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UndoReport {
-    pub receipt: ChangeReceipt,
-    pub skipped: Vec<Skipped>,
-}
 
 pub fn get_document(lib: &Library, document_id: &str) -> Result<DocumentRecord, FolioError> {
     lib.read(|c| load_documents(c, &[document_id.to_owned()])).map(|mut docs| docs.remove(0))
@@ -107,14 +90,10 @@ fn set_trashed(lib: &Library, req: DocumentIdsRequest, trash: bool) -> Result<Ch
     })
 }
 
-/// Reverts the change group `undo_id` and records the reversal as a new group.
-pub fn undo(lib: &Library, undo_id: &str) -> Result<ChangeReceipt, FolioError> {
-    Ok(undo_with_report(lib, undo_id)?.receipt)
-}
-
-/// `undo`, plus the fields it left alone because later edits overwrote them. The receipt's
-/// `undo_id` reverts the undo (redo). Retrying returns the first result.
-pub fn undo_with_report(lib: &Library, undo_id: &str) -> Result<UndoReport, FolioError> {
+/// Reverts the change group `undo_id` and records the reversal as a new group. The report
+/// lists fields left alone because later edits overwrote them; the receipt's `undo_id`
+/// reverts the undo (redo). Retrying returns the first result.
+pub fn undo(lib: &Library, undo_id: &str) -> Result<UndoReport, FolioError> {
     let mutation = format!("undo:{undo_id}");
     run(lib, Some((mutation.as_str(), serde_json::to_string(undo_id)?)), |tx, log| {
         log::revert_group(tx, log, undo_id)?;
@@ -123,20 +102,26 @@ pub fn undo_with_report(lib: &Library, undo_id: &str) -> Result<UndoReport, Foli
     })
 }
 
+/// Documents in a folder and all its subfolders, not in the trash: the folder scope's rule.
+const FOLDER_COUNT: &str = "WITH RECURSIVE sub(id) AS (SELECT ?1 UNION SELECT f.id FROM folder f JOIN sub ON f.parent_id = sub.id)
+     SELECT count(*) FROM document WHERE folder_id IN (SELECT id FROM sub) AND trashed_at IS NULL";
+
 /// Folders, people and categories with counts, saved views, Inbox and Trash counts, status.
-/// Counts exclude trash; a document counts once per person however many roles it holds.
+/// Counts exclude trash; a document counts once per person however many roles it holds, and
+/// a folder counts its subfolders' documents too (as the folder scope lists them).
 pub fn sidebar(lib: &Library) -> Result<SidebarSummary, FolioError> {
+    let status = store::library_status(lib)?;
     let l = lib.id();
     lib.read(|c| {
         let count = |sql: &str| -> Result<u32, FolioError> { Ok(c.query_row(sql, [l], |r| r.get(0))?) };
-        let folders = c
-            .prepare(
-                "SELECT f.id, f.name, f.parent_id,
-                        (SELECT count(*) FROM document d WHERE d.folder_id = f.id AND d.trashed_at IS NULL)
-                 FROM folder f WHERE f.library_id = ?1 ORDER BY f.name COLLATE NOCASE, f.id",
-            )?
-            .query_map([l], |r| Ok(Folder { id: r.get(0)?, name: r.get(1)?, parent_id: r.get(2)?, document_count: r.get(3)? }))?
+        let mut folders: Vec<Folder> = c
+            .prepare("SELECT f.id, f.name, f.parent_id FROM folder f WHERE f.library_id = ?1 ORDER BY f.name COLLATE NOCASE, f.id")?
+            .query_map([l], |r| Ok(Folder { id: r.get(0)?, name: r.get(1)?, parent_id: r.get(2)?, document_count: 0 }))?
             .collect::<Result<_, _>>()?;
+        // ponytail: one recursive count per folder; fold into one query if folder trees get large.
+        for f in &mut folders {
+            f.document_count = active_count(c, FOLDER_COUNT, &f.id)?;
+        }
         let categories = c
             .prepare(
                 "SELECT k.id, k.name, k.color,
@@ -180,14 +165,6 @@ pub fn sidebar(lib: &Library) -> Result<SidebarSummary, FolioError> {
                 SavedView { id, name, filters: filters.unwrap_or_default(), broken }
             })
             .collect();
-        // ponytail: same query as store::library_status, duplicated because tracks may not call
-        // each other; switch to the shared function once the orchestrator allows it.
-        let (pending_jobs, failed_jobs) = c.query_row(
-            "SELECT count(*) FILTER (WHERE state IN ('queued', 'running')), count(*) FILTER (WHERE state = 'failed')
-             FROM job WHERE library_id = ?1",
-            [l],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
         Ok(SidebarSummary {
             folders,
             categories,
@@ -198,13 +175,7 @@ pub fn sidebar(lib: &Library) -> Result<SidebarSummary, FolioError> {
                 "SELECT count(*) FROM document WHERE library_id = ?1 AND review_state = 'inbox' AND trashed_at IS NULL",
             )?,
             trash_count: count("SELECT count(*) FROM document WHERE library_id = ?1 AND trashed_at IS NOT NULL")?,
-            status: LibraryStatus {
-                library_id: l.to_owned(),
-                document_count: count("SELECT count(*) FROM document WHERE library_id = ?1 AND trashed_at IS NULL")?,
-                pending_jobs,
-                failed_jobs,
-                low_disk_space: false,
-            },
+            status,
         })
     })
 }
@@ -255,7 +226,7 @@ pub fn save_folder(lib: &Library, input: FolderInput) -> Result<Folder, FolioErr
         }
         log.finish(tx)?;
         Ok(Folder {
-            document_count: active_count(tx, "SELECT count(*) FROM document WHERE folder_id = ?1 AND trashed_at IS NULL", &id)?,
+            document_count: active_count(tx, FOLDER_COUNT, &id)?,
             id,
             name,
             parent_id: input.parent_id.clone(),
@@ -582,9 +553,10 @@ fn field_key(c: &DocumentChange) -> Option<FieldKey> {
     })
 }
 
-/// Applies accepted fields and edits in one transaction against the expected version.
-/// People are linked only when `People` is among the accepted keys. The decision is stored
-/// on the suggestion; a skipped one never comes back. The whole review is one undo.
+/// Applies accepted fields in one transaction against the expected version; an edit replaces
+/// the suggestion's change for its field, and an edit for a field not accepted is `Invalid`
+/// (see `ReviewSuggestionRequest`), so people are linked only when `People` is accepted. The
+/// decision is stored on the suggestion; a skipped one never comes back. One undo.
 pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<UpdateOutcome, FolioError> {
     run(lib, request(&req.mutation_id, &req)?, |tx, log| {
         let id = &req.suggestion_id;
@@ -606,16 +578,16 @@ pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<
         if let Some(k) = req.accepted_keys.iter().find(|k| !proposed.iter().any(|f| &f.key == *k)) {
             return Err(FolioError::Invalid(format!("{k:?} was not proposed")));
         }
-        let people_accepted = req.accepted_keys.contains(&FieldKey::People);
-        if !people_accepted && req.edits.iter().any(|e| matches!(e, DocumentChange::AddPeople { .. })) {
-            return Err(FolioError::Invalid("linking a person requires accepting the People field".into()));
+        let edited: Vec<FieldKey> = req.edits.iter().filter_map(field_key).collect();
+        if edited.len() != req.edits.len() || edited.iter().any(|k| !req.accepted_keys.contains(k)) {
+            return Err(FolioError::Invalid("an edit must be for an accepted field".into()));
         }
         let trashed: bool = tx.query_row("SELECT trashed_at IS NOT NULL FROM document WHERE id = ?1", [&doc], |r| r.get(0))?;
         if trashed {
             return Err(FolioError::Invalid("the document is in the trash".into()));
         }
 
-        let new_state = match (req.accepted_keys.is_empty() && req.edits.is_empty(), req.mark_reviewed) {
+        let new_state = match (req.accepted_keys.is_empty(), req.mark_reviewed) {
             (false, _) => "applied",
             (true, true) => "dismissed",
             (true, false) => "skipped",
@@ -624,8 +596,11 @@ pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<
             log.keep = false;
             return Ok(UpdateOutcome::Conflict { current: load_one(tx, &doc)? });
         }
-        let mut changes: Vec<DocumentChange> =
-            proposed.into_iter().filter(|f| req.accepted_keys.contains(&f.key)).map(|f| f.change).collect();
+        let mut changes: Vec<DocumentChange> = proposed
+            .into_iter()
+            .filter(|f| req.accepted_keys.contains(&f.key) && !edited.contains(&f.key))
+            .map(|f| f.change)
+            .collect();
         changes.extend(req.edits.iter().cloned());
         if req.mark_reviewed {
             changes.push(DocumentChange::SetReviewState { review_state: ReviewState::Reviewed });

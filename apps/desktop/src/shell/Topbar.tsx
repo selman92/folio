@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useApp, type Layout, type ThemePref } from '../app/state';
 import { Button, Icon, IconButton, Kbd, MOD_KEY, OptionMenu, type IconName } from '../ui';
-import { requestImport } from './importActions';
+import { requestImport } from '../import/actions';
 import './shell.css';
 
 const LAYOUTS: [Layout, IconName, string][] = [
@@ -23,6 +23,7 @@ export function Topbar() {
   const setLayout = useApp((s) => s.setLayout);
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
+  const openSettings = useApp((s) => s.openSettings);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export function Topbar() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         const s = useApp.getState();
-        if (s.readerOpen && s.layout !== 'split') s.closeReader();
+        if (s.readerOpen) s.closeReader();
         // After the overlay has gone, so its focus return does not win.
         setTimeout(() => input.current?.select());
       }
@@ -84,6 +85,7 @@ export function Topbar() {
             {THEMES.find((t) => t.id === theme)?.label}
           </Button>
         </OptionMenu>
+        <IconButton icon="settings" label="Settings" size={15} onClick={() => openSettings()} />
         <Button icon="scan" onClick={() => requestImport('scan')}>
           Scan
         </Button>

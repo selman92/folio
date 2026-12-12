@@ -20,7 +20,7 @@ fn missing_tesseract_flags_the_page_and_keeps_earlier_text() {
     unsafe { std::env::set_var("FOLIO_TESSERACT", t.dir.join("no-such-tesseract.exe")) };
     extract_revision(lib, &rev).unwrap();
     assert_eq!(page(lib, &rev, 1).text, before);
-    let (_, fresh) = seed(lib, "kira_sozlesmesi_tarama.png");
+    let (fresh_doc, fresh) = seed(lib, "kira_sozlesmesi_tarama.png");
     extract_revision(lib, &fresh).unwrap();
     assert_eq!(page_count(lib, &fresh), Some(1));
     assert_eq!(page(lib, &fresh, 1).origin, "none");
@@ -37,6 +37,10 @@ fn missing_tesseract_flags_the_page_and_keeps_earlier_text() {
             .unwrap();
         assert_eq!(flag, ("ocr".into(), 1, "unsupported".into()));
     }
+    // Shown as "OCR unavailable" on the document; a recovery state, not a failed job.
+    let rec = lib.read(|c| folio_core::db::load_documents(c, std::slice::from_ref(&fresh_doc))).unwrap().remove(0);
+    assert_eq!(rec.flags, vec![folio_core::contract::DocumentFlag::OcrUnavailable]);
+    assert_eq!(folio_core::store::library_status(lib).unwrap().failed_jobs, 0);
 
     // Once the engine is back, a re-run clears the flag.
     unsafe { std::env::remove_var("FOLIO_TESSERACT") };

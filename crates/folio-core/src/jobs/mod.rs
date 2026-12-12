@@ -10,14 +10,15 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::contract::{FolioEvent, JobProgress, JobStage, ScaleBucket};
+use crate::contract::{FolioEvent, JobFailure, JobProgress, JobStage, RetryFailedRequest, ScaleBucket};
 use crate::db::{Library, enum_from_sql, enum_to_sql, now_ms};
 use crate::error::FolioError;
-use crate::{extract, search};
+use crate::{extract, search, suggest};
 
 /// Attempts before a job that keeps failing transiently (or keeps killing its worker) fails.
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -123,8 +124,54 @@ pub fn run_next_with(
     Ok(true)
 }
 
-/// Leases the highest-priority claimable job to the caller.
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// `setProcessingPaused`: while paused, `claim` hands out nothing; running jobs finish.
+// ponytail: process-wide and not persisted, fine for one library per process; store it with
+// the library if pausing must survive a restart.
+pub fn set_paused(paused: bool) {
+    PAUSED.store(paused, Ordering::SeqCst);
+}
+
+pub fn is_paused() -> bool {
+    PAUSED.load(Ordering::SeqCst)
+}
+
+/// `listFailures`: failed jobs of documents not in the trash, newest first. Extraction's
+/// flag rows are recovery states shown on the document, not failures, and are left out.
+pub fn list_failures(lib: &Library) -> Result<Vec<JobFailure>, FolioError> {
+    lib.read(|c| {
+        let mut q = c.prepare(
+            "SELECT d.id, d.title, j.stage, j.ordinal, coalesce(j.error_class, 'internal'), coalesce(j.error_message, ''), j.attempt
+             FROM job j JOIN document d ON d.current_revision_id = j.revision_id
+             WHERE j.state = 'failed' AND j.engine_version <> ?1 AND d.trashed_at IS NULL
+             ORDER BY j.updated_at DESC, j.id DESC",
+        )?;
+        let rows = q.query_map([extract::FLAG_ENGINE], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, u32>(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })?;
+        rows.map(|row| {
+            let (document_id, title, stage, ordinal, error_class, message, attempts) = row?;
+            let page = (ordinal > 0).then_some(ordinal);
+            Ok(JobFailure { document_id, title, stage: enum_from_sql(&stage)?, page, error_class, message, attempts })
+        })
+        .collect()
+    })
+}
+
+/// `retryFailed`: queues failed work again from attempt 0, for the listed documents or all,
+/// including re-running extraction for documents showing a recovery flag (e.g. after
+/// Tesseract was installed). Returns how many jobs were queued.
+#[allow(unused_variables)] // stub
+pub fn retry_failed(lib: &Library, req: RetryFailedRequest) -> Result<u32, FolioError> {
+    todo!("track G")
+}
+
+/// Leases the highest-priority claimable job to the caller. `None` while paused.
 pub fn claim(lib: &Library) -> Result<Option<Job>, FolioError> {
+    if is_paused() {
+        return Ok(None);
+    }
     let now = now_ms();
     let row = lib.write(|tx| {
         Ok(tx
@@ -277,8 +324,11 @@ fn dispatch(lib: &Library, job: &Job) -> Result<(), FolioError> {
             let doc: String = tx.query_row("SELECT document_id FROM revision WHERE id = ?1", [revision], |r| r.get(0))?;
             search::index_metadata(tx, &[doc])
         }),
-        JobStage::Import | JobStage::Suggest => {
-            Err(FolioError::Unsupported(format!("no handler for {:?} jobs yet", job.stage)))
+        JobStage::Suggest => {
+            let doc: String =
+                lib.read(|c| Ok(c.query_row("SELECT document_id FROM revision WHERE id = ?1", [revision], |r| r.get(0))?))?;
+            suggest::generate(lib, &doc)
         }
+        JobStage::Import => Err(FolioError::Unsupported("no handler for import jobs".into())),
     }
 }

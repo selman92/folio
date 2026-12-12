@@ -1,24 +1,30 @@
 import { artWidth, documentArtUrl, type ArtSpec } from '../ui/DocumentArt';
 import { emptyFilters, type DocumentClient } from './DocumentClient';
 import type {
+  BackupStatus,
   Category,
   ChangeReceipt,
   DocumentChange,
   DocumentPage,
   DocumentRecord,
+  FieldKey,
   Filters,
   Folder,
   FolioError,
   FolioEvent,
+  JobFailure,
+  LibraryStatus,
   Person,
   PersonLink,
   Rect,
   SavedView,
   Scope,
   SearchHit,
+  Settings,
   SortOrder,
   Suggestion,
   Tag,
+  WatchFolderStatus,
 } from './generated';
 
 /**
@@ -260,6 +266,24 @@ function excerptAround(text: string, at: number): string {
   return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
 }
 
+/** The review field a change belongs to (see `ReviewSuggestionRequest`). */
+function fieldOf(c: DocumentChange): FieldKey | null {
+  const map: Partial<Record<DocumentChange['op'], FieldKey>> = {
+    setTitle: 'title', setDate: 'date', setFolder: 'folder', setCategory: 'category',
+    addTags: 'tags', removeTags: 'tags', addPeople: 'people', removePeople: 'people',
+  };
+  return map[c.op] ?? null;
+}
+
+/** The core's settings validation (folio-core `settings::update`). */
+function validSettings(s: Settings): FolioError | null {
+  if (!s.ocrLanguages.length) return fail('invalid', 'choose at least one OCR language');
+  if (s.ocrLanguages.some((l) => !/^[a-z0-9_]{3,16}$/.test(l))) return fail('invalid', 'not an OCR language code');
+  if (s.ai.provider === 'cli' && s.ai.disclosureAcceptedAt === null) return fail('invalid', 'enabling a CLI provider requires accepting the disclosure');
+  if (s.ai.provider === 'cli' && s.ai.cliPreset === 'custom' && !s.ai.cliCommand.trim()) return fail('invalid', 'a custom CLI provider needs a command');
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
@@ -423,14 +447,46 @@ export function createMockClient(): DocumentClient {
   function counts(): Catalog {
     const live = active().map((m) => m.rec);
     const c = clone(cat);
-    c.folders.forEach((f) => (f.documentCount = live.filter((r) => r.folderId === f.id).length));
+    // A folder counts its subfolders' documents too, as the folder scope lists them.
+    c.folders.forEach((f) => {
+      const ids = folderAndDescendants(f.id);
+      f.documentCount = live.filter((r) => r.folderId !== null && ids.has(r.folderId)).length;
+    });
     c.categories.forEach((x) => (x.documentCount = live.filter((r) => r.categoryId === x.id).length));
     c.tags.forEach((x) => (x.documentCount = live.filter((r) => r.tagIds.includes(x.id)).length));
     c.people.forEach((x) => (x.documentCount = live.filter((r) => r.people.some((p) => p.personId === x.id)).length));
     return c;
   }
 
-  const status = () => ({ libraryId: 'lib_mock', documentCount: active().length, pendingJobs: 0, failedJobs: 0, lowDiskSpace: false });
+  // Processing, intake, backup and settings: in-memory stand-ins with the core's rules.
+  let paused = false;
+  let failures: JobFailure[] = [];
+  let watch: WatchFolderStatus | null = null;
+  let backup: BackupStatus = { lastVerifiedAt: null, destination: null, stale: true };
+  let settings: Settings = {
+    ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [] },
+    hideThumbnails: false,
+    ocrLanguages: ['eng', 'tur'],
+  };
+  const MOCK_PASSWORD = 'folio';
+
+  const status = (): LibraryStatus => ({
+    libraryId: 'lib_mock', documentCount: active().length, pendingJobs: 0, failedJobs: failures.length, lowDiskSpace: false, processingPaused: paused,
+  });
+
+  function newDoc(name: string, pageCount: number, folderId: string | null, mediaType = 'application/octet-stream'): string {
+    const id = rid('d');
+    const rec: DocumentRecord = {
+      id, revisionId: `r_${id.slice(2)}`, title: name.replace(/\.[^.]+$/, ''), originalFilename: name,
+      format: (name.split('.').pop() ?? 'file').toUpperCase(), mediaType, sizeBytes: 250_000 * pageCount, pageCount,
+      date: null, addedAt: Date.now(), folderId, categoryId: null, tagIds: [], people: [], starred: false,
+      reviewState: 'inbox', version: 1, flags: [], thumbnailUrl: null, trashedAt: null,
+    };
+    docs.set(id, { rec, art: -1, excerpt: '', pages: Array.from({ length: pageCount }, () => '') });
+    return id;
+  }
+
+  const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
   function setTrashed(ids: string[], trashed: boolean, key: string): ChangeReceipt {
     return once(key, () => {
@@ -602,7 +658,8 @@ export function createMockClient(): DocumentClient {
       }
       const ids = entry.docs.map(([id]) => id);
       if (ids.length) docsChanged(ids);
-      return receipt(ids, null);
+      // ponytail: snapshots restore whole records, so nothing is ever reported as skipped.
+      return { receipt: receipt(ids, null), skipped: [] };
     },
 
     async reviewSuggestion(req) {
@@ -610,9 +667,12 @@ export function createMockClient(): DocumentClient {
         const s = [...suggestions.values()].find((x) => x.id === req.suggestionId);
         if (!s) throw fail('notFound', `suggestion ${req.suggestionId}`);
         const m = get(s.documentId);
+        // Same rule as the core: an edit replaces the suggestion's change for an accepted field.
+        const edited = req.edits.map(fieldOf);
+        if (edited.some((k) => !k || !req.acceptedKeys.includes(k))) throw fail('invalid', 'an edit must be for an accepted field');
         if (m.rec.version !== req.expectedVersion) return { status: 'conflict' as const, current: out(m) };
         const changes = [
-          ...s.fields.filter((f) => req.acceptedKeys.includes(f.key)).map((f) => f.change),
+          ...s.fields.filter((f) => req.acceptedKeys.includes(f.key) && !edited.includes(f.key)).map((f) => f.change),
           ...req.edits,
           ...(req.markReviewed ? [{ op: 'setReviewState', reviewState: 'reviewed' } as const] : []),
         ];
@@ -626,23 +686,157 @@ export function createMockClient(): DocumentClient {
 
     async importBatch(req) {
       return once(req.idempotencyKey, () => {
-        const ids = req.paths.map((path) => {
-          const name = path.split(/[\\/]/).pop() ?? path;
-          const id = rid('d');
-          const rec: DocumentRecord = {
-            id, revisionId: `r_${id.slice(2)}`, title: name.replace(/\.[^.]+$/, ''), originalFilename: name,
-            format: (name.split('.').pop() ?? 'file').toUpperCase(), mediaType: 'application/octet-stream',
-            sizeBytes: 250_000, pageCount: 1, date: null, addedAt: Date.now(), folderId: req.targetFolderId ?? null,
-            categoryId: null, tagIds: [], people: [], starred: false, reviewState: 'inbox', version: 1, flags: [],
-            thumbnailUrl: null, trashedAt: null,
-          };
-          docs.set(id, { rec, art: -1, excerpt: '', pages: [''] });
-          return id;
-        });
+        const ids = req.paths.map((path) => newDoc(fileName(path), 1, req.targetFolderId ?? null));
         docsChanged(ids);
         emit({ type: 'jobProgress', batchId: req.idempotencyKey, stage: 'import', done: ids.length, total: ids.length, failed: 0 });
         return { batchId: rid('b'), documentIds: ids, duplicates: [], skipped: [] };
       });
+    },
+
+    async unlockDocument(req) {
+      const m = get(req.documentId);
+      if (req.password === MOCK_PASSWORD) {
+        m.rec.flags = m.rec.flags.filter((f) => f !== 'needsPassword');
+        m.rec.version++;
+        docsChanged([m.rec.id]);
+      }
+      return out(m);
+    },
+
+    async importScan(req) {
+      return once(req.idempotencyKey, () => {
+        if (!req.paths.length) throw fail('invalid', 'pick at least one image');
+        const day = new Date().toISOString().slice(0, 10);
+        const id = newDoc(`Scan ${day}.pdf`, req.paths.length, req.targetFolderId ?? null, 'application/pdf');
+        docsChanged([id]);
+        return { batchId: rid('b'), documentIds: [id], duplicates: [], skipped: [] };
+      });
+    },
+
+    async cancelImport() {
+      // Mock imports finish at once: there is never pending work to cancel.
+    },
+
+    async setProcessingPaused(p) {
+      paused = p;
+      emit({ type: 'libraryStatus', ...status() });
+    },
+
+    async retryFailed(req) {
+      const retry = failures.filter((f) => !req.documentIds || req.documentIds.includes(f.documentId));
+      failures = failures.filter((f) => !retry.includes(f));
+      if (retry.length) emit({ type: 'libraryStatus', ...status() });
+      return retry.length;
+    },
+
+    async listFailures() {
+      return clone(failures);
+    },
+
+    async prioritize() {
+      return 0;
+    },
+
+    async getWatchFolder() {
+      return clone(watch);
+    },
+
+    async setWatchFolder(req) {
+      if (req.path !== null && !req.path.trim()) throw fail('invalid', 'choose a folder');
+      watch = req.path === null ? null : { path: req.path, available: true, imported: 0, lastImportedAt: null };
+      return clone(watch);
+    },
+
+    async exportDocuments(req) {
+      if (!req.destinationDir.trim()) throw fail('invalid', 'choose a destination folder');
+      const ids = req.documentIds ?? active().map((m) => m.rec.id);
+      ids.forEach(get);
+      return { written: ids.length, skipped: 0, manifestPath: req.includeManifest ? `${req.destinationDir}\\folio-manifest.json` : null };
+    },
+
+    async backupNow(req) {
+      if (!req.destinationDir.trim()) throw fail('invalid', 'choose a destination folder');
+      if (req.passphrase.length < 8) throw fail('invalid', 'use a passphrase of at least 8 characters');
+      const live = active();
+      backup = { lastVerifiedAt: Date.now(), destination: req.destinationDir, stale: false };
+      const stamp = new Date().toISOString().slice(0, 10);
+      return {
+        path: `${req.destinationDir}\\folio-backup-${stamp}.folio`,
+        bytes: live.reduce((n, m) => n + m.rec.sizeBytes, 0),
+        documents: live.length,
+        verified: true,
+      };
+    },
+
+    async getBackupStatus() {
+      const stale = backup.lastVerifiedAt === null || Date.now() - backup.lastVerifiedAt > 7 * DAY;
+      return { ...backup, stale };
+    },
+
+    async restoreBackup(req) {
+      if (!req.archivePath.trim() || !req.targetDir.trim()) throw fail('invalid', 'choose a backup and a target folder');
+      if (!req.passphrase) throw fail('invalid', 'enter the backup passphrase');
+      return { libraryDir: req.targetDir, documents: active().length, verified: true };
+    },
+
+    async getSettings() {
+      return clone(settings);
+    },
+
+    async updateSettings(next) {
+      const bad = validSettings(next);
+      if (bad) throw bad;
+      settings = clone(next);
+      return clone(settings);
+    },
+
+    async requestSuggestion(documentId) {
+      get(documentId);
+    },
+
+    async previewSuggestionPayload(documentId) {
+      const m = get(documentId);
+      const ex = settings.ai;
+      const candidates = [
+        ...cat.folders.filter((f) => !ex.excludedFolderIds.includes(f.id)).map((f) => `folder ${f.id} ${f.name}`),
+        ...cat.categories.filter((c) => !ex.excludedCategoryIds.includes(c.id)).map((c) => `category ${c.id} ${c.name}`),
+        ...cat.tags.map((t) => `tag ${t.id} ${t.name}`),
+        ...cat.people.map((p) => `person ${p.id} ${p.name}`),
+      ];
+      const text = [`Filename: ${m.rec.originalFilename}`, `Page 1: ${m.pages[0] ?? ''}`, 'Candidates:', ...candidates].join('\n');
+      return { provider: ex.provider, text, candidateCount: candidates.length };
+    },
+
+    async detectCliAgents() {
+      return [
+        { preset: 'claude' as const, found: true, path: 'C:\\Tools\\claude.exe', version: '2.1.0' },
+        { preset: 'codex' as const, found: false, path: null, version: null },
+      ];
+    },
+
+    async pickImportPaths(kind) {
+      if (kind === 'folder') return ['C:\\Scans'];
+      if (kind === 'images') return ['C:\\Scans\\IMG_0001.jpg', 'C:\\Scans\\IMG_0002.jpg'];
+      return ['C:\\Scans\\lease_scan_final_v2.pdf', 'C:\\Scans\\INV-2026-0031.pdf'];
+    },
+
+    async pickDirectory() {
+      return 'D:\\Folio backups';
+    },
+
+    async pickFile() {
+      return 'D:\\Folio backups\\folio-backup.folio';
+    },
+
+    async openOriginal(documentId) {
+      get(documentId);
+    },
+
+    async revealLibraryFolder() {},
+
+    onFileDrop() {
+      // The browser mock has no native drops; the host delivers them in the desktop app.
+      return () => {};
     },
 
     async saveFolder(input) {

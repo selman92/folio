@@ -1,12 +1,18 @@
 import type {
+  BackupReceipt,
+  BackupRequest,
+  BackupStatus,
   BulkUpdateRequest,
   Category,
   CategoryInput,
   ChangeReceipt,
+  CliAgentInfo,
   DeleteEntityRequest,
   DocumentIdsRequest,
   DocumentPage,
   DocumentRecord,
+  ExportReceipt,
+  ExportRequest,
   Filters,
   Folder,
   FolderInput,
@@ -17,23 +23,47 @@ import type {
   ImportBatchRequest,
   ImportPreview,
   ImportPreviewRequest,
+  ImportScanRequest,
+  JobFailure,
   LibraryStatus,
   ListDocumentsRequest,
   PageView,
   Person,
   PersonInput,
+  PrioritizeRequest,
+  RestoreReceipt,
+  RestoreRequest,
+  RetryFailedRequest,
   ReviewSuggestionRequest,
   SavedView,
   SavedViewInput,
   SearchRequest,
   SearchResponse,
+  SetWatchFolderRequest,
+  Settings,
   SidebarSummary,
   Suggestion,
+  SuggestionPayloadPreview,
   Tag,
   TagInput,
+  UndoReport,
+  UnlockRequest,
   UpdateDocumentRequest,
   UpdateOutcome,
+  WatchFolderStatus,
 } from './generated';
+
+/** What the import pickers choose: files, one folder, or images for a scan. */
+export type PickKind = 'files' | 'folder' | 'images';
+
+/** A native file-dialog filter, e.g. `{ name: 'Folio backup', extensions: ['folio'] }`. */
+export interface FileFilter {
+  name: string;
+  extensions: string[];
+}
+
+/** Files dragged over the window (`enter`), dropped (`drop`) or taken away (`leave`). */
+export type FileDropEvent = { type: 'enter'; paths: string[] } | { type: 'drop'; paths: string[] } | { type: 'leave' };
 
 /**
  * Everything the UI can ask of the library. Mirrors folio-core's contract; methods reject
@@ -57,9 +87,41 @@ export interface DocumentClient {
   restoreDocuments(req: DocumentIdsRequest): Promise<ChangeReceipt>;
   /** Permanent; not undoable. */
   purgeDocuments(req: DocumentIdsRequest): Promise<ChangeReceipt>;
-  undo(undoId: string): Promise<ChangeReceipt>;
+  /** `skipped` lists fields a later edit changed, which undo left alone. */
+  undo(undoId: string): Promise<UndoReport>;
+  /** See `ReviewSuggestionRequest` for how edits combine with accepted keys. */
   reviewSuggestion(req: ReviewSuggestionRequest): Promise<UpdateOutcome>;
+  /** Re-extracts a locked PDF; the record's flags say whether the password worked. */
+  unlockDocument(req: UnlockRequest): Promise<DocumentRecord>;
+
+  // Import and processing
   importBatch(req: ImportBatchRequest): Promise<ImportBatchReceipt>;
+  /** Picked images become one multi-page document. */
+  importScan(req: ImportScanRequest): Promise<ImportBatchReceipt>;
+  /** Cancels only work still pending; imported files stay. */
+  cancelImport(batchId: string): Promise<void>;
+  setProcessingPaused(paused: boolean): Promise<void>;
+  /** Resolves to the number of jobs queued again. */
+  retryFailed(req: RetryFailedRequest): Promise<number>;
+  listFailures(): Promise<JobFailure[]>;
+  /** Runs queued work for the page on screen first. Resolves to the number of jobs moved. */
+  prioritize(req: PrioritizeRequest): Promise<number>;
+  getWatchFolder(): Promise<WatchFolderStatus | null>;
+  setWatchFolder(req: SetWatchFolderRequest): Promise<WatchFolderStatus | null>;
+
+  // Export, backup, settings, suggestions
+  exportDocuments(req: ExportRequest): Promise<ExportReceipt>;
+  backupNow(req: BackupRequest): Promise<BackupReceipt>;
+  getBackupStatus(): Promise<BackupStatus>;
+  restoreBackup(req: RestoreRequest): Promise<RestoreReceipt>;
+  getSettings(): Promise<Settings>;
+  /** Replaces the whole settings document; resolves to what was stored. */
+  updateSettings(settings: Settings): Promise<Settings>;
+  /** Queues suggestion generation for one document. */
+  requestSuggestion(documentId: string): Promise<void>;
+  /** Exactly what the configured provider would be sent for this document. */
+  previewSuggestionPayload(documentId: string): Promise<SuggestionPayloadPreview>;
+  detectCliAgents(): Promise<CliAgentInfo[]>;
 
   // Catalog (create when `id` is absent)
   saveFolder(input: FolderInput): Promise<Folder>;
@@ -68,6 +130,17 @@ export interface DocumentClient {
   savePerson(input: PersonInput): Promise<Person>;
   saveSavedView(input: SavedViewInput): Promise<SavedView>;
   deleteEntity(req: DeleteEntityRequest): Promise<ChangeReceipt>;
+
+  // Host only: native pickers, drops and the OS shell. Paths never leave this machine.
+  /** Resolves to the chosen paths, empty when cancelled. */
+  pickImportPaths(kind: PickKind): Promise<string[]>;
+  pickDirectory(): Promise<string | null>;
+  pickFile(filters: FileFilter[]): Promise<string | null>;
+  /** Opens the original in its default app. */
+  openOriginal(documentId: string): Promise<void>;
+  revealLibraryFolder(): Promise<void>;
+  /** Returns the unsubscribe function. */
+  onFileDrop(listener: (event: FileDropEvent) => void): () => void;
 
   /** Pushes core events; returns the unsubscribe function. */
   subscribe(listener: (event: FolioEvent) => void): () => void;

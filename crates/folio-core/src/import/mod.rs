@@ -131,6 +131,13 @@ pub fn import_batch(lib: &Library, req: ImportBatchRequest) -> Result<ImportBatc
     })
 }
 
+/// `cancelImport`: stops a running batch before its next file and cancels its jobs still
+/// queued. Files already imported stay; finished work is never undone.
+#[allow(unused_variables)] // stub
+pub fn cancel_batch(lib: &Library, batch_id: &str) -> Result<(), FolioError> {
+    todo!("track G")
+}
+
 /// The batch for this idempotency key, created if new, with its receipt if it finished.
 fn open_batch(tx: &Transaction, lib_id: &str, req: &ImportBatchRequest) -> Result<(String, Option<String>), FolioError> {
     let existing = tx

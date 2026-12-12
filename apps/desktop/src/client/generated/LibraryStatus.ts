@@ -4,8 +4,17 @@ export type LibraryStatus = { libraryId: string,
 /**
  * Documents not in the trash.
  */
-documentCount: number, pendingJobs: number, failedJobs: number, 
+documentCount: number, pendingJobs: number, 
+/**
+ * Jobs that failed. Recovery states (locked, poor scan, OCR unavailable) are
+ * document flags and not counted here.
+ */
+failedJobs: number, 
 /**
  * Free space on the library volume is below the safety margin.
  */
-lowDiskSpace: boolean, };
+lowDiskSpace: boolean, 
+/**
+ * Background processing is paused (`setProcessingPaused`).
+ */
+processingPaused: boolean, };

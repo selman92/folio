@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { DocumentClient } from './DocumentClient';
 import type { FolioEvent } from './generated';
 
@@ -8,8 +9,8 @@ const EVENT_NAME = 'folio:event';
 
 /**
  * Calls Tauri commands named after the core functions (snake_case). Every command takes a
- * single argument named `req` (or `documentId` / `undoId`). Only `library_status` exists
- * until the Wave 2 integration registers the rest.
+ * single argument named `req` (or `documentId`, `undoId`, `batchId`, `paused`, `settings`,
+ * `kind`, `filters`). Only `library_status` exists until track G registers the rest.
  */
 export function createTauriClient(): DocumentClient {
   const call = <T>(command: string, args?: Record<string, unknown>) => invoke<T>(command, args);
@@ -29,24 +30,57 @@ export function createTauriClient(): DocumentClient {
     purgeDocuments: (req) => call('purge_documents', { req }),
     undo: (undoId) => call('undo', { undoId }),
     reviewSuggestion: (req) => call('review_suggestion', { req }),
+    unlockDocument: (req) => call('unlock_document', { req }),
     importBatch: (req) => call('import_batch', { req }),
+    importScan: (req) => call('import_scan', { req }),
+    cancelImport: (batchId) => call('cancel_import', { batchId }),
+    setProcessingPaused: (paused) => call('set_processing_paused', { paused }),
+    retryFailed: (req) => call('retry_failed', { req }),
+    listFailures: () => call('list_failures'),
+    prioritize: (req) => call('prioritize', { req }),
+    getWatchFolder: () => call('get_watch_folder'),
+    setWatchFolder: (req) => call('set_watch_folder', { req }),
+    exportDocuments: (req) => call('export_documents', { req }),
+    backupNow: (req) => call('backup_now', { req }),
+    getBackupStatus: () => call('backup_status'),
+    restoreBackup: (req) => call('restore_backup', { req }),
+    getSettings: () => call('get_settings'),
+    updateSettings: (settings) => call('update_settings', { settings }),
+    requestSuggestion: (documentId) => call('request_suggestion', { documentId }),
+    previewSuggestionPayload: (documentId) => call('preview_suggestion_payload', { documentId }),
+    detectCliAgents: () => call('detect_cli_agents'),
+    pickImportPaths: (kind) => call('pick_import_paths', { kind }),
+    pickDirectory: () => call('pick_directory'),
+    pickFile: (filters) => call('pick_file', { filters }),
+    openOriginal: (documentId) => call('open_original', { documentId }),
+    revealLibraryFolder: () => call('reveal_library_folder'),
     saveFolder: (req) => call('save_folder', { req }),
     saveCategory: (req) => call('save_category', { req }),
     saveTag: (req) => call('save_tag', { req }),
     savePerson: (req) => call('save_person', { req }),
     saveSavedView: (req) => call('save_saved_view', { req }),
     deleteEntity: (req) => call('delete_entity', { req }),
-    subscribe(listener) {
-      let unlisten: (() => void) | undefined;
-      let closed = false;
-      void listen<FolioEvent>(EVENT_NAME, (e) => listener(e.payload)).then((fn) => {
-        if (closed) fn();
-        else unlisten = fn;
-      });
-      return () => {
-        closed = true;
-        unlisten?.();
-      };
-    },
+    onFileDrop: (listener) =>
+      unlistenLater(
+        getCurrentWebview().onDragDropEvent(({ payload: p }) => {
+          if (p.type === 'over') return;
+          listener(p.type === 'leave' ? { type: 'leave' } : { type: p.type, paths: p.paths });
+        }),
+      ),
+    subscribe: (listener) => unlistenLater(listen<FolioEvent>(EVENT_NAME, (e) => listener(e.payload))),
+  };
+}
+
+/** A synchronous unsubscribe for an async Tauri listener, safe to call before it resolves. */
+function unlistenLater(pending: Promise<() => void>): () => void {
+  let unlisten: (() => void) | undefined;
+  let closed = false;
+  void pending.then((fn) => {
+    if (closed) fn();
+    else unlisten = fn;
+  });
+  return () => {
+    closed = true;
+    unlisten?.();
   };
 }

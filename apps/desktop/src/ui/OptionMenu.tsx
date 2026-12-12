@@ -5,6 +5,8 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon';
 
+const MENU_STOPS = 'input:not(:disabled), button:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+
 export interface MenuOption {
   id: string;
   label: string;
@@ -54,6 +56,7 @@ export function OptionMenu({
   const pop = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
   const listId = useId();
 
   const q = filter.trim().toLowerCase();
@@ -96,6 +99,8 @@ export function OptionMenu({
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const move = (to: number) => count && setActive(((to % count) + count) % count);
     const typing = e.target === input.current;
+    // Footer fields (dates, buttons) keep their own keys; only Escape and Tab belong to the menu.
+    if (foot.current?.contains(e.target as Node) && e.key !== 'Escape' && e.key !== 'Tab') return;
     switch (e.key) {
       case 'ArrowDown': move(current + 1); break;
       case 'ArrowUp': move(current - 1); break;
@@ -104,7 +109,14 @@ export function OptionMenu({
       case 'Enter': commit(current); break;
       case ' ': if (typing) return; commit(current); break;
       case 'Escape': close(); break;
-      case 'Tab': close(false); return;
+      case 'Tab': {
+        // Tab walks filter/list -> footer fields; past either end it closes the menu.
+        const stops = [...(pop.current?.querySelectorAll<HTMLElement>(MENU_STOPS) ?? [])];
+        const next = stops[stops.indexOf(document.activeElement as HTMLElement) + (e.shiftKey ? -1 : 1)];
+        if (next) next.focus();
+        else close();
+        break;
+      }
       default: {
         if (searchable || e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
         const k = e.key.toLowerCase();
@@ -252,7 +264,7 @@ export function OptionMenu({
             {!count && <li className="option-empty" role="presentation">No matches</li>}
           </ul>
           {footer && (
-            <div className="option-menu-footer">{typeof footer === 'function' ? footer(() => close()) : footer}</div>
+            <div ref={foot} className="option-menu-footer">{typeof footer === 'function' ? footer(() => close()) : footer}</div>
           )}
         </div>,
         document.body,

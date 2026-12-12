@@ -93,7 +93,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
   );
 }
 
-/** One searchable multi-select over categories, tags, people and date presets. */
+/** One searchable multi-select over categories, tags, people and date presets, with a custom range below. */
 function FilterMenu({ filters, onChange }: { filters: Filters; onChange: (f: Filters) => void }) {
   const { data } = useSidebar();
   const presets = datePresets();
@@ -110,7 +110,7 @@ function FilterMenu({ filters, onChange }: { filters: Filters; onChange: (f: Fil
     ...filters.personIds.map((id) => `p:${id}`),
     ...(preset ? [preset.id] : []),
   ];
-  const active = value.length + (filters.dateFrom && !preset ? 1 : 0) + filters.folderIds.length;
+  const active = value.length + ((filters.dateFrom || filters.dateTo) && !preset ? 1 : 0) + filters.folderIds.length;
 
   const change = (ids: string[]) => {
     const of = (prefix: string) => ids.filter((x) => x.startsWith(prefix)).map((x) => x.slice(prefix.length));
@@ -129,7 +129,27 @@ function FilterMenu({ filters, onChange }: { filters: Filters; onChange: (f: Fil
   };
 
   return (
-    <OptionMenu label="Filters" options={options} value={value} onChange={change} multiple searchable placeholder="Category, tag, person, date…">
+    <OptionMenu
+      label="Filters"
+      options={options}
+      value={value}
+      onChange={change}
+      multiple
+      searchable
+      placeholder="Category, tag, person, date…"
+      footer={
+        <>
+          <label className="lib-range">
+            From
+            <input type="date" value={filters.dateFrom ?? ''} max={filters.dateTo ?? undefined} onChange={(e) => onChange({ ...filters, dateFrom: e.target.value || null })} />
+          </label>
+          <label className="lib-range">
+            To
+            <input type="date" value={filters.dateTo ?? ''} min={filters.dateFrom ?? undefined} onChange={(e) => onChange({ ...filters, dateTo: e.target.value || null })} />
+          </label>
+        </>
+      }
+    >
       <Button className={`lib-tool${active ? ' is-active' : ''}`} aria-label={active ? `Filters, ${active} active` : 'Filters'}>
         Filters{active > 0 && <span className="lib-tool-count mono">{active}</span>}
       </Button>

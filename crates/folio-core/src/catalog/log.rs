@@ -14,8 +14,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
-use super::Skipped;
-use crate::contract::{ChangeReceipt, DocDate, DocumentRecord, Filters, FolioEvent};
+use crate::contract::{ChangeReceipt, DocDate, DocumentRecord, Filters, FolioEvent, Skipped};
 use crate::db::{Library, enum_to_sql, load_documents, name_key, new_id, now_ms};
 use crate::error::FolioError;
 use crate::search;

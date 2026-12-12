@@ -58,7 +58,7 @@ describe('Inbox review', () => {
     expect(checkbox(/^Tags/).checked).toBe(true);
   });
 
-  it('sends a changed value as an edit instead of its key', async () => {
+  it('sends a changed value as an edit alongside its checked key', async () => {
     const client = setup('d_img4821');
     const review = vi.spyOn(client, 'reviewSuggestion');
     await screen.findByText('Suggested filing');
@@ -71,7 +71,7 @@ describe('Inbox review', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply selected' }));
     await waitFor(() => expect(review).toHaveBeenCalled());
     expect(review.mock.calls[0][0]).toMatchObject({
-      acceptedKeys: ['category', 'folder', 'tags'],
+      acceptedKeys: ['title', 'category', 'folder', 'tags'],
       edits: [{ op: 'setTitle', title: 'Desk receipt' }],
     });
   });

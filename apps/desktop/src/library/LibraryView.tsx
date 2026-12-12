@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useApp } from '../app/state';
 import { useCatalog, useClient, useSidebar, type DocumentRecord, type SearchHit, type SortOrder } from '../client';
-import { requestImport } from '../shell/importActions';
+import { requestImport } from '../import/actions';
 import { Button, Logo } from '../ui';
 import { toggleStar, trashOrRestore } from './actions';
 import { BatchBar } from './BatchBar';
@@ -20,9 +20,6 @@ const TABLE_ROW = 58;
 const HIT_CARD = 94;
 /** Gallery card: cover at the mockup's 1.22 aspect plus two lines of info. */
 const cardHeight = (w: number) => w / 1.22 + 54;
-
-/** At this width the split view hides its reader and opens documents as an overlay instead. */
-export const NARROW_SPLIT = '(max-width: 820px)';
 
 /** The library region: header, the current view (or search results), batch bar and empty states. */
 export function LibraryView() {
@@ -62,14 +59,12 @@ export function LibraryView() {
   // whenever the open one is not in it.
   const settled = searching ? search.settled : list.isSuccess && !list.isPlaceholderData;
   const fallback = settled && !ids.includes(selectedId ?? '') ? (hits?.[0] ?? { document: docs[0], page: 1 }) : undefined;
+  // Selects without opening: at narrow widths that would pop the overlay unasked.
   useEffect(() => {
-    if (layout === 'split' && fallback?.document) open(fallback.document.id, fallback.page ?? 1);
-  }, [layout, fallback?.document?.id, fallback?.page, open]);
+    if (layout === 'split' && fallback?.document) useApp.setState({ selectedId: fallback.document.id, page: fallback.page ?? 1 });
+  }, [layout, fallback?.document?.id, fallback?.page]);
 
-  const openDoc = (index: number) => {
-    open(ids[index], hits?.[index]?.page ?? 1);
-    if (layout === 'split' && window.matchMedia?.(NARROW_SPLIT).matches) useApp.setState({ readerOpen: true });
-  };
+  const openDoc = (index: number) => open(ids[index], hits?.[index]?.page ?? 1);
 
   const onOpen = (index: number) => (e: MouseEvent) => {
     const id = ids[index];

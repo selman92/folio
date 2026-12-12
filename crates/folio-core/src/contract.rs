@@ -94,7 +94,38 @@ contract! {
         /// Choose a clearer scan.
         PoorScan,
         OriginalMissing,
+        /// OCR unavailable: pages need OCR but no engine is installed.
+        OcrUnavailable,
     }
+}
+
+/// Requests that carry a password or passphrase: `contract!` minus `Debug`, which redacts
+/// the secret instead, so it cannot reach a log through `{:?}`.
+macro_rules! secret_request {
+    ($(#[doc = $doc:literal])* $name:ident { $($(#[doc = $fdoc:literal])* $field:ident),* ; secret $secret:ident }) => {
+        $(#[doc = $doc])*
+        #[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+        #[serde(rename_all = "camelCase")]
+        #[ts(export)]
+        pub struct $name {
+            $($(#[doc = $fdoc])* pub $field: String,)*
+            pub $secret: String,
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    $(.field(stringify!($field), &self.$field))*
+                    .field(stringify!($secret), &"<redacted>")
+                    .finish()
+            }
+        }
+    };
+}
+
+secret_request! {
+    /// Re-extracts a password-protected PDF. The password is used once, never stored or logged.
+    UnlockRequest { document_id; secret password }
 }
 
 // ---------------------------------------------------------------------------
@@ -289,6 +320,21 @@ contract! {
         /// `None` when the action cannot be undone (purge, dry run).
         pub undo_id: Option<String>,
     }
+
+    /// Result of `undo`. Its receipt's `undoId` reverts the undo (redo).
+    pub struct UndoReport {
+        pub receipt: ChangeReceipt,
+        /// Fields left alone because a later edit changed them; the UI says so.
+        pub skipped: Vec<Skipped>,
+    }
+
+    /// A field undo left alone. `field` is a document field (`title`, `tag/<id>`,
+    /// `person/<id>/<role>`, ...), an entity field, or `*` for the whole entity.
+    pub struct Skipped {
+        pub entity_kind: String,
+        pub entity_id: String,
+        pub field: String,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -405,9 +451,13 @@ contract! {
         /// Documents not in the trash.
         pub document_count: u32,
         pub pending_jobs: u32,
+        /// Jobs that failed. Recovery states (locked, poor scan, OCR unavailable) are
+        /// document flags and not counted here.
         pub failed_jobs: u32,
         /// Free space on the library volume is below the safety margin.
         pub low_disk_space: bool,
+        /// Background processing is paused (`setProcessingPaused`).
+        pub processing_paused: bool,
     }
 }
 
@@ -477,6 +527,54 @@ contract! {
         pub duplicates: Vec<DuplicateItem>,
         pub skipped: Vec<SkippedItem>,
     }
+
+    /// Picked images, in page order, become one multi-page document in the Inbox.
+    pub struct ImportScanRequest {
+        pub paths: Vec<String>,
+        #[ts(optional)]
+        pub target_folder_id: Option<String>,
+        pub idempotency_key: String,
+    }
+
+    /// The opt-in watch folder: stable new files are imported once, originals stay in place.
+    pub struct WatchFolderStatus {
+        pub path: String,
+        /// The folder exists and is being watched.
+        pub available: bool,
+        /// Files imported from it so far.
+        pub imported: u32,
+        pub last_imported_at: Option<i64>,
+    }
+
+    /// `path: null` turns watching off.
+    pub struct SetWatchFolderRequest {
+        pub path: Option<String>,
+    }
+
+    /// Retry failed work for these documents, or for every failure when absent.
+    pub struct RetryFailedRequest {
+        #[ts(optional)]
+        pub document_ids: Option<Vec<String>>,
+    }
+
+    /// One failed job, for the failure list.
+    pub struct JobFailure {
+        pub document_id: String,
+        pub title: String,
+        pub stage: JobStage,
+        /// `None` when the whole document failed rather than one page.
+        pub page: Option<u32>,
+        /// A `FolioError` class such as `internal` or `io`.
+        pub error_class: String,
+        pub message: String,
+        pub attempts: u32,
+    }
+
+    /// Run queued work for the page the user is looking at first.
+    pub struct PrioritizeRequest {
+        pub revision_id: String,
+        pub page: u32,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -513,14 +611,150 @@ contract! {
 
     /// Apply: accepted keys, `markReviewed`. Keep as-is: no keys, `markReviewed`.
     /// Skip: no keys, not `markReviewed` (the same proposal will not come back).
+    ///
+    /// Edits: `acceptedKeys` lists every field the user checked. For each accepted key, an
+    /// edit for that field replaces the suggestion's change; without one, the suggestion's
+    /// change applies. An edit for a field not in `acceptedKeys` is `Invalid`. Fields:
+    /// SetTitle→title, SetDate→date, SetFolder→folder, SetCategory→category,
+    /// Add/RemoveTags→tags, Add/RemovePeople→people (other changes have no field).
     pub struct ReviewSuggestionRequest {
         pub suggestion_id: String,
         pub expected_version: u32,
         pub accepted_keys: Vec<FieldKey>,
-        /// User-edited values, applied in the same transaction.
+        /// User-edited values for accepted fields, applied in the same transaction.
         pub edits: Vec<DocumentChange>,
         pub mark_reviewed: bool,
         pub mutation_id: String,
+    }
+
+    /// Exactly what a provider would receive for one document (plan §07 disclosure).
+    pub struct SuggestionPayloadPreview {
+        pub provider: AiProvider,
+        /// The full text sent on stdin: bounded extracted text plus candidate taxonomy IDs.
+        pub text: String,
+        /// Folders, categories, tags and people offered as candidates.
+        pub candidate_count: u32,
+    }
+
+    /// A locally installed CLI agent preset as found on this machine.
+    pub struct CliAgentInfo {
+        pub preset: CliPreset,
+        pub found: bool,
+        pub path: Option<String>,
+        pub version: Option<String>,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+contract! {
+    /// Per-library settings. Fields missing from a stored row take their defaults.
+    #[serde(default)]
+    pub struct Settings {
+        pub ai: AiSettings,
+        /// Privacy: show format labels instead of document covers (presenting).
+        pub hide_thumbnails: bool,
+        /// Tesseract language packs to try, e.g. `eng`, `tur`. At least one.
+        pub ocr_languages: Vec<String>,
+    }
+
+    #[derive(Default)]
+    #[serde(default)]
+    pub struct AiSettings {
+        pub provider: AiProvider,
+        pub cli_preset: CliPreset,
+        /// Command template for `custom`; ignored for the presets.
+        pub cli_command: String,
+        /// When the user accepted the cloud disclosure; `cli` requires it.
+        pub disclosure_accepted_at: Option<i64>,
+        /// Documents filed here are never sent to a CLI provider.
+        pub excluded_category_ids: Vec<String>,
+        pub excluded_folder_ids: Vec<String>,
+    }
+
+    /// Off by default: suggestions are opt-in.
+    #[derive(Default)]
+    pub enum AiProvider {
+        #[default]
+        Off,
+        /// Deterministic local rules only.
+        Rules,
+        /// A locally installed CLI agent (usually a cloud model).
+        Cli,
+    }
+
+    #[derive(Default)]
+    pub enum CliPreset {
+        #[default]
+        Claude,
+        Codex,
+        Custom,
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { ai: AiSettings::default(), hide_thumbnails: false, ocr_languages: vec!["eng".into(), "tur".into()] }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Backup, restore and export
+// ---------------------------------------------------------------------------
+
+secret_request! {
+    /// An encrypted, verified snapshot of the catalog and originals into `destinationDir`.
+    BackupRequest { destination_dir; secret passphrase }
+}
+
+secret_request! {
+    /// Restores into the empty `targetDir`; the current library is never replaced here.
+    RestoreRequest { archive_path, target_dir; secret passphrase }
+}
+
+contract! {
+    pub struct BackupReceipt {
+        /// The archive written.
+        pub path: String,
+        pub bytes: u64,
+        pub documents: u32,
+        /// Manifest and checksums were read back and matched.
+        pub verified: bool,
+    }
+
+    pub struct BackupStatus {
+        pub last_verified_at: Option<i64>,
+        pub destination: Option<String>,
+        /// No verified backup, or the last one is too old.
+        pub stale: bool,
+    }
+
+    pub struct RestoreReceipt {
+        pub library_dir: String,
+        pub documents: u32,
+        pub verified: bool,
+    }
+
+    pub struct ExportRequest {
+        /// `null` exports every document not in the trash.
+        pub document_ids: Option<Vec<String>>,
+        pub destination_dir: String,
+        /// Name files by display title instead of the original filename.
+        pub use_titles: bool,
+        /// Also write a versioned JSON manifest with checksums and a CSV.
+        pub include_manifest: bool,
+        pub on_conflict: ExportConflict,
+    }
+
+    /// An existing file at the destination is never overwritten.
+    pub enum ExportConflict { Skip, Rename }
+
+    pub struct ExportReceipt {
+        pub written: u32,
+        pub skipped: u32,
+        pub manifest_path: Option<String>,
     }
 }
 

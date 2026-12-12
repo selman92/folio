@@ -1,11 +1,23 @@
 import { create } from 'zustand';
 import { emptyFilters } from '../client/DocumentClient';
-import type { Filters, Scope, SortOrder } from '../client/generated';
+import type { CatalogKind, Filters, Scope, SortOrder } from '../client/generated';
 
 /** View arrangement; independent of theme. */
 export type Layout = 'split' | 'gallery' | 'list';
 /** `system` follows prefers-color-scheme; the others are manual overrides. */
 export type ThemePref = 'system' | 'vellum' | 'slate';
+
+/** At this width the split view hides its reader and opens documents as an overlay instead. */
+export const NARROW_SPLIT = '(max-width: 820px)';
+
+/** Settings dialog sections (track K may reorder; add here so every opener can target one). */
+export type SettingsSection = 'general' | 'import' | 'ai' | 'backup';
+
+/** The catalog entity the manage dialog (rename, merge, delete) is open for. */
+export interface ManageTarget {
+  kind: CatalogKind;
+  id: string;
+}
 
 export interface Toast {
   id: number;
@@ -25,20 +37,23 @@ export interface AppState {
   selectedId: string | null;
   /** Reader page for the selected document (one-based); search hits set the matching page. */
   page: number;
-  /** Gallery and list open the reader as an overlay; split always shows it. */
+  /** The reader overlay is open: gallery and list, and split when the window is narrow. */
   readerOpen: boolean;
   /** Multi-selection for the batch bar, in selection order. */
   selection: string[];
   inspectorOpen: boolean;
   theme: ThemePref;
   toast: Toast | null;
+  /** Open settings section; `null` when the dialog is closed. */
+  settings: SettingsSection | null;
+  manage: ManageTarget | null;
 
   setScope(scope: Scope): void;
   setQuery(query: string): void;
   setFilters(filters: Filters): void;
   setSort(sort: SortOrder): void;
   setLayout(layout: Layout): void;
-  /** Select (and in gallery/list, open) a document, optionally at a page. */
+  /** Select a document, optionally at a page, opening the overlay where there is no reader pane. */
   open(id: string | null, page?: number): void;
   setPage(page: number): void;
   closeReader(): void;
@@ -48,6 +63,9 @@ export interface AppState {
   setTheme(theme: ThemePref): void;
   showToast(message: string, undoId?: string): void;
   dismissToast(): void;
+  openSettings(section?: SettingsSection): void;
+  closeSettings(): void;
+  setManage(target: ManageTarget | null): void;
 }
 
 const THEME_KEY = 'folio.theme';
@@ -86,13 +104,16 @@ export const useApp = create<AppState>()((set) => ({
   inspectorOpen: true,
   theme: storedTheme(),
   toast: null,
+  settings: null,
+  manage: null,
 
   setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], page: 1 }),
   setQuery: (query) => set({ query }),
   setFilters: (filters) => set({ filters }),
   setSort: (sort) => set({ sort }),
   setLayout: (layout) => set({ layout, readerOpen: false }),
-  open: (id, page = 1) => set((s) => ({ selectedId: id, page, readerOpen: id !== null && s.layout !== 'split' })),
+  open: (id, page = 1) =>
+    set((s) => ({ selectedId: id, page, readerOpen: id !== null && (s.layout !== 'split' || !!window.matchMedia?.(NARROW_SPLIT).matches) })),
   setPage: (page) => set({ page }),
   closeReader: () => set({ readerOpen: false }),
   setSelection: (selection) => set({ selection }),
@@ -110,4 +131,7 @@ export const useApp = create<AppState>()((set) => ({
   },
   showToast: (message, undoId) => set({ toast: { id: ++toastSeq, message, undoId } }),
   dismissToast: () => set({ toast: null }),
+  openSettings: (section = 'general') => set({ settings: section }),
+  closeSettings: () => set({ settings: null }),
+  setManage: (manage) => set({ manage }),
 }));

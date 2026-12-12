@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::contract::{ChangeReceipt, DocumentIdsRequest, FolioEvent, LibraryStatus};
 use crate::db::{Library, new_id, now_ms};
 use crate::error::FolioError;
-use crate::{jobs, search};
+use crate::{extract, jobs, search};
 
 /// Free space kept in reserve: imports stop before it, the status line warns below it.
 pub const SAFETY_MARGIN_BYTES: u64 = 256 * 1024 * 1024;
@@ -48,14 +48,22 @@ pub fn library_status(lib: &Library) -> Result<LibraryStatus, FolioError> {
     lib.read(|c| {
         let document_count =
             c.query_row("SELECT count(*) FROM document WHERE trashed_at IS NULL", [], |r| r.get(0))?;
+        // Extraction's flag rows are recovery states shown on documents, not failures.
         let (pending_jobs, failed_jobs) = c.query_row(
             "SELECT count(*) FILTER (WHERE state IN ('queued', 'running')),
-                    count(*) FILTER (WHERE state = 'failed')
+                    count(*) FILTER (WHERE state = 'failed' AND engine_version <> ?1)
              FROM job",
-            [],
+            [extract::FLAG_ENGINE],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        Ok(LibraryStatus { library_id: lib.id().to_owned(), document_count, pending_jobs, failed_jobs, low_disk_space })
+        Ok(LibraryStatus {
+            library_id: lib.id().to_owned(),
+            document_count,
+            pending_jobs,
+            failed_jobs,
+            low_disk_space,
+            processing_paused: jobs::is_paused(),
+        })
     })
 }
 

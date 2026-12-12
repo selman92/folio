@@ -204,6 +204,7 @@ function integrity(flags: DocumentFlag[]): string {
   const text = flags.includes('needsPassword') ? 'Locked, not indexed'
     : flags.includes('indexing') ? 'Text still indexing'
     : flags.includes('poorScan') ? 'Text partly readable'
+    : flags.includes('ocrUnavailable') ? 'Text not read: OCR unavailable'
     : 'Text indexed';
   return `${original} · ${text}`;
 }

@@ -47,8 +47,17 @@ export function ContextMenu({ label, x, y, items, onClose }: ContextMenuProps) {
     p.style.top = `${top}px`;
   }, [x, y, items.length]);
 
+  // Focus moves into the menu; once it closes without sending focus elsewhere (Escape, a click
+  // outside, an action that opens nothing), it goes back to what had it: the row it was opened on.
   useEffect(() => {
+    const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     list.current?.focus();
+    return () => {
+      if (!document.activeElement || document.activeElement === document.body) back?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useEffect(() => {
     const down = (e: MouseEvent) => {
       if (!pop.current?.contains(e.target as Node)) onClose();
     };

@@ -34,6 +34,16 @@ export async function trashOrRestore(client: DocumentClient, ids: string[], rest
   const s = useApp.getState();
   s.setSelection(s.selection.filter((id) => !ids.includes(id)));
   if (s.selectedId && ids.includes(s.selectedId)) s.open(null);
+  focusList();
+}
+
+/**
+ * The batch bar or inspector that had focus goes away with the documents it acted on: keyboard
+ * users continue in the list (its tab stop) rather than wherever the focus rescue lands.
+ */
+export function focusList() {
+  if (document.activeElement?.closest('.lib-scroll')) return; // the list keeps its own place
+  document.querySelector<HTMLElement>('.lib-scroll [data-focus][tabindex="0"]')?.focus({ preventScroll: true });
 }
 
 /** Copies the documents' originals to a folder the user picks. Nothing is overwritten. */

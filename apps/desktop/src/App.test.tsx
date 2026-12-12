@@ -295,10 +295,27 @@ describe('keyboard and batch actions', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', shiftKey: true });
     const bar = await screen.findByRole('group', { name: '2 files selected' });
 
-    fireEvent.click(within(bar).getByRole('button', { name: 'Trash' }));
+    const trash = within(bar).getByRole('button', { name: 'Trash' });
+    trash.focus(); // as a real click does
+    fireEvent.click(trash);
     const toast = await screen.findByText('2 files moved to Trash');
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(8));
+    // The bar went away with the documents: focus continues in the list, not on a header chip.
+    await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
     fireEvent.click(within(toast.closest('.app-toast') as HTMLElement).getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(10));
+  });
+
+  it('Delete on the last document keeps focus in the list', async () => {
+    renderApp();
+    const list = await documents();
+    const first = (await within(list).findAllByRole('button'))[0];
+    first.focus();
+    fireEvent.keyDown(first, { key: 'End' });
+    await waitFor(() => expect(document.activeElement).toBe(within(list).getAllByRole('listitem').at(-1)!.querySelector('[data-focus]')));
+    fireEvent.keyDown(document.activeElement!, { key: 'Delete' });
+    await screen.findByText('1 file moved to Trash');
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(9));
+    await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
   });
 });

@@ -4,7 +4,7 @@ import {
   isFolioError, mutationId, useCatalog, useClient, useDocument, useSettings, useSuggestion,
   type DocumentChange, type DocumentFlag, type DocumentRecord, type PersonLink,
 } from '../client';
-import { exportDocuments, trashOrRestore } from '../library/actions';
+import { exportDocuments, focusList, trashOrRestore } from '../library/actions';
 import { PurgeButton } from '../library/BatchBar';
 import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, formatBytes } from '../ui';
 import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions } from './names';
@@ -80,6 +80,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
       const receipt = await client.trashDocuments({ documentIds: [doc.id], mutationId: mutationId() });
       useApp.getState().showToast(`Moved "${doc.title}" to Trash`, receipt.undoId ?? undefined);
       useApp.getState().open(null);
+      focusList();
     } catch (e) {
       fail(e);
     }

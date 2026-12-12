@@ -1,0 +1,66 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useClient } from './ClientProvider';
+import type { GetPageRequest, ListDocumentsRequest, SearchRequest } from './generated';
+
+/** Shared cache keys, so any view's mutation (via core events) refreshes every other view. */
+export const queryKeys = {
+  documents: (req: ListDocumentsRequest) => ['documents', req] as const,
+  search: (req: Omit<SearchRequest, 'requestId'>) => ['search', req] as const,
+  document: (id: string) => ['document', id] as const,
+  page: (req: GetPageRequest) => ['page', req] as const,
+  suggestion: (documentId: string) => ['suggestion', documentId] as const,
+  sidebar: ['sidebar'] as const,
+  jobProgress: ['jobProgress'] as const,
+};
+
+export function useDocuments(req: ListDocumentsRequest) {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.documents(req), queryFn: () => client.listDocuments(req), placeholderData: keepPreviousData });
+}
+
+/** Superseded requests are dropped by the cache key; `requestId` is set per call. */
+export function useSearch(req: Omit<SearchRequest, 'requestId'>, enabled = true) {
+  const client = useClient();
+  return useQuery({
+    queryKey: queryKeys.search(req),
+    queryFn: () => client.search({ ...req, requestId: crypto.randomUUID() }),
+    enabled: enabled && req.text.trim().length > 0,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useDocument(id: string | null) {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.document(id ?? ''), queryFn: () => client.getDocument(id!), enabled: !!id });
+}
+
+export function usePage(req: GetPageRequest | null) {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.page(req!), queryFn: () => client.getPage(req!), enabled: !!req });
+}
+
+export function useSuggestion(documentId: string | null) {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.suggestion(documentId ?? ''), queryFn: () => client.getSuggestion(documentId!), enabled: !!documentId });
+}
+
+export function useSidebar() {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.sidebar, queryFn: () => client.getSidebar() });
+}
+
+/** ID -> entity lookups for rendering names, colours and avatars from record IDs. */
+export function useCatalog() {
+  const { data } = useSidebar();
+  return useMemo(() => {
+    const index = <T extends { id: string }>(list: T[] = []) => new Map(list.map((x) => [x.id, x]));
+    return {
+      folders: index(data?.folders),
+      categories: index(data?.categories),
+      tags: index(data?.tags),
+      people: index(data?.people),
+      savedViews: index(data?.savedViews),
+    };
+  }, [data]);
+}

@@ -1,0 +1,4 @@
+# ts-rs writes the contract's TypeScript mirror here when `cargo test` runs (see `pnpm gen`).
+[env]
+TS_RS_EXPORT_DIR = { value = "apps/desktop/src/client/generated", relative = true }
+TS_RS_LARGE_INT = "number"

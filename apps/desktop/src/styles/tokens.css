@@ -1,0 +1,90 @@
+/* Design tokens from Design studies/Folio-Refined.html.
+   Theme is a colour scheme only, set as <html data-theme="vellum|slate"> by app/state.ts. */
+
+:root {
+  --font-sans: 'DM Sans Variable', 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Motion: feedback, menus, panels (plan §02). */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --dur-fast: 120ms;
+  --dur-menu: 180ms;
+  --dur-panel: 220ms;
+}
+
+/* Vellum: warm archival light. Also the fallback before data-theme is set. */
+:root,
+[data-theme="vellum"] {
+  --bg: #FFFFFF;
+  --bg-rail: #F7F6F3;
+  --bg-well: #F1EFEA;
+  --bg-hover: #EFECE6;
+  --bg-active: #EAE6DE;
+  --bg-card: #FFFFFF;
+  --bg-input: #F3F1EC;
+  --ink: #181816;
+  --ink-2: #5E5D58;
+  --ink-3: #8F8D86;
+  --line: #E7E4DC;
+  --line-subtle: #F0EDE7;
+  --accent: #B84A27;
+  --accent-soft: #FBECE6;
+  --accent-ink: #9A3B1C;
+  --highlight: #FFF0A6;
+  --highlight-ink: #573D00;
+  --btn-primary: #181816;
+  --btn-primary-ink: #FFFFFF;
+  --shadow-paper: 0 1px 2px rgba(24,24,22,.06), 0 8px 24px rgba(24,24,22,.08);
+  --shadow-float: 0 4px 16px rgba(24,24,22,.10), 0 1px 3px rgba(24,24,22,.06);
+  --badge-bg: #EBE8E0;
+  --status-ok: #2D6A4F;
+  --rad: 10px;
+  color-scheme: light;
+}
+
+/* Slate: precision obsidian dark. */
+[data-theme="slate"] {
+  --bg: #0E1012;
+  --bg-rail: #131518;
+  --bg-well: #171A1E;
+  --bg-hover: #1D2025;
+  --bg-active: #252930;
+  --bg-card: #15181C;
+  --bg-input: #171A1E;
+  --ink: #F2F4F7;
+  --ink-2: #9AA1AD;
+  --ink-3: #666D7A;
+  --line: rgba(255,255,255,.08);
+  --line-subtle: rgba(255,255,255,.045);
+  --accent: #E2A354;
+  --accent-soft: rgba(226,163,84,.14);
+  --accent-ink: #F3C483;
+  --highlight: rgba(245,196,81,.26);
+  --highlight-ink: #FFE49E;
+  --btn-primary: #F2F4F7;
+  --btn-primary-ink: #0E1012;
+  --shadow-paper: 0 2px 6px rgba(0,0,0,.38), 0 12px 28px rgba(0,0,0,.42);
+  --shadow-float: 0 10px 30px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08);
+  --badge-bg: #22262C;
+  --status-ok: #52B788;
+  --rad: 11px;
+  color-scheme: dark;
+}
+
+/* Increased contrast: stronger hairlines and secondary ink in both themes. */
+@media (prefers-contrast: more) {
+  [data-theme="vellum"] { --line: #B9B4A8; --ink-2: #3E3D39; --ink-3: #5E5D58; }
+  [data-theme="slate"] { --line: rgba(255,255,255,.28); --ink-2: #C4CAD4; --ink-3: #9AA1AD; }
+}
+
+/* Reduced motion: no transitions or animations anywhere. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-menu: 0ms; --dur-panel: 0ms; }
+  *, *::before, *::after {
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

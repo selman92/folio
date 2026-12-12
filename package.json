@@ -1,0 +1,11 @@
+{
+  "name": "folio",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "pnpm --filter @folio/desktop dev",
+    "tauri": "pnpm --filter @folio/desktop tauri",
+    "gen": "cargo test -p folio-core --lib export_bindings && node apps/desktop/scripts/gen-index.mjs",
+    "check": "pnpm --filter @folio/desktop check && cargo test --workspace"
+  }
+}

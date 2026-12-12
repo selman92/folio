@@ -1,0 +1,46 @@
+/* Placeholder styles for the reader (track F). */
+
+.reader { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.reader-empty { margin: auto; color: var(--ink-3); }
+.reader-bar {
+  height: 46px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.reader-title { font-size: 12.5px; font-weight: 550; }
+.reader-orig { margin-left: 8px; font-size: 11px; color: var(--ink-3); }
+.reader-canvas { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 26px 28px 72px; }
+.paper {
+  position: relative;
+  height: 100%;
+  max-height: 680px;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #FFF;
+  box-shadow: var(--shadow-paper);
+}
+.paper img { display: block; width: 100%; height: 100%; }
+.paper-highlight { position: absolute; border-radius: 4px; background: #FFE34D; mix-blend-mode: multiply; opacity: .65; }
+.reader-dock {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  font-size: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow-float);
+}
+.reader-dock .btn-icon { width: 26px; height: 26px; }
+.dock-page { padding: 0 6px; font-size: 11.5px; color: var(--ink-2); }

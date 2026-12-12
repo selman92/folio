@@ -1,0 +1,113 @@
+import { create } from 'zustand';
+import { emptyFilters } from '../client/DocumentClient';
+import type { Filters, Scope, SortOrder } from '../client/generated';
+
+/** View arrangement; independent of theme. */
+export type Layout = 'split' | 'gallery' | 'list';
+/** `system` follows prefers-color-scheme; the others are manual overrides. */
+export type ThemePref = 'system' | 'vellum' | 'slate';
+
+export interface Toast {
+  id: number;
+  message: string;
+  /** Shows an Undo button that calls `client.undo(undoId)`. */
+  undoId?: string;
+}
+
+export interface AppState {
+  scope: Scope;
+  query: string;
+  /** Facet constraints shown as removable chips. */
+  filters: Filters;
+  sort: SortOrder;
+  layout: Layout;
+  /** Document shown in the reader and inspector. */
+  selectedId: string | null;
+  /** Reader page for the selected document (one-based); search hits set the matching page. */
+  page: number;
+  /** Gallery and list open the reader as an overlay; split always shows it. */
+  readerOpen: boolean;
+  /** Multi-selection for the batch bar, in selection order. */
+  selection: string[];
+  inspectorOpen: boolean;
+  theme: ThemePref;
+  toast: Toast | null;
+
+  setScope(scope: Scope): void;
+  setQuery(query: string): void;
+  setFilters(filters: Filters): void;
+  setSort(sort: SortOrder): void;
+  setLayout(layout: Layout): void;
+  /** Select (and in gallery/list, open) a document, optionally at a page. */
+  open(id: string | null, page?: number): void;
+  setPage(page: number): void;
+  closeReader(): void;
+  setSelection(ids: string[]): void;
+  toggleSelected(id: string): void;
+  toggleInspector(): void;
+  setTheme(theme: ThemePref): void;
+  showToast(message: string, undoId?: string): void;
+  dismissToast(): void;
+}
+
+const THEME_KEY = 'folio.theme';
+
+function storedTheme(): ThemePref {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === 'vellum' || v === 'slate' ? v : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+export function resolveTheme(pref: ThemePref): 'vellum' | 'slate' {
+  if (pref !== 'system') return pref;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'slate' : 'vellum';
+}
+
+/** Sets <html data-theme>. Called before first render and whenever the preference or OS changes. */
+export function applyTheme(pref: ThemePref): void {
+  document.documentElement.dataset.theme = resolveTheme(pref);
+}
+
+let toastSeq = 0;
+
+export const useApp = create<AppState>()((set) => ({
+  scope: { kind: 'library' },
+  query: '',
+  filters: emptyFilters(),
+  sort: 'newest',
+  layout: 'split',
+  selectedId: null,
+  page: 1,
+  readerOpen: false,
+  selection: [],
+  inspectorOpen: true,
+  theme: storedTheme(),
+  toast: null,
+
+  setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], page: 1 }),
+  setQuery: (query) => set({ query }),
+  setFilters: (filters) => set({ filters }),
+  setSort: (sort) => set({ sort }),
+  setLayout: (layout) => set({ layout, readerOpen: false }),
+  open: (id, page = 1) => set((s) => ({ selectedId: id, page, readerOpen: id !== null && s.layout !== 'split' })),
+  setPage: (page) => set({ page }),
+  closeReader: () => set({ readerOpen: false }),
+  setSelection: (selection) => set({ selection }),
+  toggleSelected: (id) =>
+    set((s) => ({ selection: s.selection.includes(id) ? s.selection.filter((x) => x !== id) : [...s.selection, id] })),
+  toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
+  setTheme: (theme) => {
+    try {
+      if (theme === 'system') localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // storage unavailable: the override lasts for this session only
+    }
+    set({ theme });
+  },
+  showToast: (message, undoId) => set({ toast: { id: ++toastSeq, message, undoId } }),
+  dismissToast: () => set({ toast: null }),
+}));

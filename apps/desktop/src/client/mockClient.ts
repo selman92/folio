@@ -1,0 +1,718 @@
+import { artWidth, documentArtUrl, type ArtSpec } from '../ui/DocumentArt';
+import { emptyFilters, type DocumentClient } from './DocumentClient';
+import type {
+  Category,
+  ChangeReceipt,
+  DocumentChange,
+  DocumentPage,
+  DocumentRecord,
+  Filters,
+  Folder,
+  FolioError,
+  FolioEvent,
+  Person,
+  PersonLink,
+  Rect,
+  SavedView,
+  Scope,
+  SearchHit,
+  SortOrder,
+  Suggestion,
+  Tag,
+} from './generated';
+
+/**
+ * In-memory library seeded from the mockup (Design studies/Folio-Refined.html). Implements
+ * the whole contract so views can be built before the real backend exists.
+ */
+
+interface MockDoc {
+  rec: DocumentRecord;
+  art: number;
+  /** Text the vector art prints on page 1. */
+  excerpt: string;
+  /** Searchable text per page (index 0 = page 1). */
+  pages: string[];
+  /** Clause rectangles by page number, returned as highlights when the query is on that page. */
+  clauses?: Record<number, Rect>;
+}
+
+interface Catalog {
+  folders: Folder[];
+  categories: Category[];
+  tags: Tag[];
+  people: Person[];
+  savedViews: SavedView[];
+}
+
+interface UndoEntry {
+  docs: [string, MockDoc | undefined][];
+  suggestions: [string, Suggestion | undefined][];
+  catalog?: Catalog;
+}
+
+const DAY = 86_400_000;
+const day = (d: number) => Date.UTC(2026, 11, d, 9);
+const dayDate = (d: number) => ({ value: `2026-12-${String(d).padStart(2, '0')}`, precision: 'day' as const, source: 'document' as const });
+const fail = (cls: FolioError['class'], message: string): FolioError => ({ class: cls, message }) as FolioError;
+const clone = <T>(v: T): T => structuredClone(v);
+const rid = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
+
+// ---------------------------------------------------------------------------
+// Seed
+// ---------------------------------------------------------------------------
+
+function seedCatalog(): Catalog {
+  const named = <T>(rows: [string, string][], extra: (row: [string, string]) => T) => rows.map(extra);
+  return {
+    folders: named(
+      [['f_home', 'Home'], ['f_finance', 'Finance'], ['f_work', 'Work'], ['f_travel', 'Travel']],
+      ([id, name]) => ({ id, name, parentId: null, documentCount: 0 }),
+    ),
+    categories: (
+      [
+        ['c_contract', 'Contract', '#B84A27'],
+        ['c_invoice', 'Invoice', '#3B6CB7'],
+        ['c_receipt', 'Receipt', '#C67D24'],
+        ['c_statement', 'Statement', '#2D6A4F'],
+        ['c_report', 'Report', '#6B5B95'],
+        ['c_travel', 'Travel', '#0E7C7B'],
+        ['c_policy', 'Policy', '#9B4D6F'],
+        ['c_architecture', 'Architecture', '#5E6472'],
+      ] as const
+    ).map(([id, name, color]) => ({ id, name, color, documentCount: 0 })),
+    tags: named(
+      [
+        ['t_rent', 'Rent'], ['t_signed', 'Signed'], ['t_renovation', 'Renovation'], ['t_paid', 'Paid'],
+        ['t_tax2026', 'Tax 2026'], ['t_itinerary', 'Itinerary'], ['t_boarding', 'Boarding'],
+        ['t_active', 'Active'], ['t_warranty', 'Warranty'],
+      ],
+      ([id, name]) => ({ id, name, documentCount: 0 }),
+    ),
+    people: named(
+      [['p_selman', 'Selman Kaya'], ['p_ada', 'Ada Kaya'], ['p_emre', 'Emre Kaya']],
+      ([id, name]) => ({ id, name, note: null, aliases: [], documentCount: 0 }),
+    ),
+    savedViews: [
+      { id: 'v_ada_contracts', name: "Ada's contracts", filters: { ...emptyFilters(), personIds: ['p_ada'], categoryIds: ['c_contract'] }, broken: false },
+      { id: 'v_tax_2026', name: 'Tax 2026', filters: { ...emptyFilters(), tagIds: ['t_tax2026'] }, broken: false },
+    ],
+  };
+}
+
+interface Seed {
+  id: string; art: number; title: string; orig: string; size: number; date: number;
+  folder: string | null; category: string | null; star: boolean; inbox: boolean;
+  people: [string, string][]; tags: string[]; excerpt: string; pages: string[];
+  clauses?: Record<number, Rect>;
+}
+
+const SEED: Seed[] = [
+  {
+    id: 'd_lease', art: 0, title: 'Apartment lease', orig: 'lease_scan_final_v2.pdf', size: 385_000, date: 9,
+    folder: 'f_home', category: 'c_contract', star: true, inbox: false,
+    people: [['p_selman', 'Tenant'], ['p_ada', 'Tenant']], tags: ['t_rent', 't_signed'],
+    excerpt: 'The security deposit equals one month of rent. The landlord will return it within 14 days of handover.',
+    pages: [
+      'Residential Lease Agreement for 24 Garden Street · Selman & Ada Kaya. Overview: the security deposit equals one month of rent. Terms & Coverage.',
+      'Financial Terms. 3.2 Security Deposit. The security deposit equals one month of rent. The landlord will return it within 14 days of handover after inspection. Signatures: Tenant 1 Selman Kaya, Tenant 2 Ada Kaya.',
+    ],
+    clauses: { 2: { x: 24 / 400, y: 202 / 552, w: 352 / 400, h: 44 / 552 } },
+  },
+  {
+    id: 'd_img4821', art: 1, title: 'IMG_4821', orig: 'IMG_4821.jpg', size: 1_100_000, date: 12,
+    folder: null, category: null, star: false, inbox: true, people: [], tags: [],
+    excerpt: 'FORMA Istanbul Store 02 · Customer: Ada Kaya · Oak desk 120 cm $620 · Paid in full. Keep for warranty.',
+    pages: ['FORMA Istanbul Store 02 · Customer: Ada Kaya · Oak desk 120 cm 620.00 · Delivery 30.00 · Total $650.00 · Paid in full. Keep for warranty.'],
+  },
+  {
+    id: 'd_residence', art: 2, title: 'Residence 04', orig: 'AtelierNord_Res04_Concept.pdf', size: 4_800_000, date: 12,
+    folder: 'f_home', category: 'c_architecture', star: true, inbox: false, people: [['p_selman', 'Owner']], tags: ['t_renovation'],
+    excerpt: 'Atelier Nord concept study, elevation drawings, and material schedule for private residence.',
+    pages: ['Atelier Nord Residence 04. Private residence concept study, elevation drawings and floor plans.', 'Details. Material schedule for private residence.'],
+  },
+  {
+    id: 'd_invoice', art: 3, title: 'Studio invoice', orig: 'INV-2026-0031.pdf', size: 142_000, date: 11,
+    folder: 'f_work', category: 'c_invoice', star: false, inbox: false, people: [['p_selman', 'Client']], tags: ['t_paid', 't_tax2026'],
+    excerpt: 'Nord Studio · INV-2026/0031 · Design services, licensing, and materials. Total $1,850.00.',
+    pages: ['Invoice INV-2026/0031 from Nord Studio billed to Selman Kaya. Design services $1,250.00, Licensing $360.00, Materials $240.00. Total $1,850.00. Paid in full.'],
+  },
+  {
+    id: 'd_report', art: 4, title: 'Annual report', orig: 'Forma_FY2026_Report.pdf', size: 2_600_000, date: 11,
+    folder: 'f_finance', category: 'c_report', star: true, inbox: false, people: [['p_selman', 'Owner']], tags: ['t_tax2026'],
+    excerpt: 'Forma FY 2026 consolidated annual performance and long-term portfolio outlook.',
+    pages: ['Forma FY 2026 annual report. Performance and outlook.', 'Details. Consolidated annual performance and long-term portfolio outlook.'],
+  },
+  {
+    id: 'd_alps', art: 5, title: 'Swiss Alps', orig: 'CH_Alpine_Route_2026.pdf', size: 6_400_000, date: 10,
+    folder: 'f_travel', category: 'c_travel', star: true, inbox: false, people: [['p_selman', 'Traveler'], ['p_ada', 'Traveler']], tags: ['t_itinerary'],
+    excerpt: '8-day Alpine route through Zürich, Lucerne, and Interlaken with rail passes.',
+    pages: ['Swiss Alps travel guide. Zürich · Lucerne · Interlaken. 8 days alpine route.', 'Details. 8-day Alpine route through Zürich, Lucerne, and Interlaken with rail passes.'],
+  },
+  {
+    id: 'd_statement', art: 6, title: 'Account statement', orig: 'SignalBank_2026_12.pdf', size: 194_000, date: 8,
+    folder: 'f_finance', category: 'c_statement', star: false, inbox: false, people: [['p_selman', 'Holder']], tags: ['t_tax2026'],
+    excerpt: 'Signal Bank December 2026 summary. Closing balance €18,420.00 across 19 transactions.',
+    pages: ['Signal Bank account summary 12 / 2026. Closing balance €18,420.00 across 19 transactions. Signal Bank AG · Zurich.'],
+  },
+  {
+    id: 'd_flight', art: 7, title: 'Flight to Zürich', orig: 'LX1805_BoardingPass.pdf', size: 82_000, date: 8,
+    folder: 'f_travel', category: 'c_travel', star: false, inbox: false, people: [['p_selman', 'Passenger']], tags: ['t_boarding'],
+    excerpt: 'Alpine Air Flight LX 1805 · Istanbul (IST) to Zürich (ZRH) · Gate B07 · Seat 12A.',
+    pages: ['Alpine Air boarding pass. Selman Kaya. Flight LX 1805 Istanbul (IST) to Zürich (ZRH). Gate B07. Seat 12A.'],
+  },
+  {
+    id: 'd_insurance', art: 8, title: 'Family health insurance', orig: 'Policy_2026_Family.pdf', size: 241_000, date: 5,
+    folder: 'f_home', category: 'c_policy', star: false, inbox: false,
+    people: [['p_selman', 'Holder'], ['p_ada', 'Insured'], ['p_emre', 'Dependent']], tags: ['t_active', 't_signed'],
+    excerpt: 'Annual comprehensive household coverage including dental and international travel.',
+    pages: ['Family health insurance. Annual Household Policy 2026 for Selman, Ada and Emre Kaya.', 'Details. Annual comprehensive household coverage including dental and international travel.'],
+  },
+  {
+    id: 'd_scan0094', art: 9, title: 'SCAN_0094', orig: 'SCAN_0094.pdf', size: 271_000, date: 3,
+    folder: null, category: null, star: false, inbox: true, people: [], tags: [],
+    excerpt: 'Signal Bank · Annual Tax Summary FY 2026 · Interest & withholding totals.',
+    pages: ['Signal Bank 12 / 2026. Annual tax summary €4,210.40. Withholding breakdown. Interest & withholding totals. Signal Bank AG · Zurich.'],
+  },
+];
+
+function seedDocs(): Map<string, MockDoc> {
+  return new Map(
+    SEED.map((s) => {
+      const media = s.orig.endsWith('.jpg') ? 'image/jpeg' : 'application/pdf';
+      const rec: DocumentRecord = {
+        id: s.id, revisionId: `r_${s.id.slice(2)}`, title: s.title, originalFilename: s.orig,
+        format: s.orig.split('.').pop()!.toUpperCase(), mediaType: media, sizeBytes: s.size, pageCount: s.pages.length,
+        date: dayDate(s.date), addedAt: day(s.date), folderId: s.folder, categoryId: s.category, tagIds: s.tags,
+        people: s.people.map(([personId, role]) => ({ personId, role })), starred: s.star,
+        reviewState: s.inbox ? 'inbox' : 'reviewed', version: 1, flags: [], thumbnailUrl: null, trashedAt: null,
+      };
+      return [s.id, { rec, art: s.art, excerpt: s.excerpt, pages: s.pages, clauses: s.clauses }];
+    }),
+  );
+}
+
+function seedSuggestions(): Map<string, Suggestion> {
+  const make = (documentId: string, evidence: string, rect: Rect | null, title: string, category: string, folder: string, tags: string[], person: PersonLink, note: string): Suggestion => ({
+    id: `s_${documentId.slice(2)}`, documentId, documentVersion: 1,
+    evidence: [{ page: 1, text: evidence, rect }],
+    fields: [
+      { key: 'title', change: { op: 'setTitle', title }, preselected: true, note: null },
+      { key: 'category', change: { op: 'setCategory', categoryId: category }, preselected: true, note: null },
+      { key: 'folder', change: { op: 'setFolder', folderId: folder }, preselected: true, note: null },
+      { key: 'tags', change: { op: 'addTags', tagIds: tags }, preselected: true, note: null },
+      { key: 'people', change: { op: 'addPeople', people: [person] }, preselected: false, note },
+    ],
+  });
+  return new Map([
+    ['d_img4821', make('d_img4821', 'FORMA · CUSTOMER / ADA KAYA · Oak desk 120 cm · Paid in full · Keep for warranty',
+      { x: 28 / 294, y: 142 / 552, w: 238 / 294, h: 24 / 552 }, 'Oak desk receipt', 'c_receipt', 'f_home',
+      ['t_warranty', 't_paid'], { personId: 'p_ada', role: 'Buyer' }, 'Confirm name on receipt before linking')],
+    ['d_scan0094', make('d_scan0094', 'Signal Bank · 12 / 2026 · Annual tax summary', null, '2026 Tax summary',
+      'c_statement', 'f_finance', ['t_tax2026'], { personId: 'p_selman', role: 'Holder' }, 'Confirm account holder before linking')],
+  ]);
+}
+
+// ---------------------------------------------------------------------------
+// Text helpers
+// ---------------------------------------------------------------------------
+
+/** Lowercase and strip accents one UTF-16 unit at a time, so offsets stay valid. */
+export function fold(s: string): string {
+  let out = '';
+  for (const ch of s.split('')) {
+    const f = ch.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    out += f.length === 1 ? f : ch;
+  }
+  return out;
+}
+
+function tokens(text: string): string[] {
+  return fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+function countOf(hay: string, needle: string): number {
+  let n = 0;
+  for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) n++;
+  return n;
+}
+
+function offsets(text: string, toks: string[]): [number, number][] {
+  const hay = fold(text);
+  const found: [number, number][] = [];
+  for (const t of toks) for (let i = hay.indexOf(t); i !== -1; i = hay.indexOf(t, i + t.length)) found.push([i, i + t.length]);
+  found.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const r of found) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([...r]);
+  }
+  return merged;
+}
+
+/** About 160 characters around `at`, cut at word boundaries, with ellipses. */
+function excerptAround(text: string, at: number): string {
+  let start = at <= 50 ? 0 : text.indexOf(' ', at - 50) + 1;
+  let end = Math.min(text.length, start + 160);
+  if (end < text.length) end = Math.max(text.lastIndexOf(' ', end), at + 1);
+  if (start < 0) start = 0;
+  return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+}
+
+// ---------------------------------------------------------------------------
+// Client
+// ---------------------------------------------------------------------------
+
+export function createMockClient(): DocumentClient {
+  const docs = seedDocs();
+  let cat = seedCatalog();
+  const suggestions = seedSuggestions();
+  const undos = new Map<string, UndoEntry>();
+  const listeners = new Set<(e: FolioEvent) => void>();
+  const idempotent = new Map<string, unknown>();
+  let seq = 0;
+
+  const emit = (event: FolioEvent) => queueMicrotask(() => listeners.forEach((l) => l(event)));
+  const docsChanged = (ids: string[]) => emit({ type: 'documentsChanged', seq: ++seq, documentIds: ids });
+  const catalogChanged = () => emit({ type: 'catalogChanged', seq: ++seq });
+
+  const spec = (m: MockDoc): ArtSpec => ({ art: m.art, title: m.rec.title, excerpt: m.excerpt, marked: m.rec.reviewState === 'inbox' });
+  const out = (m: MockDoc): DocumentRecord => ({ ...clone(m.rec), thumbnailUrl: documentArtUrl(spec(m), 1) });
+  const get = (id: string) => {
+    const m = docs.get(id);
+    if (!m) throw fail('notFound', `document ${id}`);
+    return m;
+  };
+  const people = (id: string) => cat.people.find((p) => p.id === id);
+  const all = () => [...docs.values()];
+  const active = () => all().filter((m) => m.rec.trashedAt === null);
+
+  function folderAndDescendants(id: string): Set<string> {
+    const ids = new Set([id]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const f of cat.folders) if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) ids.add(f.id), (grew = true);
+    }
+    return ids;
+  }
+
+  function inScope(m: MockDoc, scope: Scope): boolean {
+    const r = m.rec;
+    if (scope.kind === 'trash') return r.trashedAt !== null;
+    if (r.trashedAt !== null) return false;
+    switch (scope.kind) {
+      case 'library': return true;
+      case 'inbox': return r.reviewState === 'inbox';
+      case 'starred': return r.starred;
+      case 'recent': return r.addedAt >= Math.max(...active().map((d) => d.rec.addedAt)) - 3 * DAY;
+      case 'folder': return r.folderId !== null && folderAndDescendants(scope.id).has(r.folderId);
+      case 'person': return r.people.some((p) => p.personId === scope.id);
+      case 'savedView': {
+        const view = cat.savedViews.find((v) => v.id === scope.id);
+        return !!view && !view.broken && matches(r, view.filters);
+      }
+    }
+  }
+
+  function matches(r: DocumentRecord, f: Filters): boolean {
+    const anyOrAll = (want: string[], have: string[], all: boolean) =>
+      !want.length || (all ? want.every((w) => have.includes(w)) : want.some((w) => have.includes(w)));
+    return (
+      (!f.folderIds.length || (r.folderId !== null && f.folderIds.includes(r.folderId))) &&
+      (!f.categoryIds.length || (r.categoryId !== null && f.categoryIds.includes(r.categoryId))) &&
+      anyOrAll(f.tagIds, r.tagIds, f.matchAllTags) &&
+      anyOrAll(f.personIds, r.people.map((p) => p.personId), f.matchAllPeople) &&
+      (!f.dateFrom || (!!r.date && r.date.value >= f.dateFrom)) &&
+      (!f.dateTo || (!!r.date && r.date.value <= f.dateTo))
+    );
+  }
+
+  function sorted(list: MockDoc[], sort: SortOrder): MockDoc[] {
+    const byId = (a: MockDoc, b: MockDoc) => (a.rec.id < b.rec.id ? -1 : 1);
+    const date = (m: MockDoc) => m.rec.date?.value ?? '';
+    const cmp: Record<SortOrder, (a: MockDoc, b: MockDoc) => number> = {
+      relevance: (a, b) => date(b).localeCompare(date(a)) || byId(a, b),
+      newest: (a, b) => date(b).localeCompare(date(a)) || byId(a, b),
+      oldest: (a, b) => date(a).localeCompare(date(b)) || byId(a, b),
+      recentlyAdded: (a, b) => b.rec.addedAt - a.rec.addedAt || byId(a, b),
+      title: (a, b) => a.rec.title.localeCompare(b.rec.title) || byId(a, b),
+    };
+    return [...list].sort(cmp[sort]);
+  }
+
+  function page<T>(items: T[], cursor: string | undefined, limit: number) {
+    const start = cursor ? Number(cursor) : 0;
+    if (!Number.isInteger(start) || start < 0) throw fail('staleCursor', 'unknown cursor');
+    const end = start + Math.max(1, limit);
+    return { slice: items.slice(start, end), next: end < items.length ? String(end) : null };
+  }
+
+  function haystack(m: MockDoc): string {
+    const r = m.rec;
+    const names = (ids: (string | null)[], list: { id: string; name: string }[]) =>
+      ids.map((id) => list.find((x) => x.id === id)?.name ?? '').join(' ');
+    return fold([
+      r.title, r.originalFilename,
+      names([r.folderId], cat.folders), names([r.categoryId], cat.categories), names(r.tagIds, cat.tags),
+      r.people.map((p) => { const x = people(p.personId); return x ? [x.name, ...x.aliases].join(' ') : ''; }).join(' '),
+      ...m.pages,
+    ].join(' '));
+  }
+
+  // Undo bookkeeping: remember prior state of what an action touches.
+  function record(docIds: string[], opts: { catalog?: boolean; suggestions?: string[] } = {}): string {
+    const id = rid('u');
+    undos.set(id, {
+      docs: docIds.map((d) => [d, clone(docs.get(d))]),
+      suggestions: (opts.suggestions ?? []).map((d) => [d, clone(suggestions.get(d))]),
+      catalog: opts.catalog ? clone(cat) : undefined,
+    });
+    return id;
+  }
+
+  function validate(ch: DocumentChange) {
+    const need = (ok: boolean, what: string) => { if (!ok) throw fail('invalid', `unknown ${what}`); };
+    switch (ch.op) {
+      case 'setTitle': if (!ch.title.trim()) throw fail('invalid', 'title is empty'); break;
+      case 'setFolder': need(ch.folderId === null || cat.folders.some((f) => f.id === ch.folderId), 'folder'); break;
+      case 'setCategory': need(ch.categoryId === null || cat.categories.some((c) => c.id === ch.categoryId), 'category'); break;
+      case 'addTags': ch.tagIds.forEach((t) => need(cat.tags.some((x) => x.id === t), 'tag')); break;
+      case 'addPeople': ch.people.forEach((p) => need(!!people(p.personId), 'person')); break;
+      default: break;
+    }
+  }
+
+  function apply(r: DocumentRecord, ch: DocumentChange) {
+    const same = (a: PersonLink, b: PersonLink) => a.personId === b.personId && (a.role ?? null) === (b.role ?? null);
+    switch (ch.op) {
+      case 'setTitle': r.title = ch.title.trim(); break;
+      case 'setFolder': r.folderId = ch.folderId; break;
+      case 'setCategory': r.categoryId = ch.categoryId; break;
+      case 'setDate': r.date = ch.date; break;
+      case 'setStarred': r.starred = ch.starred; break;
+      case 'setReviewState': r.reviewState = ch.reviewState; break;
+      case 'addTags': r.tagIds = [...new Set([...r.tagIds, ...ch.tagIds])]; break;
+      case 'removeTags': r.tagIds = r.tagIds.filter((t) => !ch.tagIds.includes(t)); break;
+      case 'addPeople': for (const p of ch.people) if (!r.people.some((x) => same(x, p))) r.people.push(clone(p)); break;
+      case 'removePeople': r.people = r.people.filter((x) => !ch.people.some((p) => same(x, p))); break;
+    }
+  }
+
+  function change(ids: string[], changes: DocumentChange[]) {
+    changes.forEach(validate);
+    for (const id of ids) {
+      const r = get(id).rec;
+      changes.forEach((c) => apply(r, c));
+      r.version++;
+    }
+  }
+
+  function receipt(documentIds: string[], undoId: string | null, affected = documentIds.length): ChangeReceipt {
+    return { documentIds, affected, undoId };
+  }
+
+  /** Returns the cached result for a repeated mutation ID. */
+  function once<T>(key: string, run: () => T): T {
+    if (idempotent.has(key)) return clone(idempotent.get(key) as T);
+    const result = run();
+    idempotent.set(key, clone(result));
+    return result;
+  }
+
+  function counts(): Catalog {
+    const live = active().map((m) => m.rec);
+    const c = clone(cat);
+    c.folders.forEach((f) => (f.documentCount = live.filter((r) => r.folderId === f.id).length));
+    c.categories.forEach((x) => (x.documentCount = live.filter((r) => r.categoryId === x.id).length));
+    c.tags.forEach((x) => (x.documentCount = live.filter((r) => r.tagIds.includes(x.id)).length));
+    c.people.forEach((x) => (x.documentCount = live.filter((r) => r.people.some((p) => p.personId === x.id)).length));
+    return c;
+  }
+
+  const status = () => ({ libraryId: 'lib_mock', documentCount: active().length, pendingJobs: 0, failedJobs: 0, lowDiskSpace: false });
+
+  function setTrashed(ids: string[], trashed: boolean, key: string): ChangeReceipt {
+    return once(key, () => {
+      ids.forEach(get);
+      const undoId = record(ids);
+      for (const id of ids) {
+        const r = get(id).rec;
+        r.trashedAt = trashed ? Date.now() : null;
+        r.version++;
+      }
+      docsChanged(ids);
+      return receipt(ids, undoId);
+    });
+  }
+
+  function save<T extends { id: string; name: string }>(list: T[], input: { id?: string; name: string }, prefix: string, build: (id: string, prev?: T) => T): T {
+    const name = input.name.trim();
+    if (!name) throw fail('invalid', 'name is empty');
+    const prev = input.id ? list.find((x) => x.id === input.id) : undefined;
+    if (input.id && !prev) throw fail('notFound', `${prefix} ${input.id}`);
+    const unique = prefix === 't' || prefix === 'c';
+    if (unique && list.some((x) => x.id !== input.id && fold(x.name.replace(/\s+/g, ' ')) === fold(name.replace(/\s+/g, ' ')))) {
+      throw fail('conflict', `"${name}" already exists`);
+    }
+    const next = build(input.id ?? rid(prefix), prev);
+    if (prev) list[list.indexOf(prev)] = next;
+    else list.push(next);
+    catalogChanged();
+    return clone(next);
+  }
+
+  return {
+    async listDocuments(req): Promise<DocumentPage> {
+      const list = sorted(all().filter((m) => inScope(m, req.scope) && matches(m.rec, req.filters)), req.sort);
+      const { slice, next } = page(list, req.cursor, req.limit);
+      return { items: slice.map(out), total: list.length, nextCursor: next };
+    },
+
+    async search(req) {
+      const toks = tokens(req.text);
+      const hitsFor = (pool: MockDoc[]) => pool.filter((m) => toks.length > 0 && toks.every((t) => haystack(m).includes(t)));
+      const scoped = all().filter((m) => inScope(m, req.scope) && matches(m.rec, req.filters));
+      const found = hitsFor(scoped);
+      const outside = hitsFor(active()).filter((m) => !found.includes(m)).length;
+
+      const scored = found.map((m) => {
+        const perPage = m.pages.map((p) => toks.reduce((n, t) => n + countOf(fold(p), t), 0));
+        const best = perPage.indexOf(Math.max(...perPage));
+        const titleHit = toks.some((t) => fold(m.rec.title).includes(t));
+        let hit: SearchHit;
+        if (perPage[best] > 0) {
+          const text = m.pages[best];
+          const first = Math.min(...toks.map((t) => fold(text).indexOf(t)).filter((i) => i >= 0));
+          const excerpt = excerptAround(text, first);
+          hit = { document: out(m), page: best + 1, excerpt, matchOffsets: offsets(excerpt, toks), titleMatchOffsets: offsets(m.rec.title, toks) };
+        } else {
+          const excerpt = excerptAround(m.pages[0] ?? '', 0);
+          hit = { document: out(m), page: null, excerpt, matchOffsets: [], titleMatchOffsets: offsets(m.rec.title, toks) };
+        }
+        return { m, hit, rank: (titleHit ? 1000 : 0) + perPage.reduce((a, b) => a + b, 0) };
+      });
+      const order = sorted(scored.map((s) => s.m), req.sort === 'relevance' ? 'newest' : req.sort);
+      if (req.sort === 'relevance') scored.sort((a, b) => b.rank - a.rank || order.indexOf(a.m) - order.indexOf(b.m));
+      else scored.sort((a, b) => order.indexOf(a.m) - order.indexOf(b.m));
+
+      const { slice, next } = page(scored, req.cursor, req.limit);
+      return { requestId: req.requestId, hits: slice.map((s) => s.hit), total: scored.length, pendingPages: 0, matchesOutsideScope: outside, nextCursor: next };
+    },
+
+    async getDocument(documentId) {
+      return out(get(documentId));
+    },
+
+    async getPage(req) {
+      const m = all().find((d) => d.rec.revisionId === req.revisionId);
+      if (!m) throw fail('notFound', `revision ${req.revisionId}`);
+      if (req.page < 1 || req.page > m.pages.length) throw fail('invalid', `page ${req.page} of ${m.pages.length}`);
+      const toks = tokens(req.highlight ?? '');
+      const onPage = toks.some((t) => fold(m.pages[req.page - 1]).includes(t));
+      const clause = m.clauses?.[req.page];
+      return {
+        revisionId: req.revisionId, page: req.page, imageUrl: documentArtUrl(spec(m), req.page),
+        width: artWidth(spec(m)), height: 552, textBoxes: [], highlights: onPage && clause ? [clause] : [],
+      };
+    },
+
+    async getSidebar() {
+      const c = counts();
+      return {
+        ...c,
+        inboxCount: active().filter((m) => m.rec.reviewState === 'inbox').length,
+        trashCount: all().filter((m) => m.rec.trashedAt !== null).length,
+        status: status(),
+      };
+    },
+
+    async getLibraryStatus() {
+      return status();
+    },
+
+    async getSuggestion(documentId) {
+      get(documentId);
+      return clone(suggestions.get(documentId) ?? null);
+    },
+
+    async previewImport(req) {
+      const candidates = req.paths.map((path) => ({
+        path, relativeFolder: null, sizeBytes: 250_000, format: (path.split('.').pop() ?? 'file').toUpperCase(),
+      }));
+      return { candidates, skipped: [], duplicates: [], requiredBytes: candidates.length * 250_000, availableBytes: 50e9 };
+    },
+
+    async updateDocument(req) {
+      return once(req.mutationId, () => {
+        const m = get(req.documentId);
+        if (m.rec.version !== req.expectedVersion) return { status: 'conflict' as const, current: out(m) };
+        const undoId = record([req.documentId]);
+        change([req.documentId], req.changes);
+        docsChanged([req.documentId]);
+        return { status: 'updated' as const, document: out(m), undoId };
+      });
+    },
+
+    async bulkUpdate(req) {
+      return once(req.mutationId, () => {
+        req.documentIds.forEach(get);
+        const undoId = record(req.documentIds);
+        change(req.documentIds, req.changes);
+        docsChanged(req.documentIds);
+        return receipt(req.documentIds, undoId);
+      });
+    },
+
+    async trashDocuments(req) {
+      return setTrashed(req.documentIds, true, req.mutationId);
+    },
+
+    async restoreDocuments(req) {
+      return setTrashed(req.documentIds, false, req.mutationId);
+    },
+
+    async purgeDocuments(req) {
+      return once(req.mutationId, () => {
+        for (const id of req.documentIds) {
+          if (get(id).rec.trashedAt === null) throw fail('invalid', `${id} is not in the trash`);
+        }
+        req.documentIds.forEach((id) => { docs.delete(id); suggestions.delete(id); });
+        docsChanged(req.documentIds);
+        return receipt(req.documentIds, null);
+      });
+    },
+
+    async undo(undoId) {
+      const entry = undos.get(undoId);
+      if (!entry) throw fail('notFound', `undo ${undoId}`);
+      undos.delete(undoId);
+      for (const [id, prev] of entry.docs) {
+        const now = docs.get(id);
+        if (!prev) docs.delete(id);
+        else docs.set(id, { ...prev, rec: { ...prev.rec, version: Math.max(prev.rec.version, now?.rec.version ?? 0) + 1 } });
+      }
+      for (const [id, prev] of entry.suggestions) {
+        if (prev) suggestions.set(id, prev);
+        else suggestions.delete(id);
+      }
+      if (entry.catalog) {
+        cat = entry.catalog;
+        catalogChanged();
+      }
+      const ids = entry.docs.map(([id]) => id);
+      if (ids.length) docsChanged(ids);
+      return receipt(ids, null);
+    },
+
+    async reviewSuggestion(req) {
+      return once(req.mutationId, () => {
+        const s = [...suggestions.values()].find((x) => x.id === req.suggestionId);
+        if (!s) throw fail('notFound', `suggestion ${req.suggestionId}`);
+        const m = get(s.documentId);
+        if (m.rec.version !== req.expectedVersion) return { status: 'conflict' as const, current: out(m) };
+        const changes = [
+          ...s.fields.filter((f) => req.acceptedKeys.includes(f.key)).map((f) => f.change),
+          ...req.edits,
+          ...(req.markReviewed ? [{ op: 'setReviewState', reviewState: 'reviewed' } as const] : []),
+        ];
+        const undoId = record([s.documentId], { suggestions: [s.documentId] });
+        if (changes.length) change([s.documentId], changes);
+        suggestions.delete(s.documentId);
+        docsChanged([s.documentId]);
+        return { status: 'updated' as const, document: out(m), undoId };
+      });
+    },
+
+    async importBatch(req) {
+      return once(req.idempotencyKey, () => {
+        const ids = req.paths.map((path) => {
+          const name = path.split(/[\\/]/).pop() ?? path;
+          const id = rid('d');
+          const rec: DocumentRecord = {
+            id, revisionId: `r_${id.slice(2)}`, title: name.replace(/\.[^.]+$/, ''), originalFilename: name,
+            format: (name.split('.').pop() ?? 'file').toUpperCase(), mediaType: 'application/octet-stream',
+            sizeBytes: 250_000, pageCount: 1, date: null, addedAt: Date.now(), folderId: req.targetFolderId ?? null,
+            categoryId: null, tagIds: [], people: [], starred: false, reviewState: 'inbox', version: 1, flags: [],
+            thumbnailUrl: null, trashedAt: null,
+          };
+          docs.set(id, { rec, art: -1, excerpt: '', pages: [''] });
+          return id;
+        });
+        docsChanged(ids);
+        emit({ type: 'jobProgress', batchId: req.idempotencyKey, stage: 'import', done: ids.length, total: ids.length, failed: 0 });
+        return { batchId: rid('b'), documentIds: ids, duplicates: [], skipped: [] };
+      });
+    },
+
+    async saveFolder(input) {
+      if (input.parentId && input.id && folderAndDescendants(input.id).has(input.parentId)) throw fail('invalid', 'folder cycle');
+      if (input.parentId && !cat.folders.some((f) => f.id === input.parentId)) throw fail('invalid', 'unknown parent folder');
+      return save(cat.folders, input, 'f', (id, prev) => ({ id, name: input.name.trim(), parentId: input.parentId ?? null, documentCount: prev?.documentCount ?? 0 }));
+    },
+
+    async saveCategory(input) {
+      return save(cat.categories, input, 'c', (id, prev) => ({ id, name: input.name.trim(), color: input.color ?? prev?.color ?? null, documentCount: 0 }));
+    },
+
+    async saveTag(input) {
+      return save(cat.tags, input, 't', (id) => ({ id, name: input.name.trim(), documentCount: 0 }));
+    },
+
+    async savePerson(input) {
+      return save(cat.people, input, 'p', (id) => ({ id, name: input.name.trim(), note: input.note ?? null, aliases: input.aliases, documentCount: 0 }));
+    },
+
+    async saveSavedView(input) {
+      return save(cat.savedViews, input, 'v', (id) => ({ id, name: input.name.trim(), filters: clone(input.filters), broken: false }));
+    },
+
+    async deleteEntity(req) {
+      return once(req.mutationId, () => {
+        const { kind, id, replaceWith = null } = req;
+        const listOf: { id: string }[] = { folder: cat.folders, category: cat.categories, tag: cat.tags, person: cat.people, savedView: cat.savedViews }[kind];
+        if (!listOf.some((x) => x.id === id)) throw fail('notFound', `${kind} ${id}`);
+        if (replaceWith && !listOf.some((x) => x.id === replaceWith)) throw fail('invalid', `unknown ${kind} ${replaceWith}`);
+        const touches = (r: DocumentRecord) =>
+          (kind === 'folder' && r.folderId === id) || (kind === 'category' && r.categoryId === id) ||
+          (kind === 'tag' && r.tagIds.includes(id)) || (kind === 'person' && r.people.some((p) => p.personId === id));
+        const affected = all().filter((m) => touches(m.rec)).map((m) => m.rec.id);
+        if (req.dryRun) return receipt(affected, null);
+
+        const undoId = record(affected, { catalog: true });
+        for (const docId of affected) {
+          const r = get(docId).rec;
+          if (kind === 'folder') r.folderId = replaceWith ?? cat.folders.find((f) => f.id === id)!.parentId;
+          if (kind === 'category') r.categoryId = replaceWith;
+          if (kind === 'tag') r.tagIds = [...new Set(r.tagIds.map((t) => (t === id ? replaceWith : t)).filter((t): t is string => !!t))];
+          if (kind === 'person') {
+            const links = r.people.flatMap((p) => (p.personId !== id ? [p] : replaceWith ? [{ ...p, personId: replaceWith }] : []));
+            r.people = links.filter((p, i) => links.findIndex((q) => q.personId === p.personId && q.role === p.role) === i);
+          }
+          r.version++;
+        }
+        if (kind === 'folder') {
+          const parent = cat.folders.find((f) => f.id === id)!.parentId;
+          cat.folders.forEach((f) => { if (f.parentId === id) f.parentId = replaceWith ?? parent; });
+        }
+        const key = ({ folder: 'folderIds', category: 'categoryIds', tag: 'tagIds', person: 'personIds' } as const)[kind as Exclude<typeof kind, 'savedView'>];
+        if (key) {
+          for (const v of cat.savedViews) {
+            if (!v.filters[key].includes(id)) continue;
+            if (replaceWith) v.filters[key] = v.filters[key].map((x) => (x === id ? replaceWith : x));
+            else v.broken = true; // never broaden a view's results
+          }
+        }
+        listOf.splice(listOf.findIndex((x) => x.id === id), 1);
+        catalogChanged();
+        if (affected.length) docsChanged(affected);
+        return receipt(affected, undoId);
+      });
+    },
+
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}

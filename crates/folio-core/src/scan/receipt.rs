@@ -674,7 +674,8 @@ fn normalize_amount(s: &str) -> String {
 }
 
 fn sum_items(items: &[ReceiptItem]) -> String {
-    let sum: f64 = items.iter().filter_map(|i| i.price.replace(',', ".").parse::<f64>().ok()).sum();
+    // fold from +0.0: `Sum for f64` starts at -0.0, which printed an empty receipt's total as "-0.00".
+    let sum = items.iter().filter_map(|i| i.price.replace(',', ".").parse::<f64>().ok()).fold(0.0, |a, b| a + b);
     format!("{sum:.2}")
 }
 
@@ -759,6 +760,12 @@ mod tests {
         assert_eq!(r.tax.as_deref(), Some("1.22"));
         assert_eq!(r.total, "122.90");
         assert_eq!(r.payment_method.as_deref(), Some("KREDİ KARTI"));
+    }
+
+    #[test]
+    fn a_receipt_without_items_totals_zero_not_negative_zero() {
+        assert_eq!(sum_items(&[]), "0.00");
+        assert_eq!(parse_locally("KONUT\nKIRA SOZLESMESI\n", "").total, "0.00");
     }
 
     #[test]

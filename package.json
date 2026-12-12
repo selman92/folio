@@ -9,6 +9,7 @@
     "check": "pnpm --filter @folio/desktop check && cargo test --workspace",
     "build:app": "pnpm --filter @folio/desktop build && cargo build -p folio-core --bins && cargo build -p folio-desktop --features custom-protocol",
     "test:host": "cargo build -p folio-core --bins && cargo test -p folio-desktop",
+    "package:win": "node scripts/package-win.mjs",
     "test:e2e": "cargo test -p folio-core --test e2e_demo --test e2e_known_answers --test e2e_cross_track -- --nocapture"
   }
 }

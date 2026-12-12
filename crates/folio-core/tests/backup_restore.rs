@@ -540,3 +540,42 @@ fn restore_resets_machine_local_and_consent_state() {
     folio_core::suggest::generate(&lib, &docs[0]).unwrap();
     assert!(!marker.exists(), "the restored CLI command never ran");
 }
+
+#[test]
+fn status_reports_an_unplugged_destination_and_crashed_partials_go() {
+    let _s = serial();
+    let (src, dest) = (Temp::new("folio-h-src"), Temp::new("folio-h-dest"));
+    let lib = Library::open(&src.0).unwrap();
+    import(&lib, &[&fixtures().join("notes.txt")]);
+    assert!(!backup_status(&lib).unwrap().destination_available, "no destination yet");
+    let made = backup(&lib, &dest.0).unwrap();
+    assert!(backup_status(&lib).unwrap().destination_available);
+
+    // What a crash in the middle of a backup leaves, an hour or more ago, and just now.
+    let leftover = |name: &str, age_secs: u64| {
+        let p = dest.0.join(name);
+        fs::write(&p, b"half an archive").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs);
+        fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
+        p
+    };
+    let crashed = leftover("folio-backup-20261201-101500.tar.age.partial", 2 * 3600);
+    let running = leftover("folio-backup-20261212-101500.tar.age.partial", 5);
+    let unrelated = leftover("notes.partial", 2 * 3600);
+    folio_core::backup::remove_partials(&lib).unwrap();
+    assert!(!crashed.exists(), "an abandoned partial archive is removed at startup");
+    assert!(running.exists(), "one still being written may belong to another backup");
+    assert!(unrelated.exists() && Path::new(&made.path).exists(), "nothing else is touched");
+    // The next backup into a folder cleans it too (covers a crash in the first backup there).
+    let crashed = leftover("folio-backup-20261201-111500.tar.age.partial", 2 * 3600);
+    backup(&lib, &dest.0).unwrap();
+    assert!(!crashed.exists());
+
+    // Unplugged: still named, reported unavailable.
+    let moved = dest.0.with_extension("unplugged");
+    fs::rename(&dest.0, &moved).unwrap();
+    let status = backup_status(&lib).unwrap();
+    assert_eq!(status.destination.as_deref(), Some(dest.0.display().to_string().as_str()));
+    assert!(!status.destination_available);
+    fs::rename(&moved, &dest.0).unwrap();
+}

@@ -2,6 +2,11 @@
 
 export type BackupStatus = { lastVerifiedAt: number | null, destination: string | null, 
 /**
+ * The destination folder is reachable now (false when there is none, or its drive
+ * is unplugged).
+ */
+destinationAvailable: boolean, 
+/**
  * No verified backup, or the last one is too old.
  */
 stale: boolean, };

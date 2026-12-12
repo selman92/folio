@@ -34,6 +34,8 @@ const CATALOG: &str = "folio.db";
 const MAX_MANIFEST_BYTES: u64 = 256 << 20;
 /// No verified backup within this long reports `stale`.
 const STALE_AFTER_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// A `.partial` archive untouched this long is left from a crash, not a backup in progress.
+const PARTIAL_ABANDONED: Duration = Duration::from_secs(60 * 60);
 /// Tables whose row counts must survive backup and restore unchanged.
 const COUNTED: &[&str] = &[
     "document", "revision", "blob", "folder", "category", "tag", "person", "alias", "document_tag",
@@ -87,6 +89,7 @@ pub fn backup_now(lib: &Library, req: BackupRequest) -> Result<BackupReceipt, Fo
         return Err(FolioError::NotFound(format!("backup destination {destination_dir} is not available")));
     }
 
+    remove_abandoned_partials(&dest);
     let created_at = now_ms();
     let target = free_archive_name(&dest, created_at);
     let partial = RemoveOnDrop(Some(with_suffix(&target, ".partial")));
@@ -146,7 +149,34 @@ pub fn backup_status(lib: &Library) -> Result<BackupStatus, FolioError> {
     })?;
     let stale = last.as_ref().is_none_or(|(at, _)| now_ms() - at > STALE_AFTER_MS);
     let (last_verified_at, destination) = last.unzip();
-    Ok(BackupStatus { last_verified_at, destination, stale })
+    let destination_available = destination.as_deref().is_some_and(|d| Path::new(d).is_dir());
+    Ok(BackupStatus { last_verified_at, destination, destination_available, stale })
+}
+
+/// At startup: removes `.partial` archives a crashed backup left in any destination this
+/// library has backed up to. Best effort; an unreachable destination is skipped. (A crash
+/// during the first backup to a folder is cleaned by the next backup there.)
+pub fn remove_partials(lib: &Library) -> Result<(), FolioError> {
+    let dests: Vec<String> = lib.read(|c| {
+        let mut q = c.prepare("SELECT DISTINCT destination FROM backup_run WHERE library_id = ?1")?;
+        Ok(q.query_map([lib.id()], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    })?;
+    for d in dests {
+        remove_abandoned_partials(Path::new(&d));
+    }
+    Ok(())
+}
+
+/// Deletes `folio-backup-*.partial` files in `dir` untouched for `PARTIAL_ABANDONED`; a newer
+/// one may be another process's backup in progress.
+fn remove_abandoned_partials(dir: &Path) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let abandoned = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > PARTIAL_ABANDONED));
+        if name.starts_with("folio-backup-") && name.ends_with(".partial") && abandoned {
+            let _ = fs::remove_file(e.path());
+        }
+    }
 }
 
 /// `restoreBackup`: restores into the empty `target_dir`, validates schema and hashes and

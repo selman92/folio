@@ -471,7 +471,7 @@ export function createMockClient(): DocumentClient {
   let libraryDir = 'C:\\Users\\you\\AppData\\Roaming\\app.folio.desktop\\library';
   let failures: JobFailure[] = [];
   let watch: WatchFolderStatus | null = null;
-  let backup: BackupStatus = { lastVerifiedAt: null, destination: null, stale: true };
+  let backup: BackupStatus = { lastVerifiedAt: null, destination: null, destinationAvailable: false, stale: true };
   let settings: Settings = {
     ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [] },
     hideThumbnails: false,
@@ -777,7 +777,7 @@ export function createMockClient(): DocumentClient {
       if (!req.destinationDir.trim()) throw fail('invalid', 'choose a destination folder');
       if (req.passphrase.length < 8) throw fail('invalid', 'use a passphrase of at least 8 characters');
       const live = active();
-      backup = { lastVerifiedAt: Date.now(), destination: req.destinationDir, stale: false };
+      backup = { lastVerifiedAt: Date.now(), destination: req.destinationDir, destinationAvailable: true, stale: false };
       const stamp = new Date().toISOString().slice(0, 10);
       return {
         path: `${req.destinationDir}\\folio-backup-${stamp}.folio`,

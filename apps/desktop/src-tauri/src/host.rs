@@ -313,6 +313,11 @@ impl Host {
         }
         let host = Arc::clone(self);
         threads.push(spawn("folio-watch", move || host.watch_loop()));
+        // Off the startup path: an unplugged network destination can take a while to fail.
+        let host = Arc::clone(self);
+        threads.push(spawn("folio-partials", move || {
+            let _ = folio_core::backup::remove_partials(&host.lib());
+        }));
     }
 
     /// Runs jobs until stopped, backing off while idle or paused (`claim` hands out nothing
@@ -464,7 +469,6 @@ pub fn clear_open_copies() {
     walk(&open_copies_dir());
 }
 
-/// The last path component of `name`, with characters Windows forbids replaced.
 /// The copy's name for the shell to open: the original name, but with an extension that
 /// matches the sniffed bytes. The stored name is untrusted (a restored catalog can say
 /// `invoice.pdf.bat`), and the extension decides which program the shell starts.
@@ -496,6 +500,7 @@ fn open_name(name: &str, media_type: &str) -> String {
     format!("{}{stem}.{}", if reserved { "_" } else { "" }, allowed[0])
 }
 
+/// The last path component of `name`, with characters Windows forbids replaced.
 fn safe_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String =
@@ -736,5 +741,14 @@ mod tests {
         assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&file).unwrap());
         assert_eq!(safe_filename("..\\a:b?.pdf"), "a_b_.pdf");
         assert_eq!(safe_filename("con. "), "con");
+        // The shell picks the program by extension: it must match the sniffed bytes.
+        assert_eq!(open_name("invoice.pdf.bat", "text/plain"), "invoice.pdf.txt");
+        assert_eq!(open_name("evil.lnk", "application/pdf"), "evil.pdf");
+        assert_eq!(open_name("scan.PDF", "application/pdf"), "scan.PDF");
+        assert_eq!(open_name("README", "text/plain"), "README.txt");
+        assert_eq!(open_name("NUL.exe", "application/octet-stream"), "_NUL.bin");
+        // Startup removes copies left by an earlier run.
+        clear_open_copies();
+        assert!(!copy.exists() && !copy.parent().unwrap().exists());
     }
 }

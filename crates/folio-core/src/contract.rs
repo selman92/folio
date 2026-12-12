@@ -744,6 +744,9 @@ contract! {
     pub struct BackupStatus {
         pub last_verified_at: Option<i64>,
         pub destination: Option<String>,
+        /// The destination folder is reachable now (false when there is none, or its drive
+        /// is unplugged).
+        pub destination_available: bool,
         /// No verified backup, or the last one is too old.
         pub stale: bool,
     }

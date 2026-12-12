@@ -119,13 +119,19 @@ fn count_of<T>(items: &[T], id: &str, f: impl Fn(&T) -> (&str, u32)) -> u32 {
     items.iter().map(f).find(|(i, _)| *i == id).map(|(_, n)| n).unwrap()
 }
 
+/// Documents the real search returns in the Library scope (trashed ones stay indexed for the
+/// Trash scope, so the raw index is not the thing to assert on).
 fn fts_hits(lib: &Library, query: &str) -> Vec<String> {
-    lib.read(|c| {
-        Ok(c.prepare("SELECT document_id FROM document_fts WHERE document_fts MATCH ?1")?
-            .query_map([query], |r| r.get(0))?
-            .collect::<Result<_, _>>()?)
-    })
-    .unwrap()
+    let req = SearchRequest {
+        request_id: "t".into(),
+        text: query.into(),
+        scope: Scope::Library,
+        filters: Filters::default(),
+        sort: SortOrder::Relevance,
+        cursor: None,
+        limit: 50,
+    };
+    folio_core::search::search(lib, req).unwrap().hits.into_iter().map(|h| h.document.id).collect()
 }
 
 // 1 -----------------------------------------------------------------------------------
@@ -168,7 +174,7 @@ fn shared_lease_is_one_record_under_two_people() {
     assert_eq!(s.trash_count, 0);
     assert_eq!(doc(lib, &lease).people.len(), 3);
     // The metadata index sees folder, category, tags and people.
-    assert_eq!(fts_hits(lib, "apartment AND contract AND rent AND signed AND selman AND ada"), vec![lease]);
+    assert_eq!(fts_hits(lib, "apartment contract rent signed selman ada"), vec![lease]);
 }
 
 // 2 -----------------------------------------------------------------------------------

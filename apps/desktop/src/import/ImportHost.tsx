@@ -1,33 +1,241 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../app/state';
-import { useClient } from '../client';
+import { queryKeys, useClient, useSidebar, type JobFailure, type JobProgress, type JobStage } from '../client';
+import { Button, Icon, IconButton } from '../ui';
+import { bindClient, errorText, previewDropped, toast, useImport } from './actions';
+import { ChooseDialog, PreviewDialog } from './ImportDialog';
+import { PasswordDialog } from './PasswordDialog';
+import { ScanDialog } from './ScanDialog';
 import './import.css';
 
 /**
- * Import surfaces outside the library view: the window-wide drop target, and (track J) the
- * progress row with pause and cancel, and the failure list.
- * ponytail: placeholder; drops only announce themselves until track J previews and imports them.
+ * Import surfaces outside the library view: the window-wide drop target, the open import or
+ * recovery dialog, and the progress row with pause, cancel and the failure list.
  */
 export function ImportHost() {
   const client = useClient();
+  const flow = useImport((s) => s.flow);
   const [dragging, setDragging] = useState(false);
 
+  useEffect(() => bindClient(client), [client]);
   useEffect(
     () =>
       client.onFileDrop((e) => {
         setDragging(e.type === 'enter');
-        if (e.type === 'drop') {
-          const n = e.paths.length;
-          useApp.getState().showToast(`${n} ${n === 1 ? 'item' : 'items'} dropped. Importing arrives in the next build.`);
-        }
+        if (e.type === 'drop') previewDropped(e.paths);
       }),
     [client],
   );
 
-  if (!dragging) return null;
   return (
-    <div className="imp-drop" aria-hidden="true">
-      <p className="imp-drop-text">Drop to add to your library</p>
-    </div>
+    <>
+      <Progress />
+      {flow?.step === 'choose' && <ChooseDialog key={flow.id} flow={flow} />}
+      {flow?.step === 'preview' && <PreviewDialog key={flow.id} flow={flow} />}
+      {flow?.step === 'scan' && <ScanDialog key={flow.id} flow={flow} />}
+      {flow?.step === 'password' && <PasswordDialog key={flow.id} flow={flow} />}
+      {dragging && (
+        <div className="imp-drop" aria-hidden="true">
+          <div className="imp-drop-card">
+            <Icon name="plus" size={22} />
+            <p className="imp-drop-text">Drop to add to your library</p>
+            <p className="imp-drop-sub">Files and folders are copied. Your originals stay where they are.</p>
+          </div>
+        </div>
+      )}
+    </>
   );
+}
+
+const STAGE: Record<JobStage, [doing: string, failed: string]> = {
+  import: ['Importing', 'Could not import the file'],
+  extract: ['Reading text', 'Could not read the text'],
+  ocr: ['Recognizing text', 'Text recognition failed'],
+  thumbnail: ['Drawing previews', 'Could not draw the preview'],
+  index: ['Indexing', 'Could not add it to search'],
+  suggest: ['Preparing suggestions', 'Could not prepare suggestions'],
+};
+
+const needs = (n: number) => `${n} ${n === 1 ? 'item needs' : 'items need'} attention`;
+
+/**
+ * One row docked over the sidebar's status footer, so it never covers documents. It appears only
+ * while there is work, failures or no space, and expands upward into details.
+ */
+function Progress() {
+  const client = useClient();
+  const status = useSidebar().data?.status;
+  // Pushed by core events (see ClientProvider); never fetched.
+  const { data: job } = useQuery<JobProgress | null>({ queryKey: queryKeys.jobProgress, queryFn: () => null, enabled: false });
+  const lastBatch = useImport((s) => s.batchId);
+  const [open, setOpen] = useState(false);
+  const section = useRef<HTMLElement>(null);
+
+  const failed = status?.failedJobs ?? 0;
+  const pending = status?.pendingJobs ?? 0;
+  const running = !!job && job.done + job.failed < job.total;
+  const working = running || pending > 0;
+  const paused = !!status?.processingPaused;
+  const noSpace = !!status?.lowDiskSpace;
+  const visible = working || failed > 0 || noSpace;
+  const batchId = (running && job?.batchId) || lastBatch;
+
+  const phase = noSpace ? 'space' : working ? (paused ? 'paused' : 'working') : failed ? 'failed' : 'idle';
+  const announcement = useAnnouncement(phase, failed);
+
+  const failures = useQuery({
+    queryKey: ['jobFailures', failed],
+    queryFn: () => client.listFailures(),
+    enabled: open && failed > 0,
+  });
+
+  useEffect(() => {
+    if (!visible) setOpen(false);
+  }, [visible]);
+
+  const run = (what: string, action: () => Promise<unknown>) => action().catch((e) => toast(errorText(what, e)));
+  const setPaused = (p: boolean) => run(p ? 'Could not pause' : 'Could not resume', () => client.setProcessingPaused(p));
+  const cancel = () =>
+    run('Could not cancel', async () => {
+      await client.cancelImport(batchId!);
+      toast('Cancelled the files not yet imported. Documents already added stay in your library.');
+    });
+  const retry = (ids?: string[]) =>
+    run('Could not retry', async () => {
+      const n = await client.retryFailed({ documentIds: ids });
+      toast(n ? `Trying ${n === 1 ? 'it' : `${n} items`} again` : 'Nothing was waiting to be retried');
+      void failures.refetch();
+    });
+
+  let title = needs(failed);
+  let count = '';
+  if (noSpace) title = 'Out of space · imports paused';
+  else if (working) {
+    title = paused ? 'Paused' : running ? STAGE[job!.stage][0] : 'Processing';
+    count = running ? `${job!.done} of ${job!.total}` : `${pending} left`;
+  }
+
+  return (
+    <>
+      <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
+      {visible && (
+        <section
+          ref={section}
+          className="imp-progress"
+          aria-label="Import progress"
+          data-open={open || undefined}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && open) {
+              e.stopPropagation();
+              setOpen(false);
+              section.current?.querySelector<HTMLElement>('.imp-toggle')?.focus();
+            }
+          }}
+        >
+          {open && (
+            <div className="imp-panel" id="imp-panel">
+              {noSpace && (
+                <div className="imp-panel-block">
+                  <p>The library drive is almost full, so imports are paused. Free up space there; Folio resumes when there is room.</p>
+                  <Button icon="folder" onClick={() => void run('Could not open the folder', () => client.revealLibraryFolder())}>
+                    Show library folder
+                  </Button>
+                </div>
+              )}
+              {working && batchId && (
+                <div className="imp-panel-block">
+                  <p>Cancel stops only files not yet imported. Documents already added stay, and their text keeps being read.</p>
+                  <Button onClick={() => void cancel()}>Cancel remaining</Button>
+                </div>
+              )}
+              {failed > 0 && (
+                <div className="imp-panel-block">
+                  <div className="flex">
+                    <p className="imp-panel-title grow">{needs(failed)}</p>
+                    {failed > 1 && <Button icon="refresh" onClick={() => void retry()}>Retry all</Button>}
+                  </div>
+                  {failures.isPending && <p className="subtle">Loading…</p>}
+                  {failures.isError && <p className="imp-error">{errorText('Could not load the list', failures.error)}</p>}
+                  <ul className="imp-failures">
+                    {failures.data?.map((f) => <Failure key={`${f.documentId}-${f.stage}-${f.page}`} failure={f} onRetry={() => void retry([f.documentId])} />)}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="imp-row">
+            <span className={`imp-dot is-${phase}`} aria-hidden="true" />
+            <div className="grow">
+              <p className="imp-row-title trunc">{title}</p>
+              {count && (
+                <p className="imp-row-sub trunc">
+                  <span className="mono">{count}</span>
+                  {failed > 0 && <span className="imp-warn"> · {failed} failed</span>}
+                </p>
+              )}
+              {working && !noSpace && (
+                <progress className="imp-bar" aria-label="Progress" max={running ? job!.total : undefined} value={running ? job!.done : undefined} />
+              )}
+            </div>
+            {working && !noSpace && (
+              <IconButton
+                icon={paused ? 'play' : 'pause'}
+                label={paused ? 'Resume processing' : 'Pause processing'}
+                size={14}
+                onClick={() => void setPaused(!paused)}
+              />
+            )}
+            <IconButton
+              icon="left"
+              className="imp-toggle"
+              label={open ? 'Hide details' : 'Show details'}
+              size={14}
+              aria-expanded={open}
+              aria-controls={open ? 'imp-panel' : undefined}
+              onClick={() => setOpen(!open)}
+            />
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Failure({ failure: f, onRetry }: { failure: JobFailure; onRetry: () => void }) {
+  const what = `${STAGE[f.stage][1]}${f.page ? ` on page ${f.page}` : ''}`;
+  return (
+    <li className="imp-failure">
+      <div className="grow">
+        <p className="imp-failure-title trunc" title={f.title}>{f.title}</p>
+        <p className="imp-failure-what">{what}</p>
+        <p className="imp-failure-msg trunc" title={f.message}>
+          {f.message}
+          {f.attempts > 1 && ` · ${f.attempts} attempts`}
+        </p>
+      </div>
+      <Button onClick={onRetry} aria-label={`Retry ${f.title}`}>Retry</Button>
+      <Button onClick={() => useApp.getState().open(f.documentId, f.page ?? 1)} aria-label={`Open ${f.title}`}>Open</Button>
+    </li>
+  );
+}
+
+/** Speaks phase changes only (started, paused, finished, failures), never each count. */
+function useAnnouncement(phase: string, failed: number): string {
+  const [text, setText] = useState('');
+  const last = useRef('idle');
+  useEffect(() => {
+    const from = last.current;
+    last.current = phase;
+    if (phase === from && phase !== 'failed') return;
+    const say: Record<string, string> = {
+      working: from === 'paused' ? 'Processing resumed' : 'Importing in the background. The library stays usable.',
+      paused: 'Processing paused',
+      space: 'Out of space. Imports paused.',
+      failed: from === 'working' || from === 'paused' ? `Processing finished. ${needs(failed)}.` : `${needs(failed)}.`,
+      idle: 'Processing finished',
+    };
+    setText(say[phase]);
+  }, [phase, failed]);
+  return text;
 }

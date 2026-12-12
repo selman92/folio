@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, type DocumentClient } from '../client';
+import { useImport } from '../import/actions';
 import { Reader } from './Reader';
 import { nextZoom, useReader } from './readerState';
 
@@ -83,7 +84,7 @@ describe('Reader', () => {
     expect(await screen.findByRole('group', { name: 'Waiting for password' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Text still indexing' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Enter password' }));
-    expect(useApp.getState().toast?.message).toMatch(/not connected yet/);
+    expect(useImport.getState().flow).toMatchObject({ step: 'password' });
   });
 
   it('finds within the document with Ctrl+F and jumps to the matching page', async () => {

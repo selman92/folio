@@ -57,9 +57,10 @@ export function LibraryView() {
   useEffect(() => setSelection([]), [filters, text, setSelection]);
 
   // Split always shows a document from the view: the first one (the best hit while searching)
-  // whenever the open one is not in it.
+  // whenever the open one is not in it. Not while a refetch runs: a cached view may predate a
+  // document just created and opened (scan, receipt), which the refetch brings in.
   const settled = searching ? search.settled : list.isSuccess && !list.isPlaceholderData;
-  const fallback = settled && !ids.includes(selectedId ?? '') ? (hits?.[0] ?? { document: docs[0], page: 1 }) : undefined;
+  const fallback = settled && !page.isFetching && !ids.includes(selectedId ?? '') ? (hits?.[0] ?? { document: docs[0], page: 1 }) : undefined;
   // Selects without opening: at narrow widths that would pop the overlay unasked.
   useEffect(() => {
     if (layout === 'split' && fallback?.document) useApp.setState({ selectedId: fallback.document.id, page: fallback.page ?? 1 });

@@ -91,6 +91,25 @@ describe('app frame', () => {
   });
 });
 
+describe('selection', () => {
+  it('keeps a just-added document open when its view was cached without it (scan, receipt)', async () => {
+    const client = createMockClient();
+    renderApp(client);
+    await within(await documents()).findByText('Apartment lease'); // the Library list is now cached
+    act(() => useApp.getState().setScope({ kind: 'inbox' }));
+    await documents();
+    const r = await client.importScan({ paths: ['C:\\a.jpg'], idempotencyKey: 'k-new' });
+    const id = r.documentIds[0];
+    act(() => {
+      useApp.getState().setScope({ kind: 'library' });
+      useApp.getState().open(id);
+    });
+    await within(await documents()).findByRole('button', { name: /^Scan / });
+    await sleep(50);
+    expect(useApp.getState().selectedId).toBe(id);
+  });
+});
+
 describe('search', () => {
   it('never lets a slow, superseded response replace newer results', async () => {
     const mock = createMockClient();

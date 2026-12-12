@@ -226,15 +226,14 @@ fn export_hostile_titles_manifest_and_conflicts() {
     assert_eq!(l["folder"], serde_json::json!(["Home", "Apartment"]));
     assert_eq!(l["category"], "Contract");
     assert_eq!(l["tags"], serde_json::json!(["Rent", "Signed"]));
-    // People added in one change are stored in link-key order, not argument order.
-    let mut people: Vec<(String, String)> = l["people"]
+    // People keep the order they were added in.
+    let people: Vec<(String, String)> = l["people"]
         .as_array()
         .unwrap()
         .iter()
         .map(|p| (p["name"].as_str().unwrap().into(), p["role"].as_str().unwrap().into()))
         .collect();
-    people.sort();
-    assert_eq!(people, [("Ada".into(), "Tenant".into()), ("Selman".into(), "Tenant".into())]);
+    assert_eq!(people, [("Selman".into(), "Tenant".into()), ("Ada".into(), "Tenant".into())]);
     assert_eq!(l["date"]["value"], "2026-03-01");
     assert_eq!(l["corrections"][0]["replacement"], "deposit");
     assert_eq!(l["corrections"][0]["page"], 2);
@@ -246,9 +245,7 @@ fn export_hostile_titles_manifest_and_conflicts() {
     let col = |name: &str| header.iter().position(|h| h == name).unwrap();
     let row = rows.iter().find(|r| r[col("file")] == "Home/Apartment/Apartment lease.pdf").unwrap();
     assert_eq!(row[col("tags")], "Rent; Signed");
-    let mut csv_people: Vec<&str> = row[col("people")].split("; ").collect();
-    csv_people.sort();
-    assert_eq!(csv_people, ["Ada (Tenant)", "Selman (Tenant)"]);
+    assert_eq!(row[col("people")], "Selman (Tenant); Ada (Tenant)");
     assert_eq!(row[col("folder")], "Home / Apartment");
     assert_eq!(row[col("category")], "Contract");
     assert_eq!(row[col("date")], "2026-03-01");

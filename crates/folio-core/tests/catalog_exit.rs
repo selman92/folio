@@ -173,6 +173,16 @@ fn shared_lease_is_one_record_under_two_people() {
     assert_eq!(s.inbox_count, 1);
     assert_eq!(s.trash_count, 0);
     assert_eq!(doc(lib, &lease).people.len(), 3);
+    // People come back in the order they were added, whatever their link keys sort to.
+    let other = seed_doc(lib, "Other");
+    let mut ids = [selman.clone(), ada.clone()];
+    ids.sort();
+    ids.reverse();
+    let added = update(lib, &other, vec![DocumentChange::AddPeople { people: ids.iter().map(|p| link(p, Some("Tenant"))).collect() }]);
+    let order: Vec<String> = doc(lib, &other).people.into_iter().map(|p| p.person_id).collect();
+    assert_eq!(order, ids);
+    undo(lib, &undo_id(&added)).unwrap();
+    assert!(doc(lib, &other).people.is_empty(), "undo unlinks both");
     // The metadata index sees folder, category, tags and people.
     assert_eq!(fts_hits(lib, "apartment contract rent signed selman ada"), vec![lease]);
 }

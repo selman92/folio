@@ -300,9 +300,25 @@ fn set_doc_value(tx: &Connection, lib: &str, doc: &str, key: &str, v: &Value) ->
 /// Sets `targets` on one document and records the fields that actually changed. Returns
 /// their previous values, or `None` when nothing changed. Targets must be validated.
 pub(super) fn change_doc(tx: &Connection, log: &mut Log, doc: &str, targets: &Fields) -> Result<Option<Fields>, FolioError> {
+    change_doc_ordered(tx, log, doc, targets, &[])
+}
+
+/// `change_doc` applying the keys in `order` first, in that order, so links made together
+/// are stored (and read back) in the order they were asked for. The log is the same.
+pub(super) fn change_doc_ordered(
+    tx: &Connection,
+    log: &mut Log,
+    doc: &str,
+    targets: &Fields,
+    order: &[String],
+) -> Result<Option<Fields>, FolioError> {
     let rec = load_one(tx, doc)?;
     let (mut old, mut new) = (Fields::new(), Fields::new());
-    for (k, v) in targets {
+    for k in order.iter().chain(targets.keys()) {
+        let Some(v) = targets.get(k) else { continue };
+        if new.contains_key(k) {
+            continue; // applied already
+        }
         let cur = doc_value(&rec, k)?;
         if &cur == v {
             continue;

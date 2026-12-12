@@ -25,7 +25,7 @@ use crate::db::{Library, enum_to_sql, load_documents, name_key, new_id, now_ms};
 use crate::error::FolioError;
 use crate::store;
 use log::{
-    Fields, Log, change_doc, create_entity, exists, fields, ids, load_one, missing_ref, read_entity, remove_entity,
+    Fields, Log, change_doc, change_doc_ordered, create_entity, exists, fields, ids, load_one, missing_ref, read_entity, remove_entity,
     run, update_entity,
 };
 
@@ -45,8 +45,8 @@ pub fn update_document(lib: &Library, req: UpdateDocumentRequest) -> Result<Upda
             log.keep = false;
             return Ok(UpdateOutcome::Conflict { current: load_one(tx, &req.document_id)? });
         }
-        let targets = targets(tx, &log.lib, &req.changes)?;
-        change_doc(tx, log, &req.document_id, &targets)?;
+        let (targets, order) = targets(tx, &log.lib, &req.changes)?;
+        change_doc_ordered(tx, log, &req.document_id, &targets, &order)?;
         log.finish(tx)?;
         Ok(UpdateOutcome::Updated { document: load_one(tx, &req.document_id)?, undo_id: log.group.clone() })
     })
@@ -55,10 +55,10 @@ pub fn update_document(lib: &Library, req: UpdateDocumentRequest) -> Result<Upda
 /// One undoable action across many documents.
 pub fn bulk_update(lib: &Library, req: BulkUpdateRequest) -> Result<ChangeReceipt, FolioError> {
     run(lib, request(&req.mutation_id, &req)?, |tx, log| {
-        let targets = targets(tx, &log.lib, &req.changes)?;
+        let (targets, order) = targets(tx, &log.lib, &req.changes)?;
         for id in req.document_ids.iter().collect::<BTreeSet<_>>() {
             doc_version(tx, &log.lib, id)?;
-            change_doc(tx, log, id, &targets)?;
+            change_doc_ordered(tx, log, id, &targets, &order)?;
         }
         log.finish(tx)?;
         Ok(log.receipt())
@@ -605,7 +605,8 @@ pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<
         if req.mark_reviewed {
             changes.push(DocumentChange::SetReviewState { review_state: ReviewState::Reviewed });
         }
-        let old = change_doc(tx, log, &doc, &targets(tx, &log.lib, &changes)?)?;
+        let (targets, order) = targets(tx, &log.lib, &changes)?;
+        let old = change_doc_ordered(tx, log, &doc, &targets, &order)?;
         update_entity(tx, log, "suggestion", id, &fields([("state", json!(new_state))]))?;
         let decision = json!({ "acceptedKeys": req.accepted_keys, "edits": req.edits, "markReviewed": req.mark_reviewed });
         tx.execute(
@@ -627,12 +628,14 @@ fn doc_version(tx: &Connection, lib: &str, id: &str) -> Result<u32, FolioError> 
         .ok_or_else(|| FolioError::NotFound(format!("document {id}")))
 }
 
-/// Validated document field targets for `changes`; later changes to the same field win.
-fn targets(tx: &Connection, lib: &str, changes: &[DocumentChange]) -> Result<Fields, FolioError> {
+/// Validated document field targets for `changes`, and the person link keys in request
+/// order; later changes to the same field win.
+fn targets(tx: &Connection, lib: &str, changes: &[DocumentChange]) -> Result<(Fields, Vec<String>), FolioError> {
     let need = |table: &str, id: &str| -> Result<(), FolioError> {
         if exists(tx, lib, table, id)? { Ok(()) } else { Err(FolioError::Invalid(format!("unknown {table} {id}"))) }
     };
     let mut t = Fields::new();
+    let mut order = Vec::new();
     for c in changes {
         match c {
             DocumentChange::SetTitle { title } => {
@@ -682,12 +685,14 @@ fn targets(tx: &Connection, lib: &str, changes: &[DocumentChange]) -> Result<Fie
                         need("person", &p.person_id)?;
                     }
                     let role = p.role.as_deref().unwrap_or("").trim();
-                    t.insert(format!("person/{}/{role}", p.person_id), json!(add));
+                    let key = format!("person/{}/{role}", p.person_id);
+                    order.push(key.clone());
+                    t.insert(key, json!(add));
                 }
             }
         }
     }
-    Ok(t)
+    Ok((t, order))
 }
 
 /// `(year, month, day)` of a real calendar date in `YYYY-MM-DD` form.

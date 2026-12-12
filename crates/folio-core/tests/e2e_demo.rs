@@ -22,8 +22,12 @@ fn assert_demo_holds(lib: &Library, doc: &str, people: &[String]) {
     assert_eq!(hit.document.id, doc, "the lease is the first hit");
     assert_eq!(hit.page, Some(2), "best page is page 2");
     assert_eq!(hit.document.original_filename, "lease_scanned.pdf");
-    let linked: Vec<&str> = hit.document.people.iter().map(|p| p.person_id.as_str()).collect();
-    assert_eq!(linked, people.iter().map(String::as_str).collect::<Vec<_>>());
+    // Links come back in link-key order, not the order they were added.
+    let mut linked: Vec<&str> = hit.document.people.iter().map(|p| p.person_id.as_str()).collect();
+    let mut expected: Vec<&str> = people.iter().map(String::as_str).collect();
+    linked.sort();
+    expected.sort();
+    assert_eq!(linked, expected);
     assert!(hit.document.people.iter().all(|p| p.role.as_deref() == Some("Tenant")));
 
     let view = extract::get_page(

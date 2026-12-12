@@ -34,7 +34,7 @@ fn validate(s: &Settings) -> Result<(), FolioError> {
     if s.ocr_languages.is_empty() {
         return Err(FolioError::Invalid("choose at least one OCR language".into()));
     }
-    // Codes reach the OCR engine's command line: Tesseract names only (`eng`, `chi_sim`).
+    // Codes are passed to the OCR engine: short language names only (`eng`, `chi_sim`).
     if let Some(bad) = s
         .ocr_languages
         .iter()

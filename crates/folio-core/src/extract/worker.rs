@@ -4,12 +4,12 @@
 
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::process::ExitCode;
 
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use pdfium_render::prelude::*;
 
+use super::ocr::Ocr;
 use super::{Fail, Kind, MAX_PAGES, MAX_TEXT_INPUT_BYTES, MAX_WORDS, Msg, PageOut, Request, Word, page_size_ok};
 
 const MAX_REQUEST_BYTES: u64 = 64 << 10;
@@ -19,8 +19,6 @@ const MAX_IMAGE_BYTES: u64 = 256 << 20;
 const OCR_DPI: f32 = 300.0;
 const MAX_OCR_PIXELS: f32 = 40e6;
 const MAX_CHARS: usize = 500_000;
-const MAX_TSV_BYTES: u64 = 32 << 20;
-const TESSERACT_TIMEOUT: Duration = Duration::from_secs(100);
 /// Native text this short or this noisy sends the page to OCR.
 const MIN_NATIVE_CHARS: usize = 16;
 
@@ -73,8 +71,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                 return send(fail(Fail::PreviewUnavailable, "image dimensions out of range"));
             }
             send(Msg::Doc { sizes: vec![[w, h]] })?;
-            let mut langs = ocr_langs;
-            send(Msg::Page(ocr_page(1, &img, &mut langs, None)?))
+            send(Msg::Page(ocr_page(1, &img, &mut Ocr::new(ocr_langs))?))
         }
         Request::Extract { path, kind: Kind::Pdf, password, ocr_langs } => {
             let pdfium = bind_pdfium()?;
@@ -92,7 +89,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                 sizes.push([w, h]);
             }
             send(Msg::Doc { sizes })?;
-            let mut langs = ocr_langs;
+            let mut ocr = Ocr::new(ocr_langs);
             for (i, page) in pages.iter().enumerate() {
                 let n = i as u32 + 1;
                 let words = native_words(&page);
@@ -106,7 +103,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                         .render_with_config(&PdfRenderConfig::new().scale_page_by_factor(scale))
                         .and_then(|b| b.as_image())
                         .map_err(|e| format!("render for OCR: {e}"))?;
-                    ocr_page(n, &img, &mut langs, Some((scale * 72.0).round() as u32))?
+                    ocr_page(n, &img, &mut ocr)?
                 };
                 send(Msg::Page(out))?;
             }
@@ -317,125 +314,23 @@ fn decode_text(bytes: &[u8]) -> String {
 // OCR
 // ---------------------------------------------------------------------------
 
-/// OCRs one page image. The first call tries every candidate language and keeps the most
-/// confident, narrowing `langs` to it for later pages of the document.
-fn ocr_page(n: u32, img: &DynamicImage, langs: &mut Vec<String>, dpi: Option<u32>) -> R<PageOut> {
-    let Some(exe) = tesseract_exe() else {
-        return Ok(PageOut { n, ocr_missing: true, ..Default::default() });
-    };
-    let dir = TempDir::new()?;
-    let png = dir.0.join("page.png");
-    // Tesseract only ever reads this re-encoded greyscale PNG, never the original bytes.
-    img.to_luma8().save(&png).map_err(|e| e.to_string())?;
-    let mut best: Option<(f64, String, Vec<Word>)> = None;
-    for lang in langs.iter() {
-        let Some(words) = tesseract(&exe, &dir.0, &png, lang, dpi, img.width(), img.height())? else {
+/// OCRs one page image. Without a usable engine the page comes back marked `ocr_missing`
+/// (flagged by the host, text from earlier passes kept).
+fn ocr_page(n: u32, img: &DynamicImage, ocr: &mut Ocr) -> R<PageOut> {
+    let words = match ocr.recognize(img)? {
+        Ok(words) => words,
+        Err(why) => {
+            eprintln!("folio-worker: OCR unavailable: {why}");
             return Ok(PageOut { n, ocr_missing: true, ..Default::default() });
-        };
-        let confs: Vec<f64> = words.iter().filter_map(|w| w.c).collect();
-        let mean = if confs.is_empty() { 0.0 } else { confs.iter().sum::<f64>() / confs.len() as f64 };
-        if best.as_ref().is_none_or(|b| mean > b.0) {
-            best = Some((mean, lang.clone(), words));
         }
-    }
-    let (_, lang, words) = best.ok_or("no OCR language")?;
-    *langs = vec![lang.clone()];
-    Ok(PageOut { n, ocr: true, lang: Some(lang), words, ..Default::default() })
-}
-
-/// `FOLIO_TESSERACT` if set (exclusively), else `tesseract` on PATH, else the default
-/// Windows install.
-fn tesseract_exe() -> Option<PathBuf> {
-    let name = format!("tesseract{}", std::env::consts::EXE_SUFFIX);
-    if let Some(p) = std::env::var_os("FOLIO_TESSERACT") {
-        return Some(PathBuf::from(p)).filter(|p| p.is_file());
-    }
-    let on_path = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(&name)).find(|p| p.is_file()));
-    on_path.or_else(|| Some(PathBuf::from(r"C:\Program Files\Tesseract-OCR\tesseract.exe")).filter(|p| p.is_file()))
-}
-
-/// Runs Tesseract with TSV output; `None` when it cannot be started. Boxes become page
-/// fractions of the `w` x `h` image.
-fn tesseract(exe: &Path, dir: &Path, png: &Path, lang: &str, dpi: Option<u32>, w: u32, h: u32) -> R<Option<Vec<Word>>> {
-    if !lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return Err("bad OCR language".into());
-    }
-    let base = dir.join(format!("out-{lang}"));
-    let mut cmd = Command::new(exe);
-    cmd.arg(png).arg(&base).args(["-l", lang, "--psm", "3"]);
-    if let Some(dpi) = dpi {
-        cmd.args(["--dpi", &dpi.to_string()]);
-    }
-    cmd.arg("tsv").current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let Ok(status) = wait_with_timeout(cmd, TESSERACT_TIMEOUT) else {
-        return Ok(None);
     };
-    if !status?.success() {
-        return Err(format!("tesseract failed ({lang})"));
-    }
-    let mut tsv = String::new();
-    std::fs::File::open(base.with_extension("tsv"))
-        .and_then(|f| f.take(MAX_TSV_BYTES).read_to_string(&mut tsv))
-        .map_err(|e| e.to_string())?;
-    let (w, h) = (w as f64, h as f64);
-    let mut words = Vec::new();
-    let mut last_line = None;
-    for row in tsv.lines().skip(1) {
-        let f: Vec<&str> = row.splitn(12, '\t').collect();
-        if f.len() < 12 || f[0] != "5" || f[11].trim().is_empty() || words.len() >= MAX_WORDS {
-            continue;
-        }
-        let num = |i: usize| f[i].trim().parse::<f64>().ok();
-        let (Some(l), Some(t), Some(bw), Some(bh), Some(conf)) = (num(6), num(7), num(8), num(9), num(10)) else {
-            continue;
-        };
-        let line = (f[1], f[2], f[3], f[4]);
-        let nl = last_line.is_some_and(|prev| prev != line);
-        last_line = Some(line);
-        words.push(Word {
-            t: f[11].trim().to_owned(),
-            r: [l / w, t / h, bw / w, bh / h],
-            c: Some((conf / 100.0).clamp(0.0, 1.0)),
-            nl,
-        });
-    }
-    Ok(Some(words))
+    let words = words
+        .into_iter()
+        .take(MAX_WORDS)
+        .map(|w| Word { t: w.text, r: w.rect, c: Some(w.conf.clamp(0.0, 1.0)), nl: w.nl })
+        .collect();
+    Ok(PageOut { n, ocr: true, words, ..Default::default() })
 }
-
-/// Outer `Err`: could not start. Inner `Err`: killed after `timeout`.
-fn wait_with_timeout(mut cmd: Command, timeout: Duration) -> std::io::Result<R<ExitStatus>> {
-    let mut child = cmd.spawn()?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Ok(status));
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(Err("tesseract timed out".into()));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// A private scratch directory, removed on drop.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> R<Self> {
-        let dir = std::env::temp_dir().join(crate::db::new_id("folio-ocr"));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

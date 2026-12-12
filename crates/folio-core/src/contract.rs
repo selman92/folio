@@ -662,7 +662,8 @@ contract! {
         pub ai: AiSettings,
         /// Privacy: show format labels instead of document covers (presenting).
         pub hide_thumbnails: bool,
-        /// Tesseract language packs to try, e.g. `eng`, `tur`. At least one.
+        /// OCR languages, e.g. `eng`, `tur`. At least one. Only Apple Vision (macOS) uses them;
+        /// the Paddle Latin model reads every Latin-script language.
         pub ocr_languages: Vec<String>,
     }
 

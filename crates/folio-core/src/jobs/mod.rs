@@ -103,23 +103,33 @@ pub fn prioritize(lib: &Library, revision_id: &str, page: u32) -> Result<u32, Fo
 /// thread.
 ///
 /// After the job's outcome is recorded, announces its document with `DocumentsChanged` so
-/// flags, page count and thumbnail refresh.
+/// flags, page count, thumbnail and suggestion refresh, and the library status when the job
+/// failed or the queue ran dry, so the failure count stays current.
 // ponytail: one event per finished job; coalesce per document if a bulk import's refetches
 // ever cost the UI frames.
 pub fn run_next(lib: &Library) -> Result<bool, FolioError> {
-    let mut revision = None;
+    let mut claimed = None;
     let ran = run_next_with(lib, |lib, job| {
-        revision.clone_from(&job.revision_id);
+        claimed = Some((job.id, job.revision_id.clone()));
         dispatch(lib, job)
     })?;
-    if let Some(rev) = revision {
-        let (doc, seq): (Option<String>, i64) = lib.read(|c| {
-            let doc = c.query_row("SELECT document_id FROM revision WHERE id = ?1", [&rev], |r| r.get(0)).optional()?;
-            Ok((doc, c.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?))
-        })?;
-        if let Some(doc) = doc {
-            lib.emit(FolioEvent::DocumentsChanged { seq: seq as u64, document_ids: vec![doc] });
-        }
+    let Some((job_id, revision)) = claimed else { return Ok(ran) };
+    let (doc, seq, status_changed): (Option<String>, i64, bool) = lib.read(|c| {
+        let doc = c.query_row("SELECT document_id FROM revision WHERE id = ?1", [&revision], |r| r.get(0)).optional()?;
+        let seq = c.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
+        let changed = c.query_row(
+            "SELECT (SELECT state FROM job WHERE id = ?1) = 'failed'
+                    OR NOT EXISTS (SELECT 1 FROM job WHERE state IN ('queued', 'running'))",
+            [job_id],
+            |r| r.get(0),
+        )?;
+        Ok((doc, seq, changed))
+    })?;
+    if let Some(doc) = doc {
+        lib.emit(FolioEvent::DocumentsChanged { seq: seq as u64, document_ids: vec![doc] });
+    }
+    if status_changed {
+        lib.emit(FolioEvent::LibraryStatus(crate::store::library_status(lib)?));
     }
     Ok(ran)
 }
@@ -180,7 +190,7 @@ pub fn list_failures(lib: &Library) -> Result<Vec<JobFailure>, FolioError> {
 
 /// `retryFailed`: queues failed work again from attempt 0, for the listed documents or all,
 /// including re-running extraction for documents showing a recovery flag (e.g. after
-/// Tesseract was installed). Returns how many jobs were queued.
+/// the OCR models were installed). Returns how many jobs were queued.
 pub fn retry_failed(lib: &Library, req: RetryFailedRequest) -> Result<u32, FolioError> {
     let ids = req.document_ids.map(|ids| serde_json::to_string(&ids)).transpose()?;
     let now = now_ms();

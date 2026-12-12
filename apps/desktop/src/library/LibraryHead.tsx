@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import { useClient, useSidebar, type Filters, type Scope, type SortOrder } from '../client';
+import { openCatalogList } from '../manage/ManageHost';
 import { Button, Chip, OptionMenu, type MenuOption } from '../ui';
 import { saveCurrentView } from './actions';
 import { datePresets, filterChips } from './filters';
@@ -137,7 +138,7 @@ function FilterMenu({ filters, onChange }: { filters: Filters; onChange: (f: Fil
       multiple
       searchable
       placeholder="Category, tag, person, date…"
-      footer={
+      footer={(close) => (
         <>
           <label className="lib-range">
             From
@@ -147,8 +148,11 @@ function FilterMenu({ filters, onChange }: { filters: Filters; onChange: (f: Fil
             To
             <input type="date" value={filters.dateTo ?? ''} min={filters.dateFrom ?? undefined} onChange={(e) => onChange({ ...filters, dateTo: e.target.value || null })} />
           </label>
+          <button type="button" className="mng-filters-link" onClick={() => { close(); openCatalogList(); }}>
+            Manage tags and categories…
+          </button>
         </>
-      }
+      )}
     >
       <Button className={`lib-tool${active ? ' is-active' : ''}`} aria-label={active ? `Filters, ${active} active` : 'Filters'}>
         Filters{active > 0 && <span className="lib-tool-count mono">{active}</span>}

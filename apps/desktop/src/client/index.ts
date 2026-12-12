@@ -3,6 +3,7 @@ import { createMockClient } from './mockClient';
 import { createTauriClient } from './tauriClient';
 
 export * from './DocumentClient';
+export type * from './cliProvider';
 export * from './ClientProvider';
 export * from './queries';
 export type * from './generated';

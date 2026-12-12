@@ -224,9 +224,9 @@ export function TableRow(p: ItemProps) {
             </span>
           </span>
         </span>
-        <span>{doc.categoryId ? <Category doc={doc} catalog={catalog} /> : <span className="subtle">—</span>}</span>
+        <span className="lib-tcol-cat">{doc.categoryId ? <Category doc={doc} catalog={catalog} /> : <span className="subtle">—</span>}</span>
         <span className="lib-tcol-folder muted trunc">{folderLabel(doc, catalog)}</span>
-        <span>{avatars.length ? <AvatarStack people={avatars} /> : <span className="subtle">—</span>}</span>
+        <span className="lib-tcol-people">{avatars.length ? <AvatarStack people={avatars} /> : <span className="subtle">—</span>}</span>
         <span className="mono muted lib-tdate">{formatDocDate(doc.date, 'long')}</span>
         <span />
       </button>
@@ -240,9 +240,9 @@ export function TableHead() {
   return (
     <div className="lib-thead lib-tgrid" aria-hidden="true">
       <span>Document</span>
-      <span>Category</span>
+      <span className="lib-tcol-cat">Category</span>
       <span className="lib-tcol-folder">Folder</span>
-      <span>People</span>
+      <span className="lib-tcol-people">People</span>
       <span>Date</span>
       <span />
     </div>

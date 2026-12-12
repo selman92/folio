@@ -43,8 +43,7 @@ describe('Add files', () => {
     const batch = vi.spyOn(client, 'importBatch');
     act(() => useApp.setState({ scope: { kind: 'folder', id: 'f_home' } }));
 
-    act(() => requestImport('files'));
-    fireEvent.click(button(/A folder/));
+    act(() => requestImport('folder'));
     await screen.findByText('1 file is already in your library');
     expect(screen.getByText('1 hidden or system files')).toBeTruthy();
     expect(screen.getByText('1 too large')).toBeTruthy();
@@ -62,7 +61,6 @@ describe('Add files', () => {
     expect(useApp.getState().toast?.message).toMatch(/^Added 1 document\./);
 
     act(() => requestImport('files'));
-    fireEvent.click(button(/Files/));
     fireEvent.click(await screen.findByRole('button', { name: 'Add 1 document' }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(2));
     expect(batch.mock.calls[1][0]).toMatchObject({ onDuplicate: 'skip', keepSubfolders: false });
@@ -77,7 +75,6 @@ describe('Add files', () => {
       });
     });
     act(() => requestImport('files'));
-    fireEvent.click(button(/Files/));
     expect(await screen.findByText('Out of space')).toBeTruthy();
     expect(screen.getByText(/need 9.0 GB, but only 2.0 GB is free/)).toBeTruthy();
     expect((button('Add 1 document') as HTMLButtonElement).disabled).toBe(true);

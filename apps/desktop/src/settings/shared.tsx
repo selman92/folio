@@ -26,15 +26,14 @@ export function when(ms: number): string {
 }
 
 /**
- * The CLI provider stays on only with an acceptance given for this exact preset and command.
- * Every settings write passes through here, so no control can enable it any other way.
+ * `updateSettings` never turns the CLI provider on (only `enableCliProvider`, behind the host's
+ * confirmation, does) and never writes an acceptance: the stored one is kept while the provider
+ * stays on for the same preset and command, and cleared otherwise. Every settings write passes here.
  */
 export function secureAi(prev: Settings, next: Settings): Settings {
-  const a = next.ai;
-  const retargeted = a.cliPreset !== prev.ai.cliPreset || a.cliCommand !== prev.ai.cliCommand;
-  const fresh = a.disclosureAcceptedAt !== null && a.disclosureAcceptedAt !== prev.ai.disclosureAcceptedAt;
-  const keep = a.provider === 'cli' && a.disclosureAcceptedAt !== null && (fresh || !retargeted);
-  if (keep) return next;
+  const a = next.ai, p = prev.ai;
+  const keep = a.provider === 'cli' && p.provider === 'cli' && a.cliPreset === p.cliPreset && a.cliCommand === p.cliCommand;
+  if (keep) return { ...next, ai: { ...a, disclosureAcceptedAt: p.disclosureAcceptedAt } };
   return { ...next, ai: { ...a, provider: a.provider === 'cli' ? 'off' : a.provider, disclosureAcceptedAt: null } };
 }
 

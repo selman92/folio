@@ -41,11 +41,19 @@
 .set-radio:has(:checked) { border-color: var(--ink-3); background: var(--bg-rail); }
 .set-radio input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
 
-.set-input { width: 100%; height: 32px; padding: 0 10px; font-size: 12.5px; color: var(--ink); background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; }
+.set-input { width: 100%; height: 32px; padding: 0 10px; font-size: 12.5px; color: var(--ink); background: var(--bg-input); border: 1px solid var(--line-field); border-radius: 8px; }
 .set-input:focus { border-color: var(--ink-3); }
 .set-input[aria-invalid="true"] { border-color: var(--accent); }
 
 .set-pathrow { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+
+/* Narrow window or 200% zoom: tabs become a wrapping row above the panel. */
+@media (max-width: 600px) {
+  .set-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .set-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  .set-pathrow { grid-template-columns: minmax(0, 1fr) auto; }
+  .set-pathrow > .set-label { grid-column: 1 / -1; }
+}
 .set-path { min-height: 30px; padding: 6px 10px; font-size: 11.5px; color: var(--ink); background: var(--bg-well); border-radius: 7px; overflow-wrap: anywhere; }
 .set-box { display: flex; flex-direction: column; gap: 6px; }
 

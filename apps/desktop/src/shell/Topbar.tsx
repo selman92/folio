@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useApp, type Layout, type ThemePref } from '../app/state';
-import { Button, Icon, IconButton, Kbd, MOD_KEY, OptionMenu, type IconName } from '../ui';
+import { Button, Icon, IconButton, Kbd, MOD_KEY, OptionMenu, isTyping, modalOpen, type IconName, type MenuOption } from '../ui';
 import { requestImport } from '../import/actions';
 import './shell.css';
 
@@ -14,6 +14,21 @@ const THEMES: { id: ThemePref; label: string }[] = [
   { id: 'vellum', label: 'Vellum' },
   { id: 'slate', label: 'Slate' },
 ];
+const ADD: MenuOption[] = [
+  { id: 'files', label: 'Files…', icon: 'plus' },
+  { id: 'folder', label: 'Folder…', icon: 'folderPlus' },
+];
+
+/** Add files: a small menu, Files… or Folder…, each straight to its native picker. */
+export function AddMenu() {
+  return (
+    <OptionMenu label="Add to library" menu options={ADD} value={[]} onChange={([kind]) => requestImport(kind as 'files' | 'folder')}>
+      <Button variant="primary" icon="plus" aria-label="Add files">
+        <span className="shell-label">Add files</span>
+      </Button>
+    </OptionMenu>
+  );
+}
 
 /** Search (Ctrl/Cmd+K), Split/Gallery/List, theme override, Scan and Add files. */
 export function Topbar() {
@@ -24,24 +39,36 @@ export function Topbar() {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
   const openSettings = useApp((s) => s.openSettings);
+  const navOpen = useApp((s) => s.navOpen);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        const s = useApp.getState();
-        if (s.readerOpen) s.closeReader();
-        // After the overlay has gone, so its focus return does not win.
-        setTimeout(() => input.current?.select());
-      }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'k') return;
+      // Not behind a dialog, and not while typing in another field (Ctrl+K edits text there).
+      if (modalOpen() || (isTyping(e.target) && e.target !== input.current)) return;
+      e.preventDefault();
+      const s = useApp.getState();
+      if (s.readerOpen) s.closeReader();
+      // After the overlay has gone, so its focus return does not win.
+      setTimeout(() => input.current?.select());
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const themeLabel = THEMES.find((t) => t.id === theme)?.label;
   return (
     <div className="shell-topbar">
+      <IconButton
+        id="app-nav-toggle"
+        className="shell-nav-toggle"
+        icon="lib"
+        label="Library navigation"
+        aria-expanded={navOpen}
+        aria-controls="app-sidebar"
+        onClick={() => useApp.getState().setNavOpen(!navOpen)}
+      />
       <label className="shell-search">
         <Icon name="search" size={15} />
         <input
@@ -80,18 +107,16 @@ export function Topbar() {
           ))}
         </div>
         <OptionMenu label="Theme" options={THEMES} value={[theme]} onChange={([t]) => setTheme(t as ThemePref)}>
-          <Button className="shell-theme" aria-label={`Theme: ${THEMES.find((t) => t.id === theme)?.label}`}>
+          <Button className="shell-theme" aria-label={`Theme: ${themeLabel}`}>
             <span className="shell-theme-dot" aria-hidden="true" />
-            {THEMES.find((t) => t.id === theme)?.label}
+            <span className="shell-label">{themeLabel}</span>
           </Button>
         </OptionMenu>
         <IconButton icon="settings" label="Settings" size={15} onClick={() => openSettings()} />
-        <Button icon="scan" onClick={() => requestImport('scan')}>
-          Scan
+        <Button icon="scan" aria-label="Scan" onClick={() => requestImport('scan')}>
+          <span className="shell-label">Scan</span>
         </Button>
-        <Button variant="primary" icon="plus" onClick={() => requestImport('files')}>
-          Add files
-        </Button>
+        <AddMenu />
       </div>
     </div>
   );

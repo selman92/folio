@@ -65,5 +65,28 @@ mark {
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
+/* Windows high contrast: backgrounds and shadows are dropped, so states drawn with them need a
+   system-colour stand-in. System colours given here are kept as they are. */
+@media (forced-colors: active) {
+  :is([aria-current="page"], [aria-current="true"], [aria-pressed="true"], [role="tab"][aria-selected="true"], .set-seg label:has(:checked)) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  :is([aria-current="page"], [aria-current="true"], [aria-pressed="true"], [role="tab"][aria-selected="true"], .set-seg label:has(:checked)) * {
+    color: inherit !important;
+    background: transparent !important;
+    border-color: currentColor !important;
+  }
+  :is([aria-current="true"]) mark { background: Mark !important; color: MarkText !important; }
+  .option.active { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* Restyled checkboxes lose their fill and glyph: show the native box instead. */
+  .checkbox input { appearance: auto; }
+  .checkbox-box svg { display: none; }
+  /* Filled buttons have no edge once their fill is gone. */
+  .btn-primary, .btn-accent, .insp-skip { border: 1px solid ButtonText; }
+  mark { background: Mark; color: MarkText; }
+}
+
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes slide-up { from { transform: translateY(10px); opacity: 0; } }

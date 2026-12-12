@@ -7,6 +7,7 @@ export { Checkbox } from './Checkbox';
 export { Chip } from './Chip';
 export { Dialog } from './Dialog';
 export { DocumentArt, documentArtSvg, documentArtUrl, artWidth, type ArtSpec } from './DocumentArt';
+export { installFocusRescue, isTyping, modalOpen, tabbables, trapTab } from './focus';
 export { formatBytes, formatDocDate } from './format';
 export { Highlight } from './Highlight';
 export { Icon, Logo, ICONS, type IconName } from './Icon';

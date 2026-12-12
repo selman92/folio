@@ -6,7 +6,7 @@ import {
   type DocumentFlag, type DocumentRecord, type GetPageRequest, type Rect,
 } from '../client';
 import { useUpdateDocument } from '../inspector/useUpdateDocument';
-import { Button, Icon, IconButton } from '../ui';
+import { Button, Icon, IconButton, isTyping, modalOpen } from '../ui';
 import * as actions from './actions';
 import { nextZoom, useReader, type Zoom } from './readerState';
 import './reader.css';
@@ -138,9 +138,11 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
     if (canvas && paper && mark) canvas.scrollTop = paper.offsetTop + mark.offsetTop - canvas.clientHeight / 3;
   }, [view, evidence, zoom]);
 
-  // Ctrl/Cmd+F opens find within the document instead of the webview's own find.
+  // Ctrl/Cmd+F opens find within the document instead of the webview's own find; not behind a
+  // dialog, and not while typing in another field.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
+      if (modalOpen() || (isTyping(e.target) && e.target !== findInput.current)) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setFindOpen(true);
@@ -186,9 +188,10 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const t = e.target as HTMLElement;
-    if (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (isTyping(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
     switch (e.key) {
+      // The find bar is the topmost layer: Escape closes it before the reader.
+      case 'Escape': if (!findOpen) return; closeFind(); break;
       case 'PageDown': case 'ArrowRight': go(current + 1); break;
       case 'PageUp': case 'ArrowLeft': go(current - 1); break;
       case '+': case '=': stepZoom(1); break;

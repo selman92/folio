@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { useApp } from '../app/state';
 import { useCatalog, useClient, useSidebar, type DocumentRecord, type SearchHit, type SortOrder } from '../client';
 import { requestImport } from '../import/actions';
+import { AddMenu } from '../shell/Topbar';
 import { Button, Logo } from '../ui';
 import { toggleStar, trashOrRestore } from './actions';
 import { BatchBar } from './BatchBar';
@@ -252,7 +253,7 @@ function FirstRun() {
           Drop a folder or files anywhere in this window. Folio keeps a copy and leaves your originals where they are.
         </p>
         <div className="flex">
-          <Button variant="primary" icon="plus" onClick={() => requestImport('files')}>Add files</Button>
+          <AddMenu />
           <Button icon="scan" onClick={() => requestImport('scan')}>Scan</Button>
         </div>
       </div>

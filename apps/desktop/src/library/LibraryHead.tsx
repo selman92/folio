@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import { useClient, useSidebar, type Filters, type Scope, type SortOrder } from '../client';
+import { personLabel } from '../manage/EntityDialog';
 import { openCatalogList } from '../manage/ManageHost';
 import { Button, Chip, OptionMenu, type MenuOption } from '../ui';
 import { saveCurrentView } from './actions';
@@ -101,7 +102,7 @@ function FilterMenu({ filters, onChange }: { filters: Filters; onChange: (f: Fil
   const options: MenuOption[] = [
     ...(data?.categories ?? []).map((c) => ({ id: `c:${c.id}`, label: c.name, color: c.color ?? undefined, hint: 'Category' })),
     ...(data?.tags ?? []).map((t) => ({ id: `t:${t.id}`, label: t.name, icon: 'tag' as const, hint: 'Tag' })),
-    ...(data?.people ?? []).map((p) => ({ id: `p:${p.id}`, label: p.name, hint: 'Person' })),
+    ...(data?.people ?? []).map((p, _, all) => ({ id: `p:${p.id}`, label: personLabel(p, all), hint: 'Person' })),
     ...presets.map((d) => ({ id: d.id, label: d.label, icon: 'clock' as const, hint: 'Date' })),
   ];
   const preset = presets.find((p) => p.from === filters.dateFrom && p.to === filters.dateTo);

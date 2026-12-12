@@ -127,4 +127,18 @@ describe('mock client', () => {
     const saved = await c.updateSettings({ ...settings, hideThumbnails: true });
     expect((await c.getSettings()).hideThumbnails).toBe(saved.hideThumbnails);
   });
+
+  it('turns the CLI provider on only through enableCliProvider', async () => {
+    const c = createMockClient();
+    const s = await c.getSettings();
+    // Even with an acceptance in hand, an update cannot switch it on.
+    await expect(c.updateSettings({ ...s, ai: { ...s.ai, provider: 'cli', disclosureAcceptedAt: 1 } })).rejects.toMatchObject({ class: 'invalid' });
+    const on = await c.enableCliProvider({ cliPreset: 'custom', cliCommand: 'my-agent --json' });
+    expect(on.ai).toMatchObject({ provider: 'cli', cliPreset: 'custom', cliCommand: 'my-agent --json', disclosureAcceptedAt: expect.any(Number) });
+    // Kept on unchanged: fine. Retargeted or re-accepted: refused.
+    await c.updateSettings({ ...on, hideThumbnails: true });
+    await expect(c.updateSettings({ ...on, ai: { ...on.ai, cliCommand: 'other' } })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.updateSettings({ ...on, ai: { ...on.ai, disclosureAcceptedAt: 2 } })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.enableCliProvider({ cliPreset: 'custom', cliCommand: ' ' })).rejects.toMatchObject({ class: 'invalid' });
+  });
 });

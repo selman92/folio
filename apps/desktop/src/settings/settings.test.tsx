@@ -26,19 +26,30 @@ function setup(section: SettingsSection, client: DocumentClient = createMockClie
 const radio = (name: RegExp) => screen.getByRole<HTMLInputElement>('radio', { name });
 const button = (name: RegExp | string) => screen.getByRole<HTMLButtonElement>('button', { name });
 
-/** A client whose stored settings already have Claude Code turned on. */
+/** A client whose stored settings already have Claude Code (or a custom command) turned on. */
 async function cliOnClient(command = '') {
   const client = createMockClient();
-  const s = await client.getSettings();
-  await client.updateSettings({ ...s, ai: { ...s.ai, provider: 'cli', cliPreset: command ? 'custom' : 'claude', cliCommand: command, disclosureAcceptedAt: 1 } });
+  await client.enableCliProvider({ cliPreset: command ? 'custom' : 'claude', cliCommand: command });
   return client;
 }
 
+/** `updateSettings` never switches the CLI on, retargets it or writes an acceptance. */
+function expectNoCliEnableThroughUpdate(update: { mock: { calls: [Settings][] } }, prev: Settings['ai'] | null) {
+  for (const [s] of update.mock.calls) {
+    if (s.ai.provider === 'cli') {
+      expect(prev).toMatchObject({ provider: 'cli', cliPreset: s.ai.cliPreset, cliCommand: s.ai.cliCommand, disclosureAcceptedAt: s.ai.disclosureAcceptedAt });
+    } else {
+      expect(s.ai.disclosureAcceptedAt).toBeNull();
+    }
+  }
+}
+
 describe('AI opt-in', () => {
-  it('never enables the CLI provider without the disclosure confirmation', async () => {
+  it('turns the CLI provider on only through enableCliProvider, after the disclosure', async () => {
     const client = createMockClient();
     client.previewSuggestionPayload = async () => ({ provider: 'off', text: 'Page 1: <img src=x onerror=alert(1)> deposit', candidateCount: 3 });
     const update = vi.spyOn(client, 'updateSettings');
+    const enableCli = vi.spyOn(client, 'enableCliProvider');
     setup('ai', client);
 
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
@@ -58,11 +69,33 @@ describe('AI opt-in', () => {
 
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-    const sent = update.mock.calls[0][0].ai;
-    expect(sent).toMatchObject({ provider: 'cli', cliPreset: 'claude' });
-    expect(sent.disclosureAcceptedAt).toEqual(expect.any(Number));
+    await waitFor(() => expect(enableCli).toHaveBeenCalledTimes(1));
+    expect(enableCli.mock.calls[0][0]).toEqual({ cliPreset: 'claude', cliCommand: '' });
+    expect(update).not.toHaveBeenCalled();
     expect(await screen.findByText('Now: Sends text to Claude Code')).toBeTruthy();
+    expect((await client.getSettings()).ai.disclosureAcceptedAt).toEqual(expect.any(Number));
+  });
+
+  it('a declined host confirmation leaves the provider off with a calm note', async () => {
+    const client = createMockClient();
+    client.previewSuggestionPayload = async () => ({ provider: 'off', text: 'deposit', candidateCount: 1 });
+    client.enableCliProvider = async () => {
+      throw { class: 'invalid', message: 'you chose not to turn on the CLI agent' };
+    };
+    const update = vi.spyOn(client, 'updateSettings');
+    setup('ai', client);
+    fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
+    await screen.findByText(/Found at C:\\Tools\\claude.exe/);
+    fireEvent.change(screen.getByRole('combobox', { name: /See exactly/ }), { target: { value: 'd_lease' } });
+    await screen.findByLabelText('Text that would be sent');
+    const enable = button('Turn on and send text to Claude Code');
+    await waitFor(() => expect(enable.disabled).toBe(false));
+    fireEvent.click(enable);
+    expect(await screen.findByText(/Not turned on; suggestions stay off\. You chose not to turn on the CLI agent/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Now: Off')).toBeTruthy();
+    expect((await client.getSettings()).ai.provider).toBe('off');
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('blocks an agent that was not found and a custom preset without a command', async () => {
@@ -82,15 +115,18 @@ describe('AI opt-in', () => {
 
   it('turning the provider off clears the acceptance', async () => {
     const client = await cliOnClient();
+    const update = vi.spyOn(client, 'updateSettings');
     setup('ai', client);
     expect(await screen.findByText('Now: Sends text to Claude Code')).toBeTruthy();
     fireEvent.click(radio(/^Off/));
     await waitFor(async () => expect((await client.getSettings()).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null }));
     expect(await screen.findByText('Now: Off')).toBeTruthy();
+    expectNoCliEnableThroughUpdate(update, null);
   });
 
   it('changing the command or the agent clears the acceptance', async () => {
     const client = await cliOnClient('old-agent');
+    const update = vi.spyOn(client, 'updateSettings');
     setup('ai', client);
     const field = await screen.findByRole('textbox', { name: 'Command' });
     fireEvent.change(field, { target: { value: 'new-agent --json' } });
@@ -100,6 +136,7 @@ describe('AI opt-in', () => {
     // The disclosure is shown again for the new command.
     expect(await screen.findByText(/Suggestions are off until you review what is sent to new-agent/)).toBeTruthy();
     expect(button('Turn on and send text to new-agent').disabled).toBe(true);
+    expectNoCliEnableThroughUpdate(update, null);
 
     const other = await cliOnClient();
     cleanup();
@@ -108,18 +145,32 @@ describe('AI opt-in', () => {
     await waitFor(async () => expect((await other.getSettings()).ai).toMatchObject({ provider: 'off', cliPreset: 'codex', disclosureAcceptedAt: null }));
   });
 
-  it('secureAi keeps the CLI on only with an acceptance for the current target', () => {
+  it('secureAi never lets updateSettings turn the CLI on or write an acceptance', () => {
     const base: Settings = {
       ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [] },
       hideThumbnails: false,
       ocrLanguages: ['eng'],
     };
     const ai = (patch: Partial<Settings['ai']>) => ({ ...base, ai: { ...base.ai, ...patch } });
-    expect(secureAi(base, ai({ disclosureAcceptedAt: null })).ai.provider).toBe('off');
-    expect(secureAi(base, ai({ cliPreset: 'codex' })).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
-    expect(secureAi(base, ai({ provider: 'rules' })).ai).toMatchObject({ provider: 'rules', disclosureAcceptedAt: null });
+    const off = ai({ provider: 'off', disclosureAcceptedAt: null });
+    // Already on, same target: kept, with the stored acceptance whatever the change carries.
     expect(secureAi(base, ai({ excludedFolderIds: ['f_home'] })).ai).toMatchObject({ provider: 'cli', disclosureAcceptedAt: 5 });
-    expect(secureAi(base, ai({ cliPreset: 'codex', disclosureAcceptedAt: 9 })).ai).toMatchObject({ provider: 'cli', disclosureAcceptedAt: 9 });
+    expect(secureAi(base, ai({ disclosureAcceptedAt: 9 })).ai).toMatchObject({ provider: 'cli', disclosureAcceptedAt: 5 });
+    // Retargeted, switched away, or switched on from off: never cli, never an acceptance.
+    expect(secureAi(base, ai({ cliPreset: 'codex', disclosureAcceptedAt: 9 })).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
+    expect(secureAi(base, ai({ provider: 'rules' })).ai).toMatchObject({ provider: 'rules', disclosureAcceptedAt: null });
+    expect(secureAi(off, ai({ disclosureAcceptedAt: 9 })).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
+  });
+
+  it('keeps the CLI on while keep-local exclusions change, without rewriting the acceptance', async () => {
+    const client = await cliOnClient();
+    const accepted = (await client.getSettings()).ai.disclosureAcceptedAt;
+    const update = vi.spyOn(client, 'updateSettings');
+    setup('ai', client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add category' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Statement/ }));
+    await waitFor(async () => expect((await client.getSettings()).ai).toMatchObject({ provider: 'cli', disclosureAcceptedAt: accepted, excludedCategoryIds: ['c_statement'] }));
+    expectNoCliEnableThroughUpdate(update, { ...(await client.getSettings()).ai });
   });
 
   it('saves keep-local exclusions', async () => {

@@ -1,0 +1,100 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { useApp } from '../app/state';
+import { ClientProvider, createMockClient, type DocumentClient } from '../client';
+import { Reader } from './Reader';
+import { nextZoom, useReader } from './readerState';
+
+const initial = useApp.getState();
+
+afterEach(() => {
+  cleanup();
+  useApp.setState(initial, true);
+  useReader.setState({ views: {}, evidence: null });
+});
+
+function setup(state: Partial<ReturnType<typeof useApp.getState>>, patch?: (c: DocumentClient) => void) {
+  const client = createMockClient();
+  patch?.(client);
+  act(() => useApp.setState(state));
+  const view = render(
+    <ClientProvider client={client}>
+      <Reader />
+    </ClientProvider>,
+  );
+  return { client, container: view.container };
+}
+
+const pct = (el: Element, prop: 'left' | 'top' | 'width' | 'height') => parseFloat((el as HTMLElement).style[prop]);
+
+describe('Reader', () => {
+  it('places search highlights and the text layer as fractions of the page', async () => {
+    const { container } = setup({ selectedId: 'd_lease', page: 2, query: 'deposit' }, (c) => {
+      const get = c.getPage.bind(c);
+      c.getPage = async (r) => ({ ...(await get(r)), textBoxes: [{ text: 'Security Deposit', rect: { x: 0.07, y: 0.33, w: 0.4, h: 0.03 } }] });
+    });
+    await screen.findByAltText('Page 2 of Apartment lease');
+    const hl = container.querySelector('.rd-hl')!;
+    expect(pct(hl, 'left')).toBeCloseTo(6);
+    expect(pct(hl, 'top')).toBeCloseTo((202 / 552) * 100);
+    expect(pct(hl, 'width')).toBeCloseTo(88);
+    const text = screen.getByText('Security Deposit');
+    expect(pct(text, 'top')).toBeCloseTo(33);
+  });
+
+  it('draws review evidence on its page', async () => {
+    const { container } = setup({ selectedId: 'd_img4821' });
+    act(() => useReader.getState().setEvidence({
+      documentId: 'd_img4821', items: [{ page: 1, text: 'CUSTOMER / ADA KAYA', rect: { x: 0.1, y: 0.25, w: 0.8, h: 0.04 } }],
+    }));
+    await screen.findByAltText('Page 1 of IMG_4821');
+    expect(pct(container.querySelector('.rd-evidence')!, 'top')).toBeCloseTo(25);
+  });
+
+  it('remembers page and zoom per revision', async () => {
+    const { container } = setup({ selectedId: 'd_lease', page: 1 });
+    const canvas = await screen.findByRole('region', { name: 'Page 1 of 2' });
+    fireEvent.keyDown(canvas, { key: 'PageDown' });
+    expect(await screen.findByText('2 / 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+
+    act(() => useApp.getState().open('d_invoice'));
+    await screen.findByAltText('Page 1 of Studio invoice');
+    act(() => useApp.getState().open('d_lease'));
+    expect(await screen.findByText('2 / 2')).toBeTruthy();
+    await screen.findByAltText('Page 2 of Apartment lease');
+    expect((container.querySelector('.rd-paper') as HTMLElement).style.getPropertyValue('--rd-zoom')).toBe('1.25');
+    expect(nextZoom(1.25, -1)).toBe(1);
+  });
+
+  it('a search hit keeps its own page over the remembered one', async () => {
+    useReader.getState().remember('r_lease', { page: 1 });
+    setup({ selectedId: 'd_lease', page: 2, query: 'deposit' });
+    expect(await screen.findByText('2 / 2')).toBeTruthy();
+  });
+
+  it('shows a recovery card with its next action when there is nothing to draw', async () => {
+    setup({ selectedId: 'd_lease' }, (c) => {
+      const getDoc = c.getDocument.bind(c);
+      const getPage = c.getPage.bind(c);
+      c.getDocument = async (id) => ({ ...(await getDoc(id)), flags: ['needsPassword', 'indexing'] });
+      c.getPage = async (r) => ({ ...(await getPage(r)), imageUrl: null });
+    });
+    expect(await screen.findByRole('group', { name: 'Waiting for password' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Text still indexing' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Enter password' }));
+    expect(useApp.getState().toast?.message).toMatch(/not connected yet/);
+  });
+
+  it('finds within the document with Ctrl+F and jumps to the matching page', async () => {
+    setup({ selectedId: 'd_lease', page: 1 });
+    await screen.findByAltText('Page 1 of Apartment lease');
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    const input = await screen.findByRole('textbox', { name: 'Find in document' });
+    fireEvent.change(input, { target: { value: 'deposit' } });
+    fireEvent.submit(input.closest('form')!);
+    await waitFor(() => expect(useApp.getState().page).toBe(2));
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Find in document' })).toBeNull();
+  });
+});

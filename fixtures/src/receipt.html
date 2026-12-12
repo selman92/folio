@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FORMA receipt (photo)</title>
+<!-- Rendered as a phone photo: paper receipt, slightly turned, on a light oak desk. Screenshot only. -->
+<style>
+  html, body { margin: 0; height: 100% }
+  body {
+    background: radial-gradient(ellipse at 40% 35%, #e4dccf, #cbbfae 65%, #b3a691);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .paper {
+    width: 330px; padding: 34px 30px 30px; background: #fbfaf6; color: #1b1b1b;
+    font: 17px/1.45 "Lucida Console", "Courier New", monospace; transform: rotate(-1deg);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .3);
+  }
+  .brand { font: 700 40px/1 Arial, sans-serif; letter-spacing: .32em; margin-bottom: 6px }
+  .rule { border-top: 2px dashed #8a8a8a; margin: 14px 0 }
+  .row { display: flex; justify-content: space-between }
+  .total { font-size: 24px; font-weight: 700; margin: 4px 0 8px }
+  .bars {
+    height: 64px; margin: 22px 0 6px;
+    background: repeating-linear-gradient(90deg, #111 0 3px, transparent 3px 5px, #111 5px 6px, transparent 6px 9px,
+      #111 9px 13px, transparent 13px 15px, #111 15px 16px, transparent 16px 20px);
+  }
+  .code { text-align: center; letter-spacing: .12em }
+</style>
+</head>
+<body>
+  <div class="paper">
+    <div class="brand">FORMA</div>
+    <div>ISTANBUL STORE 02</div>
+    <div>12 DEC 2026 &nbsp; 16:42</div>
+    <div class="rule"></div>
+    <div><b>CUSTOMER / ADA KAYA</b></div>
+    <div class="rule"></div>
+    <div class="row"><span>Oak desk 120 cm</span><span>620.00</span></div>
+    <div class="row"><span>Delivery</span><span>30.00</span></div>
+    <div class="rule"></div>
+    <div class="row total"><span>TOTAL</span><span>$650.00</span></div>
+    <div><b>PAID IN FULL</b></div>
+    <div>Keep for warranty</div>
+    <div class="bars"></div>
+    <div class="code">8002034320</div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Boarding pass LX 1805 · IST to ZRH</title>
+<link rel="stylesheet" href="doc.css">
+<style>
+  .card { border: 1px solid #d5d8dc; border-radius: 4mm; overflow: hidden; margin-top: 6mm }
+  .bar { background: #22303f; color: #fff; display: flex; justify-content: space-between; align-items: center; padding: 6mm 8mm }
+  .bar b { font-size: 20pt; font-weight: 600 }
+  .route { display: flex; justify-content: space-between; padding: 8mm 8mm 4mm }
+  .route b { font-size: 40pt; font-weight: 600; display: block; line-height: 1 }
+  .route .r { text-align: right }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm; padding: 4mm 8mm 8mm; border-top: 1px solid #d5d8dc }
+  .grid span { display: block; color: #6b7075; font-size: 9pt; font-weight: 600 }
+  .grid b { font-size: 16pt; font-weight: 600 }
+  .barcode { height: 22mm; margin: 0 8mm 4mm;
+    background: repeating-linear-gradient(90deg, #171b20 0 1px, transparent 1px 3px, #171b20 3px 5px, transparent 5px 6px, #171b20 6px 9px, transparent 9px 11px) }
+</style>
+</head>
+<body>
+<section class="page">
+  <div class="card">
+    <div class="bar"><b>Alpine Air</b><span>Boarding pass</span></div>
+    <div class="route">
+      <div><b>IST</b>Istanbul</div>
+      <div class="r"><b>ZRH</b>Zürich</div>
+    </div>
+    <div class="grid" style="grid-template-columns: 2fr 1fr 1fr 1fr">
+      <div><span>PASSENGER</span><b>Selman Kaya</b></div>
+      <div><span>DATE</span><b>20 DEC 2026</b></div>
+      <div><span>DEPARTS</span><b>08:10</b></div>
+      <div><span>BOARDING</span><b>07:35</b></div>
+      <div><span>FLIGHT</span><b>LX 1805</b></div>
+      <div><span>GATE</span><b>B07</b></div>
+      <div><span>SEAT</span><b>12A</b></div>
+      <div><span>CLASS</span><b>Economy</b></div>
+    </div>
+    <div class="barcode"></div>
+    <p style="padding:0 8mm 6mm" class="muted">LX 1805 · Ticket 027 108390 · Booking reference K7Q2LM</p>
+  </div>
+  <p style="margin-top:8mm" class="muted">Gate closes 20 minutes before departure. One cabin bag up to 8 kg is included.</p>
+</section>
+</body>
+</html>

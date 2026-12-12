@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "about": "Folio test corpus. Fictional household from Design studies/Folio-Refined.html (Selman, Ada and Emre Kaya). Pages are one-based. Snippets on text-layer files match the extracted text exactly after collapsing whitespace; snippets on OCR files (textLayer false, images) match after case and diacritic folding. 'mock' repeats the filing metadata the UI mockup shows for that document. Regenerate with `node fixtures/generate.mjs`, check with `node fixtures/generate.mjs --verify`.",
+  "files": [
+    {
+      "file": "lease_scan_final_v2.pdf", "kind": "pdf", "pages": 2, "textLayer": true, "language": "en",
+      "mock": { "title": "Apartment lease", "date": "2026-12-09", "folder": "Home", "category": "Contract", "starred": true,
+        "people": [{ "name": "Selman Kaya", "role": "Tenant" }, { "name": "Ada Kaya", "role": "Tenant" }], "tags": ["Rent", "Signed"] },
+      "snippets": [
+        { "page": 1, "text": "Agreement for 24 Garden Street · Selman & Ada Kaya" },
+        { "page": 1, "text": "The term begins on 1 January 2027 and ends on 31 December 2027." },
+        { "page": 2, "text": "The security deposit equals one month of rent. The landlord will return it within 14 days of handover after inspection." },
+        { "page": 2, "text": "Tenant 1: Selman Kaya" },
+        { "page": 2, "text": "Tenant 2: Ada Kaya" }
+      ],
+      "note": "Page 1 mentions \"security deposit\" once (cross-reference in 2.4); page 2 has it three times, including the 3.2 heading."
+    },
+    {
+      "file": "lease_copy_renamed.pdf", "kind": "pdf", "pages": 2, "textLayer": true, "language": "en",
+      "sameBytesAs": "lease_scan_final_v2.pdf",
+      "snippets": [{ "page": 2, "text": "Tenant 2: Ada Kaya" }],
+      "expect": "Exact byte duplicate: offer Show existing / Add source / Keep separate record. Never merge silently."
+    },
+    {
+      "file": "lease_scanned.pdf", "kind": "pdf", "pages": 2, "textLayer": false, "language": "en",
+      "snippets": [
+        { "page": 1, "text": "fixed term of twelve months" },
+        { "page": 2, "text": "The security deposit equals one month of rent" },
+        { "page": 2, "text": "within 14 days of handover" }
+      ],
+      "note": "Same two pages as lease_scan_final_v2.pdf as JPEG images only (about 190 dpi), grey paper, skewed -1.2 and +1.4 degrees, light grain."
+    },
+    {
+      "file": "IMG_4821.jpg", "kind": "image", "pages": 1, "textLayer": false, "language": "en",
+      "mock": { "title": "IMG_4821", "date": "2026-12-12", "inbox": true, "folder": null, "category": null, "people": [], "tags": [],
+        "proposal": { "title": "Oak desk receipt", "category": "Receipt", "folder": "Home", "tags": ["Warranty", "Paid"], "person": { "name": "Ada Kaya", "role": "Buyer", "preselected": false } } },
+      "snippets": [
+        { "page": 1, "text": "CUSTOMER / ADA KAYA" },
+        { "page": 1, "text": "Oak desk 120 cm 620.00" },
+        { "page": 1, "text": "TOTAL $650.00" },
+        { "page": 1, "text": "PAID IN FULL" },
+        { "page": 1, "text": "8002034320" }
+      ],
+      "note": "Phone-photo style: receipt turned 1 degree on a light desk, 960 x 1560."
+    },
+    {
+      "file": "INV-2026-0031.pdf", "kind": "pdf", "pages": 1, "textLayer": true, "language": "en",
+      "mock": { "title": "Studio invoice", "date": "2026-12-11", "folder": "Work", "category": "Invoice",
+        "people": [{ "name": "Selman Kaya", "role": "Client" }], "tags": ["Paid", "Tax 2026"] },
+      "snippets": [
+        { "page": 1, "text": "INV-2026-0031" },
+        { "page": 1, "text": "Design services · Residence 04 concept study" },
+        { "page": 1, "text": "$1,850.00" }
+      ],
+      "note": "Only the hyphenated form INV-2026-0031 is printed; the slash and spaced spellings must come from identifier normalisation."
+    },
+    {
+      "file": "kira_sozlesmesi.pdf", "kind": "pdf", "pages": 1, "textLayer": true, "language": "tr",
+      "snippets": [
+        { "page": 1, "text": "KİRA SÖZLEŞMESİ" },
+        { "page": 1, "text": "Işık Sokak No: 7, Daire 4 · Kadıköy / İstanbul" },
+        { "page": 1, "text": "ADRES: IŞIK SOKAK NO: 7 DAİRE 4, KADIKÖY / İSTANBUL" },
+        { "page": 1, "text": "bir aylık kira bedeli tutarında depozito öder" },
+        { "page": 1, "text": "ılık su tesisatının" }
+      ],
+      "note": "Turkish rental agreement (fictional landlord Mehmet Öztürk, tenant Selman Kaya). Covers İ I ı i ş ğ ü ö ç in both cases."
+    },
+    {
+      "file": "kira_sozlesmesi_tarama.png", "kind": "image", "pages": 1, "textLayer": false, "language": "tr",
+      "snippets": [
+        { "page": 1, "text": "KİRA SÖZLEŞMESİ" },
+        { "page": 1, "text": "Işık Sokak" },
+        { "page": 1, "text": "İstanbul" },
+        { "page": 1, "text": "depozito" },
+        { "page": 1, "text": "Aylık kira bedeli" }
+      ],
+      "note": "Scan of kira_sozlesmesi.pdf: grey paper, skewed -0.8 degrees, no grain (keeps the PNG small), about 150 dpi. OCR with tur."
+    },
+    {
+      "file": "notes.txt", "kind": "text", "pages": 1, "textLayer": true, "language": "tr", "encoding": "utf-8",
+      "snippets": [
+        { "page": 1, "text": "Taşınma notları (moving notes)" },
+        { "page": 1, "text": "Kombi bakımı Çarşamba günü; teknisyen Güneş Bey arayacak." }
+      ]
+    },
+    {
+      "file": "notes_cp1254.txt", "kind": "text", "pages": 1, "textLayer": true, "language": "tr", "encoding": "windows-1254",
+      "sameTextAs": "notes.txt",
+      "snippets": [
+        { "page": 1, "text": "Taşınma notları (moving notes)" },
+        { "page": 1, "text": "Kombi bakımı Çarşamba günü; teknisyen Güneş Bey arayacak." }
+      ],
+      "expect": "Not valid UTF-8. Detect Windows-1254 (or offer encoding correction) and index the same text as notes.txt."
+    },
+    {
+      "file": "notes.md", "kind": "text", "pages": 1, "textLayer": true, "language": "tr", "encoding": "utf-8",
+      "snippets": [
+        { "page": 1, "text": "# Ev envanteri / Home inventory" },
+        { "page": 1, "text": "| Bulaşık makinesi | Arçelik bayi | 2029-03 |" }
+      ],
+      "expect": "Contains a <script> line and an HTML comment: the preview must show them as text and never run them."
+    },
+    {
+      "file": "SignalBank_2026_12.pdf", "kind": "pdf", "pages": 1, "textLayer": true, "language": "en",
+      "mock": { "title": "Account statement", "date": "2026-12-08", "folder": "Finance", "category": "Statement",
+        "people": [{ "name": "Selman Kaya", "role": "Holder" }], "tags": ["Tax 2026"] },
+      "snippets": [
+        { "page": 1, "text": "Account holder: Selman Kaya" },
+        { "page": 1, "text": "Closing balance" },
+        { "page": 1, "text": "€18,420.00" }
+      ]
+    },
+    {
+      "file": "LX1805_BoardingPass.pdf", "kind": "pdf", "pages": 1, "textLayer": true, "language": "en",
+      "mock": { "title": "Flight to Zürich", "date": "2026-12-08", "folder": "Travel", "category": "Travel",
+        "people": [{ "name": "Selman Kaya", "role": "Passenger" }], "tags": ["Boarding"] },
+      "snippets": [
+        { "page": 1, "text": "LX 1805" },
+        { "page": 1, "text": "Zürich" },
+        { "page": 1, "text": "Booking reference K7Q2LM" }
+      ],
+      "note": "Flight number follows the mockup (LX 1805, file LX1805_BoardingPass.pdf)."
+    },
+    {
+      "file": "Policy_2026_Family.pdf", "kind": "pdf", "pages": 2, "textLayer": true, "language": "en",
+      "mock": { "title": "Family health insurance", "date": "2026-12-05", "folder": "Home", "category": "Policy",
+        "people": [{ "name": "Selman Kaya", "role": "Holder" }, { "name": "Ada Kaya", "role": "Insured" }, { "name": "Emre Kaya", "role": "Dependent" }],
+        "tags": ["Active", "Signed"] },
+      "snippets": [
+        { "page": 1, "text": "Family health insurance" },
+        { "page": 1, "text": "Emre Kaya" },
+        { "page": 2, "text": "Orthodontic treatment for dependents under 18 is covered at 50%." }
+      ]
+    },
+    {
+      "file": "Forma_FY2026_Report.pdf", "kind": "pdf", "pages": 2, "textLayer": true, "language": "en",
+      "mock": { "title": "Annual report", "date": "2026-12-11", "folder": "Finance", "category": "Report", "starred": true,
+        "people": [{ "name": "Selman Kaya", "role": "Owner" }], "tags": ["Tax 2026"] },
+      "snippets": [
+        { "page": 1, "text": "Annual report" },
+        { "page": 2, "text": "dividend per share of €0.42" },
+        { "page": 2, "text": "long-term portfolio outlook" }
+      ],
+      "note": "Page 1 is white text on a dark cover."
+    },
+    {
+      "file": "statement_locked.pdf", "kind": "pdf", "pages": 1, "textLayer": true, "language": "en", "failure": true, "optional": true,
+      "password": "folio-test",
+      "expect": "Encrypted copy of SignalBank_2026_12.pdf (AES-256, test password). Ask once for the password; keep the file usable by metadata if skipped."
+    },
+    {
+      "file": "broken.pdf", "kind": "pdf", "failure": true,
+      "expect": "First half of Policy_2026_Family.pdf: %PDF header, no xref or trailer. Import keeps the file by metadata and reports a parse failure."
+    },
+    {
+      "file": "empty.pdf", "kind": "pdf", "failure": true,
+      "expect": "Zero bytes. Reject or keep by metadata with a clear message; never crash."
+    },
+    {
+      "file": "unknown.xyz", "kind": "binary", "failure": true,
+      "expect": "512 opaque bytes. Store, find by filename and metadata, no conversion, no searchable content."
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+/* Shared page style for the fixture documents. A4, plain and upright, like the mockup's document art. */
+@page { size: A4; margin: 0 }
+* { box-sizing: border-box }
+html, body { margin: 0; background: #fff }
+body {
+  color: #171b20; font: 10.5pt/1.5 "Segoe UI", Arial, sans-serif;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.page {
+  width: 210mm; height: 297mm; padding: 16mm 20mm 0; position: relative;
+  overflow: hidden; background: #fff; break-after: page;
+}
+.page:last-child { break-after: auto }
+.head {
+  display: flex; justify-content: space-between; color: #6b7075; font-size: 9pt;
+  font-weight: 600; letter-spacing: .04em; border-bottom: 1px solid #d5d8dc; padding-bottom: 4mm;
+}
+h1 { font-size: 28pt; font-weight: 600; margin: 12mm 0 1mm; letter-spacing: -.01em }
+.sub { color: #6b7075; font-size: 11.5pt; margin: 0 0 6mm }
+h2 { font-size: 15pt; font-weight: 600; margin: 9mm 0 3mm }
+h3 { font-size: 11.5pt; font-weight: 600; margin: 5mm 0 1mm }
+p { margin: 0 0 2mm }
+.muted { color: #6b7075 }
+table { width: 100%; border-collapse: collapse }
+th, td { text-align: left; padding: 2.2mm 3mm; border-bottom: 1px solid #d5d8dc; vertical-align: top }
+th { background: #f3f4f6; font-weight: 600 }
+.num { text-align: right; white-space: nowrap }
+.sigs { display: flex; gap: 14mm; margin-top: 6mm; border-top: 1px solid #d5d8dc; padding-top: 5mm }
+.sigs > div { flex: 1 }
+.sigs svg { display: block; height: 16mm; width: 50mm }
+.foot {
+  position: absolute; left: 20mm; right: 20mm; bottom: 12mm; display: flex; justify-content: space-between;
+  color: #6b7075; font-size: 8.5pt; border-top: 1px solid #d5d8dc; padding-top: 3mm;
+}
+
+/* Scan mode (set by scan.js from the URL hash): one page, light grey paper, slight skew, light noise. */
+html.scan, html.scan body { background: #cfcdc8; overflow: hidden }
+html.scan .page {
+  background: #efede8; color: #242424; transform: rotate(var(--rot, 0deg));
+  box-shadow: 0 0 6px rgba(0, 0, 0, .25);
+}
+html.scan:not(.clean) .page::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .14; mix-blend-mode: multiply;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}

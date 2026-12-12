@@ -1,0 +1,65 @@
+import { useApp } from '../app/state';
+import { isFolioError, mutationId, type ChangeReceipt, type DocumentChange, type DocumentClient, type DocumentRecord } from '../client';
+import { viewFilters } from './filters';
+
+export const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+
+const toast = (message: string, undoId?: string | null) => useApp.getState().showToast(message, undoId ?? undefined);
+const failed = (e: unknown) => toast(isFolioError(e) ? `Could not change files: ${e.message}` : 'Could not change files');
+
+/** Runs a multi-document change and reports "N files …" with one Undo. */
+async function receipt(run: Promise<ChangeReceipt>, describe: (n: string) => string): Promise<ChangeReceipt | null> {
+  try {
+    const r = await run;
+    toast(describe(files(r.affected)), r.undoId);
+    return r;
+  } catch (e) {
+    failed(e);
+    return null;
+  }
+}
+
+export function bulkChange(client: DocumentClient, ids: string[], changes: DocumentChange[], describe: (n: string) => string) {
+  return receipt(client.bulkUpdate({ documentIds: ids, changes, mutationId: mutationId() }), describe);
+}
+
+/** Trash (or restore, inside the trash) and drop the reader off a document that left the view. */
+export async function trashOrRestore(client: DocumentClient, ids: string[], restore: boolean) {
+  const req = { documentIds: ids, mutationId: mutationId() };
+  const r = await receipt(
+    restore ? client.restoreDocuments(req) : client.trashDocuments(req),
+    (n) => (restore ? `${n} restored` : `${n} moved to Trash`),
+  );
+  if (!r) return;
+  const s = useApp.getState();
+  s.setSelection(s.selection.filter((id) => !ids.includes(id)));
+  if (s.selectedId && ids.includes(s.selectedId)) s.open(null);
+}
+
+export async function toggleStar(client: DocumentClient, doc: DocumentRecord) {
+  const starred = !doc.starred;
+  try {
+    const r = await client.updateDocument({
+      documentId: doc.id,
+      expectedVersion: doc.version,
+      changes: [{ op: 'setStarred', starred }],
+      mutationId: mutationId(),
+    });
+    if (r.status === 'conflict') toast(`“${doc.title}” changed elsewhere. Try again.`);
+    else toast(starred ? `Starred “${doc.title}”` : `Removed star from “${doc.title}”`, r.undoId);
+  } catch (e) {
+    failed(e);
+  }
+}
+
+/** Saves the current constraints (plus a folder or person scope) as a view and shows it. */
+export async function saveCurrentView(client: DocumentClient, name: string) {
+  const { scope, filters, setScope } = useApp.getState();
+  try {
+    const v = await client.saveSavedView({ name, filters: viewFilters(scope, filters) });
+    toast(`Saved view “${v.name}”`);
+    setScope({ kind: 'savedView', id: v.id });
+  } catch (e) {
+    toast(isFolioError(e) ? `Could not save view: ${e.message}` : 'Could not save view');
+  }
+}

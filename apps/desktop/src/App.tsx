@@ -1,47 +1,53 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './App.css';
 import { applyTheme, useApp } from './app/state';
 import { isFolioError, useClient } from './client';
 import { Inspector } from './inspector/Inspector';
-import { LibraryView } from './library/LibraryView';
+import { LibraryView, NARROW_SPLIT } from './library/LibraryView';
 import { Reader } from './reader/Reader';
 import { Sidebar } from './shell/Sidebar';
 import { Topbar } from './shell/Topbar';
 
+/** Below this width the inspector collapses on its own (I still reopens it). */
+const NARROW_INSPECTOR = '(max-width: 1080px)';
+
 /**
- * The app frame: a grid of regions, each filled by the component its track owns.
- * Split shows reader and inspector beside the list; gallery and list open them as an overlay.
+ * The app frame. Split: sidebar | list | reader | inspector. Gallery and List: sidebar | view,
+ * with reader and inspector in an overlay (also used by Split when the window is too narrow).
  */
 export function App() {
   const layout = useApp((s) => s.layout);
   const inspectorOpen = useApp((s) => s.inspectorOpen);
   const readerOpen = useApp((s) => s.readerOpen);
+  const narrowSplit = useMedia(NARROW_SPLIT);
   useThemeSync();
   useFrameShortcuts();
-  const split = layout === 'split';
+  useAutoInspector();
+  const split = layout === 'split' && !narrowSplit;
+  const overlay = readerOpen && !split;
 
   return (
-    <div className="frame" data-layout={layout} data-inspector={inspectorOpen ? 'open' : 'closed'}>
-      <nav className="frame-sidebar" aria-label="Library navigation">
+    <div className="app-frame" data-layout={split ? 'split' : 'full'} data-inspector={inspectorOpen ? 'open' : 'closed'}>
+      <nav className="app-sidebar" aria-label="Library navigation" inert={overlay}>
         <Sidebar />
       </nav>
-      <header className="frame-topbar">
+      <header className="app-topbar" inert={overlay}>
         <Topbar />
       </header>
-      <main className="frame-library">
+      <main className="app-library" inert={overlay}>
         <LibraryView />
       </main>
       {split && (
-        <section className="frame-reader" aria-label="Reader">
+        <section className="app-reader" aria-label="Reader">
           <Reader />
         </section>
       )}
       {split && inspectorOpen && (
-        <aside className="frame-inspector" aria-label="Inspector">
+        <aside className="app-inspector" aria-label="Inspector">
           <Inspector />
         </aside>
       )}
-      {!split && readerOpen && <ReaderOverlay inspectorOpen={inspectorOpen} />}
+      {overlay && <ReaderOverlay inspectorOpen={inspectorOpen} />}
       <ToastHost />
     </div>
   );
@@ -53,16 +59,22 @@ function ReaderOverlay({ inspectorOpen }: { inspectorOpen: boolean }) {
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
-    return () => previous?.focus();
+    return () => {
+      // Runs after the dialog left the DOM. Something else may already hold focus (Ctrl+K).
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const id = useApp.getState().selectedId;
+      const card = [...document.querySelectorAll<HTMLElement>('[data-doc-id]')].find((el) => el.dataset.docId === id);
+      (card ?? previous)?.focus();
+    };
   }, []);
   return (
-    <div className="frame-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeReader()}>
-      <div className="frame-modal" role="dialog" aria-modal="true" aria-label="Document reader" tabIndex={-1} ref={dialog}>
-        <section className="frame-reader" aria-label="Reader">
+    <div className="app-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeReader()}>
+      <div className="app-modal" role="dialog" aria-modal="true" aria-label="Document reader" tabIndex={-1} ref={dialog}>
+        <section className="app-reader" aria-label="Reader">
           <Reader />
         </section>
         {inspectorOpen && (
-          <aside className="frame-inspector" aria-label="Inspector">
+          <aside className="app-inspector" aria-label="Inspector">
             <Inspector />
           </aside>
         )}
@@ -79,7 +91,7 @@ function ToastHost() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(dismissToast, 4200);
+    const timer = setTimeout(dismissToast, toast.undoId ? 6000 : 4200);
     return () => clearTimeout(timer);
   }, [toast, dismissToast]);
 
@@ -93,12 +105,12 @@ function ToastHost() {
   };
 
   return (
-    <div className="toast-host" role="status" aria-live="polite">
+    <div className="app-toast-host" role="status" aria-live="polite">
       {toast && (
-        <div className="toast" key={toast.id}>
+        <div className="app-toast" key={toast.id}>
           <span>{toast.message}</span>
           {toast.undoId && (
-            <button type="button" className="toast-undo" onClick={() => void undo(toast.undoId!)}>
+            <button type="button" className="app-toast-undo" onClick={() => void undo(toast.undoId!)}>
               Undo
             </button>
           )}
@@ -106,6 +118,35 @@ function ToastHost() {
       )}
     </div>
   );
+}
+
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => !!window.matchMedia?.(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia?.(query);
+    if (!media) return;
+    const onChange = () => setMatches(media.matches);
+    onChange();
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
+
+/** Collapses the inspector when the window gets narrow and restores it when it widens again. */
+function useAutoInspector() {
+  const narrow = useMedia(NARROW_INSPECTOR);
+  const autoClosed = useRef(false);
+  useEffect(() => {
+    const s = useApp.getState();
+    if (narrow && s.inspectorOpen) {
+      autoClosed.current = true;
+      s.toggleInspector();
+    } else if (!narrow && autoClosed.current) {
+      autoClosed.current = false;
+      if (!s.inspectorOpen) s.toggleInspector();
+    }
+  }, [narrow]);
 }
 
 /** Keeps <html data-theme> in step with the preference and, for `system`, the OS. */
@@ -121,13 +162,15 @@ function useThemeSync() {
   }, [theme]);
 }
 
-/** Frame-level keys: I toggles the inspector, Escape closes the reader overlay. */
+/** I toggles the inspector (not while typing). Escape closes the overlay, then clears search, then the selection. */
 function useFrameShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const s = useApp.getState();
-      if (e.key === 'Escape' && s.readerOpen) {
-        s.closeReader();
+      if (e.key === 'Escape') {
+        if (s.readerOpen && (s.layout !== 'split' || window.matchMedia?.(NARROW_SPLIT).matches)) s.closeReader();
+        else if (s.query) s.setQuery('');
+        else if (s.selection.length) s.setSelection([]);
         return;
       }
       const t = e.target as HTMLElement;

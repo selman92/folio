@@ -1,88 +1,266 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useApp } from '../app/state';
-import { useCatalog, useDocuments, useSearch, type DocumentRecord, type Scope } from '../client';
-import { AvatarStack, CategoryPill, Highlight, Icon, formatDocDate } from '../ui';
+import { useCatalog, useClient, useSidebar, type DocumentRecord, type SearchHit, type SortOrder } from '../client';
+import { requestImport } from '../shell/importActions';
+import { Button, Logo } from '../ui';
+import { toggleStar, trashOrRestore } from './actions';
+import { BatchBar } from './BatchBar';
+import { useDocumentPages, useSearchPages } from './data';
+import { hasFilters } from './filters';
+import { GalleryCard, HitCard, SplitRow, TableHead, TableRow, type ItemProps } from './items';
+import { LibraryHead, scopeTitle } from './LibraryHead';
+import { clickSelection, rangeBetween } from './selection';
+import { VirtualItems } from './VirtualItems';
 import './library.css';
 
-const NAMED: Record<string, string> = { library: 'Library', inbox: 'Inbox', starred: 'Starred', recent: 'Recent', trash: 'Trash' };
+/** Split rows (browse / hit), table rows and gallery search hits have fixed heights. */
+const SPLIT_ROW = 85;
+const SPLIT_HIT = 126;
+const TABLE_ROW = 58;
+const HIT_CARD = 94;
+/** Gallery card: cover at the mockup's 1.22 aspect plus two lines of info. */
+const cardHeight = (w: number) => w / 1.22 + 54;
 
-/** Placeholder; track E replaces it with Split, Gallery and List views. */
+/** At this width the split view hides its reader and opens documents as an overlay instead. */
+export const NARROW_SPLIT = '(max-width: 820px)';
+
+/** The library region: header, the current view (or search results), batch bar and empty states. */
 export function LibraryView() {
+  const client = useClient();
+  const catalog = useCatalog();
+  const { data: sidebar } = useSidebar();
   const scope = useApp((s) => s.scope);
   const filters = useApp((s) => s.filters);
   const sort = useApp((s) => s.sort);
+  const setSort = useApp((s) => s.setSort);
   const query = useApp((s) => s.query);
+  const layout = useApp((s) => s.layout);
   const selectedId = useApp((s) => s.selectedId);
+  const selection = useApp((s) => s.selection);
+  const setSelection = useApp((s) => s.setSelection);
   const open = useApp((s) => s.open);
-  const catalog = useCatalog();
-  const searching = query.trim().length > 0;
+  const [searchSort, setSearchSort] = useState<SortOrder>('relevance');
+  const anchor = useRef<string | null>(null);
 
-  const list = useDocuments({ scope, filters, sort, limit: 200 });
-  const search = useSearch({ text: query, scope, filters, sort: 'relevance', limit: 30 }, searching);
-  const rows = searching
-    ? (search.data?.hits ?? []).map((h) => ({ doc: h.document, hit: h }))
-    : (list.data?.items ?? []).map((doc) => ({ doc, hit: undefined }));
+  const text = query.trim();
+  const searching = text.length > 0;
+  const list = useDocumentPages({ scope, filters, sort }, !searching);
+  const search = useSearchPages(text, { scope, filters, sort: searchSort });
 
-  const title = (s: Scope) =>
-    s.kind === 'folder' ? catalog.folders.get(s.id)?.name
-    : s.kind === 'person' ? catalog.people.get(s.id)?.name
-    : s.kind === 'savedView' ? catalog.savedViews.get(s.id)?.name
-    : NAMED[s.kind];
+  const hits: SearchHit[] | undefined = searching ? search.data?.pages.flatMap((p) => p.hits) : undefined;
+  const docs: DocumentRecord[] = hits ? hits.map((h) => h.document) : searching ? [] : (list.data?.pages.flatMap((p) => p.items) ?? []);
+  const ids = docs.map((d) => d.id);
+  const first = searching ? search.data?.pages[0] : list.data?.pages[0];
+  const total = first?.total;
+  const page = searching ? search : list;
+  const inTrash = scope.kind === 'trash';
 
-  const people = (d: DocumentRecord) =>
-    d.people.map((p) => ({ id: p.personId, name: catalog.people.get(p.personId)?.name ?? '?', role: p.role }));
+  // A new view of the library starts with an empty selection.
+  useEffect(() => setSelection([]), [filters, text, setSelection]);
 
+  // Split always shows a document from the view: the first one (the best hit while searching)
+  // whenever the open one is not in it.
+  const settled = searching ? search.settled : list.isSuccess && !list.isPlaceholderData;
+  const fallback = settled && !ids.includes(selectedId ?? '') ? (hits?.[0] ?? { document: docs[0], page: 1 }) : undefined;
+  useEffect(() => {
+    if (layout === 'split' && fallback?.document) open(fallback.document.id, fallback.page ?? 1);
+  }, [layout, fallback?.document?.id, fallback?.page, open]);
+
+  const openDoc = (index: number) => {
+    open(ids[index], hits?.[index]?.page ?? 1);
+    if (layout === 'split' && window.matchMedia?.(NARROW_SPLIT).matches) useApp.setState({ readerOpen: true });
+  };
+
+  const onOpen = (index: number) => (e: MouseEvent) => {
+    const id = ids[index];
+    const next = clickSelection(ids, selection, anchor.current, id, { range: e.shiftKey, toggle: e.ctrlKey || e.metaKey });
+    anchor.current = next?.anchor ?? id;
+    if (next) setSelection(next.selection);
+    else openDoc(index);
+  };
+
+  const onSelect = (index: number) => (range: boolean) => {
+    const next = clickSelection(ids, selection, anchor.current, ids[index], { range, toggle: !range })!;
+    anchor.current = next.anchor;
+    setSelection(next.selection);
+  };
+
+  const onItemKeyDown = (e: KeyboardEvent, index: number) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Delete' || (e.key === 'Backspace' && e.metaKey)) {
+      if (inTrash) return;
+      e.preventDefault();
+      void trashOrRestore(client, selection.length ? selection : [ids[index]], false);
+    } else if (mod && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      setSelection(ids);
+    } else if (mod && e.key === ' ') {
+      e.preventDefault();
+      onSelect(index)(false);
+    }
+  };
+
+  const onFocusMove = (to: number, from: number, e: KeyboardEvent) => {
+    if (e.shiftKey) {
+      anchor.current ??= ids[from];
+      setSelection(rangeBetween(ids, anchor.current, ids[to]));
+    } else {
+      anchor.current = ids[to];
+    }
+  };
+
+  const item = (index: number, tabIndex: 0 | -1): ItemProps => {
+    const doc = docs[index];
+    return {
+      doc,
+      hit: hits?.[index],
+      catalog,
+      tabIndex,
+      current: doc.id === selectedId,
+      selected: selection.includes(doc.id),
+      onOpen: onOpen(index),
+      onSelect: onSelect(index),
+      onStar: () => void toggleStar(client, doc),
+    };
+  };
+
+  const announce = !settled
+    ? ''
+    : searching
+      ? `${total ?? 0} ${total === 1 ? 'result' : 'results'} for ${text}`
+      : `${total ?? 0} ${total === 1 ? 'document' : 'documents'} in ${scopeTitle(scope, catalog)}`;
+
+  const shared = {
+    count: docs.length,
+    label: searching ? 'Search results' : 'Documents',
+    initialIndex: Math.max(0, ids.indexOf(selectedId ?? '')),
+    hasMore: !!page.hasNextPage && !page.isFetchingNextPage,
+    loadMore: () => void page.fetchNextPage(),
+    onItemKeyDown,
+    onFocusMove,
+  };
+
+  let body;
+  if (!searching && !hasFilters(filters) && scope.kind === 'library' && sidebar?.status.documentCount === 0) {
+    body = <FirstRun />;
+  } else if (settled && total === 0) {
+    body = searching ? (
+      <NoResults text={text} outside={first && 'matchesOutsideScope' in first ? first.matchesOutsideScope : 0} pending={first && 'pendingPages' in first ? first.pendingPages : 0} />
+    ) : (
+      <EmptyScope />
+    );
+  } else if (layout === 'gallery') {
+    body = searching ? (
+      <VirtualItems key="hits" {...shared} className="lib-scroll-wide" rowHeight={HIT_CARD} rowGap={8} renderItem={(i, t) => <HitCard {...item(i, t)} />} />
+    ) : (
+      <VirtualItems key="grid" {...shared} className="lib-scroll-wide" minItemWidth={215} columnGap={18} rowGap={22} rowHeight={cardHeight} renderItem={(i, t) => <GalleryCard {...item(i, t)} />} />
+    );
+  } else if (layout === 'list') {
+    body = (
+      <VirtualItems {...shared} className="lib-scroll-wide lib-table" header={<TableHead />} rowHeight={TABLE_ROW} renderItem={(i, t) => <TableRow {...item(i, t)} />} />
+    );
+  } else {
+    body = (
+      <VirtualItems key={searching ? 'hits' : 'rows'} {...shared} className="lib-scroll-split" rowHeight={searching ? SPLIT_HIT : SPLIT_ROW} rowGap={2} renderItem={(i, t) => <SplitRow {...item(i, t)} />} />
+    );
+  }
+
+  const searchMeta = searching && first && 'pendingPages' in first ? first : undefined;
   return (
-    <div className="library">
-      <div className="pane-head">
-        <h1 className="pane-title">
-          <span className="trunc">{title(scope) ?? 'Library'}</span>
-          <span className="count-pill" aria-live="polite">{searching ? search.data?.total ?? '…' : list.data?.total ?? '…'}</span>
-        </h1>
+    <div className={`lib lib-${layout}`} data-selecting={selection.length > 0 || undefined}>
+      <LibraryHead
+        catalog={catalog}
+        count={total}
+        searching={searching}
+        sort={searching ? searchSort : sort}
+        onSort={searching ? setSearchSort : setSort}
+      />
+      {searchMeta && total !== 0 && <SearchNotes outside={searchMeta.matchesOutsideScope} pending={searchMeta.pendingPages} />}
+      {body}
+      <p className="sr-only" role="status" aria-live="polite">{announce}</p>
+      {selection.length > 0 && <BatchBar docs={docs.filter((d) => selection.includes(d.id))} inTrash={inTrash} />}
+    </div>
+  );
+}
+
+function SearchEverywhere({ outside }: { outside: number }) {
+  const setScope = useApp((s) => s.setScope);
+  return (
+    <button type="button" className="lib-link" onClick={() => setScope({ kind: 'library' })}>
+      Search everywhere ({outside} more)
+    </button>
+  );
+}
+
+/** Quiet notes above results: hidden matches outside the scope, pages still being indexed. */
+function SearchNotes({ outside, pending }: { outside: number; pending: number }) {
+  const scope = useApp((s) => s.scope);
+  const filtered = hasFilters(useApp((s) => s.filters));
+  if (!pending && !(outside > 0 && (scope.kind !== 'library' || filtered))) return null;
+  return (
+    <div className="lib-notes">
+      {pending > 0 && <span>Still indexing {pending} {pending === 1 ? 'page' : 'pages'}; results may grow.</span>}
+      {outside > 0 && <SearchEverywhere outside={outside} />}
+    </div>
+  );
+}
+
+function NoResults({ text, outside, pending }: { text: string; outside: number; pending: number }) {
+  return (
+    <div className="lib-empty">
+      <p className="lib-empty-title">No matches for “{text}”</p>
+      <p className="lib-empty-text">
+        {pending > 0
+          ? `${pending} ${pending === 1 ? 'page is' : 'pages are'} still being indexed, so this may still turn up.`
+          : 'Try fewer words, part of a word, or a reference number.'}
+      </p>
+      {outside > 0 && <SearchEverywhere outside={outside} />}
+    </div>
+  );
+}
+
+const EMPTY_SCOPE: Record<string, string> = {
+  inbox: 'Nothing waiting for review. New imports land here until you file them.',
+  starred: 'Star a document to keep it one click away.',
+  recent: 'Documents you add appear here for a few days.',
+  trash: 'Trash is empty. Trashed documents stay restorable here.',
+  other: 'Nothing here yet. Select documents and use Move or Associate to add them.',
+};
+
+function EmptyScope() {
+  const scope = useApp((s) => s.scope);
+  const filters = useApp((s) => s.filters);
+  const setFilters = useApp((s) => s.setFilters);
+  const filtered = hasFilters(filters);
+  const text = filtered ? 'No documents match these filters.' : (EMPTY_SCOPE[scope.kind] ?? EMPTY_SCOPE.other);
+  return (
+    <div className="lib-empty">
+      <p className="lib-empty-title">{filtered ? 'No matching documents' : 'Nothing here yet'}</p>
+      <p className="lib-empty-text">{text}</p>
+      {filtered && (
+        <Button onClick={() => setFilters({ ...filters, folderIds: [], categoryIds: [], tagIds: [], personIds: [], dateFrom: null, dateTo: null })}>
+          Clear filters
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** First run: an empty library invites a folder drop (import lands in a later wave). */
+function FirstRun() {
+  return (
+    <div className="lib-empty lib-first">
+      <div className="lib-drop">
+        <Logo size={30} />
+        <p className="lib-empty-title">Start your library</p>
+        <p className="lib-empty-text">
+          Drop a folder or files anywhere in this window. Folio keeps a copy and leaves your originals where they are.
+        </p>
+        <div className="flex">
+          <Button variant="primary" icon="plus" onClick={() => requestImport('files')}>Add files</Button>
+          <Button icon="scan" onClick={() => requestImport('scan')}>Scan</Button>
+        </div>
       </div>
-      <ul className="doc-list">
-        {rows.map(({ doc, hit }) => {
-          const category = doc.categoryId ? catalog.categories.get(doc.categoryId) : undefined;
-          return (
-            <li key={doc.id}>
-              <button
-                type="button"
-                className="doc-row"
-                aria-current={doc.id === selectedId || undefined}
-                onClick={() => open(doc.id, hit?.page ?? 1)}
-              >
-                <span className="mini-thumb">{doc.thumbnailUrl && <img src={doc.thumbnailUrl} alt="" />}</span>
-                <span className="row-body">
-                  <span className="row-top">
-                    <span className="row-title trunc grow">
-                      <Highlight text={doc.title} offsets={hit?.titleMatchOffsets ?? []} />
-                    </span>
-                    {doc.reviewState === 'inbox' ? (
-                      <span className="review-tag">Review</span>
-                    ) : (
-                      doc.starred && <span className="row-star"><Icon name="star" size={12} filled /></span>
-                    )}
-                  </span>
-                  <span className="row-meta">
-                    <span className="mono">{formatDocDate(doc.date)}</span>·
-                    <span>{doc.folderId ? catalog.folders.get(doc.folderId)?.name : 'Inbox'}</span>
-                    {hit?.page && <span className="mono row-page">p.{hit.page}</span>}
-                  </span>
-                  <span className="row-foot">
-                    {category ? <CategoryPill name={category.name} color={category.color} /> : <span />}
-                    <AvatarStack people={people(doc)} />
-                  </span>
-                  {hit && (
-                    <span className="row-snippet">
-                      <Highlight text={hit.excerpt} offsets={hit.matchOffsets} />
-                    </span>
-                  )}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {!rows.length && (list.isSuccess || search.isSuccess) && <p className="empty">No matching documents</p>}
     </div>
   );
 }

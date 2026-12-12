@@ -1,62 +1,322 @@
+import { useRef, useState } from 'react';
 import { useApp } from '../app/state';
-import { useCatalog, useDocument } from '../client';
-import { Avatar, CategoryPill, IconButton, formatBytes } from '../ui';
+import {
+  isFolioError, mutationId, useCatalog, useClient, useDocument, useSuggestion,
+  type DocumentChange, type DocumentFlag, type DocumentRecord, type PersonLink,
+} from '../client';
+import { exportDocument } from '../reader/actions';
+import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, formatBytes } from '../ui';
+import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions } from './names';
+import { Review } from './Review';
+import { useUpdateDocument } from './useUpdateDocument';
 import './inspector.css';
 
-/** Placeholder; track F replaces it with editing and the suggested-filing review. */
+const NONE = '__none';
+
+/** Metadata for the selected document; an Inbox item with a suggestion shows the review panel instead. */
 export function Inspector() {
   const selectedId = useApp((s) => s.selectedId);
-  const toggleInspector = useApp((s) => s.toggleInspector);
   const { data: doc } = useDocument(selectedId);
-  const catalog = useCatalog();
+  const inbox = doc?.reviewState === 'inbox';
+  const suggestion = useSuggestion(inbox ? doc.id : null);
   if (!doc) return null;
+  if (inbox && suggestion.isPending) return <div className="insp"><InspectorHead doc={doc} /></div>;
+  if (inbox && suggestion.data) return <Review key={suggestion.data.id} doc={doc} suggestion={suggestion.data} head={<InspectorHead doc={doc} />} />;
+  return <DocumentInspector doc={doc} />;
+}
+
+function InspectorHead({ doc, editable }: { doc: DocumentRecord; editable?: (title: string) => void }) {
+  const toggleInspector = useApp((s) => s.toggleInspector);
+  return (
+    <div className="insp-head">
+      <div className="grow">
+        {editable ? (
+          <TitleField key={`${doc.id}:${doc.version}`} title={doc.title} onSave={editable} />
+        ) : (
+          <h2 className="insp-title">{doc.title}</h2>
+        )}
+        <div className="insp-sub mono">
+          {doc.originalFilename}
+          {!editable && ` · ${formatBytes(doc.sizeBytes)}`}
+        </div>
+      </div>
+      <IconButton icon="close" label="Hide inspector" onClick={toggleInspector} />
+    </div>
+  );
+}
+
+function DocumentInspector({ doc }: { doc: DocumentRecord }) {
+  const client = useClient();
+  const catalog = useCatalog();
+  const update = useUpdateDocument();
+  const save = (changes: DocumentChange[], message: string) => void update(doc, changes, message);
+  const fail = (e: unknown) => useApp.getState().showToast(isFolioError(e) ? `Could not save: ${e.message}` : 'Could not save the change');
+
+  const folder = doc.folderId ? folderPath(catalog, doc.folderId) : null;
   const category = doc.categoryId ? catalog.categories.get(doc.categoryId) : undefined;
 
+  const setFolder = (folderId: string | null, name: string) =>
+    folderId !== doc.folderId && save([{ op: 'setFolder', folderId }], folderId ? `Moved to ${name}` : 'Removed from its folder');
+  const setCategory = (categoryId: string | null, name: string) =>
+    categoryId !== doc.categoryId && save([{ op: 'setCategory', categoryId }], categoryId ? `Category set to ${name}` : 'Category cleared');
+  const addTag = (id: string, name: string) => save([{ op: 'addTags', tagIds: [id] }], `Added tag "${name}"`);
+
+  const trash = async () => {
+    try {
+      const receipt = await client.trashDocuments({ documentIds: [doc.id], mutationId: mutationId() });
+      useApp.getState().showToast(`Moved "${doc.title}" to Trash`, receipt.undoId ?? undefined);
+      useApp.getState().open(null);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   return (
-    <div className="inspector">
-      <div className="insp-head">
-        <div className="grow">
-          <h2 className="insp-title">{doc.title}</h2>
-          <div className="insp-sub mono">{doc.originalFilename}</div>
+    <div className="insp">
+      <InspectorHead doc={doc} editable={(title) => save([{ op: 'setTitle', title }], `Renamed to "${title}"`)} />
+
+      {doc.reviewState === 'inbox' && (
+        <div className="insp-inbox">
+          <span className="grow">In the Inbox, with no suggested filing.</span>
+          <Button
+            variant="accent"
+            icon="check"
+            onClick={() => save([{ op: 'setReviewState', reviewState: 'reviewed' }], `Marked "${doc.title}" reviewed`)}
+          >
+            Mark as reviewed
+          </Button>
         </div>
-        <IconButton icon="close" label="Hide inspector" onClick={toggleInspector} />
-      </div>
-      <section>
+      )}
+
+      <section className="insp-group" aria-label="Filing">
         <h3 className="insp-label">Filing</h3>
-        <dl className="insp-grid">
-          <dt>Folder</dt>
-          <dd>{doc.folderId ? catalog.folders.get(doc.folderId)?.name : <span className="subtle">Unfiled</span>}</dd>
-          <dt>Category</dt>
-          <dd>{category ? <CategoryPill name={category.name} color={category.color} /> : <span className="subtle">None</span>}</dd>
-          <dt>Date</dt>
-          <dd className="mono">{doc.date?.value ?? '—'}</dd>
-          <dt>Format</dt>
-          <dd className="mono">{doc.format} · {formatBytes(doc.sizeBytes)}</dd>
-        </dl>
+        <div className="insp-grid">
+          <span className="insp-k">Folder</span>
+          <OptionMenu
+            label="Folders"
+            searchable
+            placeholder="Find or create a folder…"
+            options={[{ id: NONE, label: 'Unfiled' }, ...folderOptions(catalog)]}
+            value={[doc.folderId ?? NONE]}
+            onChange={([id]) => setFolder(id === NONE ? null : id, catalog.folders.get(id)?.name ?? '')}
+            onCreate={(name) => client.saveFolder({ name }).then((f) => setFolder(f.id, f.name), fail)}
+          >
+            <button type="button" className="insp-v insp-pick" aria-label={`Folder: ${folder ?? 'Unfiled'}`}>
+              {folder ? <><Icon name="folder" size={13} /><span className="trunc">{folder}</span></> : <span className="subtle">Unfiled</span>}
+            </button>
+          </OptionMenu>
+
+          <span className="insp-k">Category</span>
+          <OptionMenu
+            label="Categories"
+            searchable
+            placeholder="Find or create a category…"
+            options={[{ id: NONE, label: 'None' }, ...categoryOptions(catalog)]}
+            value={[doc.categoryId ?? NONE]}
+            onChange={([id]) => setCategory(id === NONE ? null : id, catalog.categories.get(id)?.name ?? '')}
+            onCreate={(name) => client.saveCategory({ name }).then((c) => setCategory(c.id, c.name), fail)}
+          >
+            <button type="button" className="insp-v insp-pick" aria-label={`Category: ${category?.name ?? 'None'}`}>
+              {category ? <CategoryPill name={category.name} color={category.color} /> : <span className="subtle">None</span>}
+            </button>
+          </OptionMenu>
+
+          <label className="insp-k" htmlFor={`date-${doc.id}`}>Date</label>
+          <DateField key={`${doc.id}:${doc.version}`} id={`date-${doc.id}`} doc={doc} save={save} />
+
+          <span className="insp-k">Format</span>
+          <span className="insp-v mono insp-small">{doc.format} · {formatBytes(doc.sizeBytes)}</span>
+        </div>
       </section>
-      <section>
+
+      <section className="insp-group" aria-label="People">
         <h3 className="insp-label">People</h3>
         <div className="insp-chips">
-          {doc.people.map((p) => {
-            const name = catalog.people.get(p.personId)?.name ?? '?';
-            return (
-              <span key={`${p.personId}:${p.role}`} className="person-pill">
-                <Avatar name={name} seed={p.personId} size={18} />
-                {name}
-                {p.role && <span className="subtle">{p.role}</span>}
-              </span>
-            );
-          })}
+          {doc.people.length === 0 && <span className="subtle insp-small">No people linked</span>}
+          {doc.people.map((link) => (
+            <PersonPill
+              key={`${link.personId}:${link.role}`}
+              link={link}
+              name={catalog.people.get(link.personId)?.name ?? 'Unknown person'}
+              save={save}
+            />
+          ))}
+          <OptionMenu
+            label="People"
+            searchable
+            placeholder="Find a person…"
+            options={personOptions(catalog)}
+            value={[]}
+            onChange={([id]) => save([{ op: 'addPeople', people: [{ personId: id, role: null }] }], `Linked ${catalog.people.get(id)?.name ?? 'person'}`)}
+          >
+            <Chip variant="add">Add person</Chip>
+          </OptionMenu>
         </div>
+        <p className="insp-hint">Linking records who a document concerns. It never shares it or grants access.</p>
       </section>
-      <section>
+
+      <section className="insp-group" aria-label="Tags">
         <h3 className="insp-label">Tags</h3>
         <div className="insp-chips">
-          {doc.tagIds.map((t) => (
-            <span key={t} className="tag-chip">{catalog.tags.get(t)?.name}</span>
-          ))}
+          {doc.tagIds.map((id) => {
+            const name = catalog.tags.get(id)?.name ?? '…';
+            return (
+              <Chip key={id} removeLabel={`Remove tag ${name}`} onRemove={() => save([{ op: 'removeTags', tagIds: [id] }], `Removed tag "${name}"`)}>
+                {name}
+              </Chip>
+            );
+          })}
+          <OptionMenu
+            label="Tags"
+            searchable
+            placeholder="Find or create a tag…"
+            options={tagOptions(catalog).filter((t) => !doc.tagIds.includes(t.id))}
+            value={[]}
+            onChange={([id]) => addTag(id, catalog.tags.get(id)?.name ?? '')}
+            onCreate={(name) => {
+              const existing = [...catalog.tags.values()].find((t) => t.name.toLowerCase() === name.toLowerCase());
+              if (!existing) client.saveTag({ name }).then((t) => addTag(t.id, t.name), fail);
+              else if (!doc.tagIds.includes(existing.id)) addTag(existing.id, existing.name);
+            }}
+          >
+            <Chip variant="add">Add tag</Chip>
+          </OptionMenu>
+        </div>
+      </section>
+
+      <section className="insp-group insp-storage" aria-label="Storage and integrity">
+        <h3 className="insp-label">Storage &amp; integrity</h3>
+        <p className="insp-integrity">
+          <Icon name="shield" size={14} />
+          <span>{integrity(doc.flags)}</span>
+        </p>
+        <div className="insp-actions">
+          <Button icon="download" className="grow" onClick={() => exportDocument(doc)}>Export</Button>
+          <Button icon="trash" aria-label="Move to trash" title="Move to trash" onClick={() => void trash()} />
         </div>
       </section>
     </div>
+  );
+}
+
+function integrity(flags: DocumentFlag[]): string {
+  const original = flags.includes('originalMissing') ? 'Original missing' : 'Original preserved';
+  const text = flags.includes('needsPassword') ? 'Locked, not indexed'
+    : flags.includes('indexing') ? 'Text still indexing'
+    : flags.includes('poorScan') ? 'Text partly readable'
+    : 'Text indexed';
+  return `${original} · ${text}`;
+}
+
+/** The display title as an editable heading. Enter or leaving saves, Escape reverts. */
+function TitleField({ title, onSave }: { title: string; onSave: (title: string) => void }) {
+  const cancelled = useRef(false);
+  return (
+    <textarea
+      className="insp-title insp-title-input"
+      rows={1}
+      defaultValue={title}
+      aria-label="Title"
+      spellCheck={false}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          e.stopPropagation();
+          cancelled.current = true;
+          e.currentTarget.value = title;
+          e.currentTarget.blur();
+        }
+      }}
+      onBlur={(e) => {
+        if (cancelled.current) return void (cancelled.current = false);
+        const next = e.currentTarget.value.replace(/\s+/g, ' ').trim();
+        if (!next) e.currentTarget.value = title;
+        else if (next !== title) onSave(next);
+      }}
+    />
+  );
+}
+
+// ponytail: always a full day; month/year precision shows as the 1st until the date model gets its own control.
+function DateField({ id, doc, save }: { id: string; doc: DocumentRecord; save: (c: DocumentChange[], m: string) => void }) {
+  const current = doc.date?.value ?? '';
+  const commit = (value: string) => {
+    if (value === current) return;
+    save([{ op: 'setDate', date: value ? { value, precision: 'day', source: 'user' } : null }], value ? `Dated ${value}` : 'Date removed');
+  };
+  return (
+    <input
+      id={id}
+      type="date"
+      className="insp-v insp-date mono"
+      defaultValue={current}
+      onBlur={(e) => commit(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          e.currentTarget.value = current;
+        }
+      }}
+    />
+  );
+}
+
+function PersonPill({ link, name, save }: { link: PersonLink; name: string; save: (c: DocumentChange[], m: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const cancelled = useRef(false);
+  const commit = (value: string) => {
+    setEditing(false);
+    if (cancelled.current) return void (cancelled.current = false);
+    const role = value.trim() || null;
+    if (role === link.role) return;
+    save(
+      [{ op: 'removePeople', people: [link] }, { op: 'addPeople', people: [{ personId: link.personId, role }] }],
+      role ? `${name} is now ${role}` : `Removed ${name}'s role`,
+    );
+  };
+  return (
+    <span className="insp-person">
+      <Avatar name={name} seed={link.personId} size={18} />
+      <span className="trunc">{name}</span>
+      {editing ? (
+        <input
+          className="insp-role-input"
+          autoFocus
+          defaultValue={link.role ?? ''}
+          placeholder="Role"
+          aria-label={`Role of ${name}`}
+          onBlur={(e) => commit(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              cancelled.current = true;
+              e.currentTarget.blur();
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className={`insp-role${link.role ? '' : ' empty'}`}
+          aria-label={link.role ? `Change role of ${name}, now ${link.role}` : `Add a role for ${name}`}
+          onClick={() => setEditing(true)}
+        >
+          {link.role ?? 'Add role'}
+        </button>
+      )}
+      <button
+        type="button"
+        className="insp-person-remove"
+        aria-label={`Unlink ${name}${link.role ? ` (${link.role})` : ''}`}
+        title="Unlink"
+        onClick={() => save([{ op: 'removePeople', people: [link] }], `Unlinked ${name}`)}
+      >
+        <Icon name="close" size={11} />
+      </button>
+    </span>
   );
 }

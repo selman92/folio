@@ -1,11 +1,69 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useApp } from '../app/state';
-import { useDocument, usePage } from '../client';
-import { IconButton } from '../ui';
+import {
+  isFolioError, queryKeys, useClient, useDocument, usePage,
+  type DocumentFlag, type DocumentRecord, type GetPageRequest, type Rect,
+} from '../client';
+import { useUpdateDocument } from '../inspector/useUpdateDocument';
+import { Button, Icon, IconButton } from '../ui';
+import * as actions from './actions';
+import { nextZoom, useReader, type Zoom } from './readerState';
 import './reader.css';
 
-/** Placeholder; track F replaces it. Page image, search highlight, page navigation. */
+type Action = [label: string, run: (doc: DocumentRecord) => void];
+
+/** Recovery copy and next actions, one per flag (plan §02 "Recover"). */
+export const RECOVERY: Record<DocumentFlag, { title: string; body: string; actions: Action[] }> = {
+  needsPassword: {
+    title: 'Waiting for password',
+    body: 'This PDF is locked. Enter its password once to preview and search it. Until then it stays findable by title, tags and people.',
+    actions: [['Enter password', actions.enterPassword]],
+  },
+  indexing: {
+    title: 'Text still indexing',
+    body: 'You can read it now. Search and text selection include it once indexing finishes.',
+    actions: [['Index this first', actions.indexFirst]],
+  },
+  previewUnavailable: {
+    title: 'Preview unavailable',
+    body: 'Folio could not draw this page. The original file is untouched.',
+    actions: [['Try again', actions.retryPreview], ['Open original', actions.openOriginal]],
+  },
+  poorScan: {
+    title: 'Choose a clearer scan',
+    body: 'Parts of this scan are hard to read, so search may miss words on it.',
+    actions: [['Replace scan', actions.replaceScan]],
+  },
+  originalMissing: {
+    title: 'Original missing',
+    body: 'The stored file cannot be found. Title, filing and extracted text are still here.',
+    actions: [['Locate original', actions.locateOriginal]],
+  },
+};
+
+/** Flags that leave nothing to show when the page has no image. */
+const BLOCKING: DocumentFlag[] = ['needsPassword', 'previewUnavailable', 'originalMissing'];
+const DEFAULT_ASPECT = 400 / 552;
+
+/** Page-fraction rectangle as absolute CSS percentages. */
+export const rectStyle = (r: Rect): CSSProperties => ({
+  left: `${r.x * 100}%`,
+  top: `${r.y * 100}%`,
+  width: `${r.w * 100}%`,
+  height: `${r.h * 100}%`,
+});
+
+/** The selected document's page with search, find and evidence highlights. Fills its container. */
 export function Reader() {
   const selectedId = useApp((s) => s.selectedId);
+  const { data: doc, isError } = useDocument(selectedId);
+  if (!selectedId) return <p className="rd-empty">Select a document to preview</p>;
+  if (!doc) return isError ? <p className="rd-empty">This document is no longer available</p> : <div className="rd"><div className="rd-bar" /></div>;
+  return <DocumentReader doc={doc} />;
+}
+
+function DocumentReader({ doc }: { doc: DocumentRecord }) {
   const page = useApp((s) => s.page);
   const setPage = useApp((s) => s.setPage);
   const query = useApp((s) => s.query);
@@ -13,46 +71,321 @@ export function Reader() {
   const inspectorOpen = useApp((s) => s.inspectorOpen);
   const toggleInspector = useApp((s) => s.toggleInspector);
   const closeReader = useApp((s) => s.closeReader);
-  const { data: doc } = useDocument(selectedId);
-  const pages = Math.max(1, doc?.pageCount ?? 1);
-  const current = Math.min(page, pages);
-  const { data: view } = usePage(
-    doc ? { revisionId: doc.revisionId, page: current, scale: 'x1', highlight: query.trim() || undefined } : null,
-  );
+  const client = useClient();
+  const qc = useQueryClient();
+  const update = useUpdateDocument();
 
-  if (!selectedId) return <p className="reader-empty">Select a document to preview</p>;
+  const rev = doc.revisionId;
+  const pages = Math.max(1, doc.pageCount);
+  const current = Math.min(Math.max(1, page), pages);
+  const zoom = useReader((s) => s.views[rev]?.zoom ?? 1);
+  const remember = useReader((s) => s.remember);
+  const evidence = useReader((s) => (s.evidence?.documentId === doc.id ? s.evidence.items : null));
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [findFocus, setFindFocus] = useState(0);
+  const [findDraft, setFindDraft] = useState('');
+  const [findTerm, setFindTerm] = useState('');
+  const [findStatus, setFindStatus] = useState('');
+  const findInput = useRef<HTMLInputElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const paperRef = useRef<HTMLDivElement>(null);
+
+  const term = (findOpen && findTerm) || query.trim();
+  const req = (p: number, highlight = term): GetPageRequest => ({
+    revisionId: rev,
+    page: p,
+    scale: zoom === 'width' || zoom > 1.25 ? 'x2' : 'x1',
+    highlight: highlight || undefined,
+  });
+  const pageQuery = usePage(doc.pageCount > 0 ? req(current) : null);
+  const view = pageQuery.data;
+  const error = pageQuery.error;
+
+  const go = (p: number) => setPage(Math.min(Math.max(1, p), pages));
+  const setZoom = (z: Zoom) => remember(rev, { zoom: z });
+  const stepZoom = (dir: 1 | -1) => {
+    let from = zoom;
+    if (from === 'width') {
+      // Express fit-width as a multiple of fit-page so the next step continues from what is on screen.
+      const ratio = (paperRef.current?.offsetHeight ?? 0) / Math.min(canvasRef.current?.clientHeight ?? 0, 680);
+      from = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+    }
+    setZoom(nextZoom(from, dir));
+  };
+
+  // Reopen a revision where it was left, unless a search hit chose the page.
+  useEffect(() => {
+    const saved = useReader.getState().views[rev];
+    const app = useApp.getState();
+    if (saved && saved.page !== 1 && app.page === 1 && !app.query.trim()) app.setPage(Math.min(saved.page, pages));
+  }, [rev]); // only when the revision changes
+  useEffect(() => remember(rev, { page: current }), [rev, current, remember]);
+
+  // New page starts at its top; a highlight on it scrolls into view.
+  useEffect(() => {
+    if (canvasRef.current) canvasRef.current.scrollTop = 0;
+  }, [rev, current]);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const paper = paperRef.current;
+    const mark = paper?.querySelector<HTMLElement>('.rd-hl, .rd-evidence');
+    if (canvas && paper && mark) canvas.scrollTop = paper.offsetTop + mark.offsetTop - canvas.clientHeight / 3;
+  }, [view, evidence, zoom]);
+
+  // Ctrl/Cmd+F opens find within the document instead of the webview's own find.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFindOpen(true);
+        setFindFocus((n) => n + 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  useEffect(() => {
+    if (findOpen) findInput.current?.select();
+  }, [findOpen, findFocus]);
+
+  const closeFind = () => {
+    setFindOpen(false);
+    setFindTerm('');
+    setFindStatus('');
+    canvasRef.current?.focus();
+  };
+
+  // ponytail: one getPage per page until a match; ask the core for match pages if documents get long.
+  const findNext = async (dir: 1 | -1) => {
+    const t = findDraft.trim();
+    if (!t) return;
+    const fresh = t !== findTerm;
+    setFindTerm(t);
+    setFindStatus('Searching…');
+    for (let i = fresh ? 0 : 1; i < pages + (fresh ? 0 : 1); i++) {
+      const p = ((((current - 1 + dir * i) % pages) + pages) % pages) + 1;
+      const r = req(p, t);
+      try {
+        const v = await qc.fetchQuery({ queryKey: queryKeys.page(r), queryFn: () => client.getPage(r) });
+        if (v.highlights.length) {
+          go(p);
+          setFindStatus(pages > 1 ? `Page ${p}` : 'Found');
+          return;
+        }
+      } catch {
+        // an unreadable page has no matches to show
+      }
+    }
+    setFindStatus('No matches');
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    if (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;
+    switch (e.key) {
+      case 'PageDown': case 'ArrowRight': go(current + 1); break;
+      case 'PageUp': case 'ArrowLeft': go(current - 1); break;
+      case '+': case '=': stepZoom(1); break;
+      case '-': stepZoom(-1); break;
+      case '0': setZoom(1); break;
+      default: return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const blocked = doc.flags.find((f) => BLOCKING.includes(f));
+  const errorFlag: DocumentFlag | undefined = error
+    ? isFolioError(error) && error.class === 'needsPassword' ? 'needsPassword' : 'previewUnavailable'
+    : undefined;
+  const cardFlag = view?.imageUrl ? undefined : (blocked ?? errorFlag);
+  const notes = doc.flags.filter((f) => f !== cardFlag);
+  const marks = evidence?.filter((e) => e.page === current && e.rect) ?? [];
+  const aspect = view && view.height > 0 ? view.width / view.height : DEFAULT_ASPECT;
+  const paperStyle = { '--rd-aspect': aspect, '--rd-zoom': zoom === 'width' ? 1 : zoom } as CSSProperties;
 
   return (
-    <div className="reader">
-      <div className="reader-bar">
-        <span className="grow trunc">
-          <span className="reader-title">{doc?.title}</span>
-          <span className="reader-orig mono">{doc?.originalFilename}</span>
-        </span>
-        <IconButton icon="panel" label="Toggle inspector" active={inspectorOpen} onClick={toggleInspector} />
+    <div className="rd" onKeyDown={onKeyDown}>
+      <div className="rd-bar">
+        <div className="grow trunc">
+          <h2 className="rd-title">{doc.title}</h2>
+          <span className="rd-orig mono">{doc.originalFilename}</span>
+        </div>
+        {doc.reviewState === 'inbox' && <span className="rd-badge">Needs review</span>}
+        <IconButton
+          icon="star"
+          label="Star"
+          className="rd-star"
+          active={doc.starred}
+          filled={doc.starred}
+          onClick={() =>
+            void update(doc, [{ op: 'setStarred', starred: !doc.starred }], doc.starred ? `Removed star from "${doc.title}"` : `Starred "${doc.title}"`)
+          }
+        />
+        <IconButton icon="panel" label="Inspector" active={inspectorOpen} onClick={toggleInspector} />
         {layout !== 'split' && <IconButton icon="close" label="Close reader" onClick={closeReader} />}
       </div>
-      <div className="reader-canvas">
-        {view?.imageUrl && (
-          <div className="paper" style={{ aspectRatio: `${view.width} / ${view.height}` }}>
-            <img src={view.imageUrl} alt={`Page ${view.page} of ${doc?.title ?? 'document'}`} />
-            {view.highlights.map((r, i) => (
-              <span
-                key={i}
-                className="paper-highlight"
-                style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
-              />
-            ))}
-          </div>
+
+      {notes.length > 0 && (
+        <div className="rd-notes">
+          {notes.map((f) => <Recovery key={f} flag={f} doc={doc} />)}
+        </div>
+      )}
+
+      <div className="rd-stage">
+        <div className="rd-canvas" ref={canvasRef} tabIndex={0} role="region" aria-label={`Page ${current} of ${pages}`}>
+          {view?.imageUrl ? (
+            <div className="rd-paper" ref={paperRef} style={paperStyle} data-fit={zoom === 'width' ? 'width' : undefined}>
+              <img src={view.imageUrl} alt={`Page ${view.page} of ${doc.title}`} draggable={false} />
+              {view.highlights.map((r, i) => <span key={`h${i}`} className="rd-hl paper-highlight" style={rectStyle(r)} />)}
+              {marks.map((e, i) => <span key={`e${i}`} className="rd-evidence" style={rectStyle(e.rect!)} />)}
+              {view.textBoxes.length > 0 && (
+                // ponytail: words joined by spaces, line breaks lost on copy; group boxes into lines if users copy paragraphs.
+                <div className="rd-text">
+                  {view.textBoxes.map((b, i) => (
+                    <span key={i} style={{ ...rectStyle(b.rect), fontSize: `${b.rect.h * 85}cqh` }}>{b.text} </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : cardFlag ? (
+            <Recovery flag={cardFlag} doc={doc} card retry={error ? () => void pageQuery.refetch() : undefined} />
+          ) : (
+            <div className="rd-paper rd-skeleton" style={paperStyle} role="img" aria-label="Loading page" />
+          )}
+        </div>
+
+        {findOpen && (
+          <form
+            className="rd-find"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void findNext(1);
+            }}
+          >
+            <Icon name="search" size={14} />
+            <input
+              ref={findInput}
+              className="grow"
+              value={findDraft}
+              placeholder="Find in document"
+              aria-label="Find in document"
+              onChange={(e) => setFindDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeFind();
+                } else if (e.key === 'Enter' && e.shiftKey) {
+                  e.preventDefault();
+                  void findNext(-1);
+                }
+              }}
+            />
+            <span className="rd-find-status" aria-live="polite">{findStatus}</span>
+            <IconButton icon="left" label="Previous match" size={14} onClick={() => void findNext(-1)} />
+            <IconButton icon="right" label="Next match" size={14} type="submit" />
+            <IconButton icon="close" label="Close find" size={14} onClick={closeFind} />
+          </form>
         )}
+
+        <div className="rd-dock" role="group" aria-label="Page controls">
+          <IconButton icon="left" label="Previous page" size={14} disabled={current <= 1} onClick={() => go(current - 1)} />
+          <PageJump current={current} pages={pages} go={go} />
+          <IconButton icon="right" label="Next page" size={14} disabled={current >= pages} onClick={() => go(current + 1)} />
+          <span className="rd-dock-sep" />
+          <GlyphButton d={ZOOM_OUT} label="Zoom out" onClick={() => stepZoom(-1)} />
+          <IconButton icon="zoom" label="Zoom in" size={14} onClick={() => stepZoom(1)} />
+          <GlyphButton d={FIT_WIDTH} label="Fit width" active={zoom === 'width'} onClick={() => setZoom(zoom === 'width' ? 1 : 'width')} />
+          <span className="rd-dock-sep" />
+          <IconButton
+            icon="search"
+            label="Find"
+            size={14}
+            active={findOpen}
+            onClick={() => (findOpen ? closeFind() : (setFindOpen(true), setFindFocus((n) => n + 1)))}
+          />
+        </div>
       </div>
-      <div className="reader-dock">
-        <IconButton icon="left" label="Previous page" size={14} disabled={current <= 1} onClick={() => setPage(current - 1)} />
-        <span className="mono dock-page">
-          {current} / {pages}
-        </span>
-        <IconButton icon="right" label="Next page" size={14} disabled={current >= pages} onClick={() => setPage(current + 1)} />
+      <p className="sr-only" aria-live="polite">Page {current} of {pages}</p>
+    </div>
+  );
+}
+
+function Recovery({ flag, doc, card, retry }: { flag: DocumentFlag; doc: DocumentRecord; card?: boolean; retry?: () => void }) {
+  const r = RECOVERY[flag];
+  const list: Action[] = retry ? [['Try again', retry], ...r.actions.filter(([label]) => label !== 'Try again')] : r.actions;
+  return (
+    <div className={card ? 'rd-recover rd-recover-card' : 'rd-recover'} role="group" aria-label={r.title}>
+      <div className="grow">
+        <h3 className="rd-recover-title">{r.title}</h3>
+        <p className="rd-recover-body">{r.body}</p>
+      </div>
+      <div className="rd-recover-actions">
+        {list.map(([label, run], i) => (
+          <Button key={label} variant={card && i === 0 ? 'primary' : 'outline'} onClick={() => run(doc)}>
+            {label}
+          </Button>
+        ))}
       </div>
     </div>
+  );
+}
+
+/** "2 / 2"; click to type a page number. */
+function PageJump({ current, pages, go }: { current: number; pages: number; go: (p: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const was = useRef(false);
+  useEffect(() => {
+    if (was.current && !editing) button.current?.focus();
+    was.current = editing;
+  }, [editing]);
+
+  if (!editing) {
+    return (
+      <button ref={button} type="button" className="rd-page mono" title="Go to page" onClick={() => setEditing(true)}>
+        {current} / {pages}
+      </button>
+    );
+  }
+  return (
+    <input
+      className="rd-page-input mono"
+      type="number"
+      min={1}
+      max={pages}
+      defaultValue={current}
+      autoFocus
+      aria-label={`Go to page, 1 to ${pages}`}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => setEditing(false)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          const n = Math.round(Number(e.currentTarget.value));
+          if (n) go(n);
+          setEditing(false);
+        } else if (e.key === 'Escape') {
+          e.stopPropagation();
+          setEditing(false);
+        }
+      }}
+    />
+  );
+}
+
+// Two dock glyphs the shared icon set lacks (requested from the orchestrator), drawn the same way.
+const ZOOM_OUT = 'M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35M8 11h6';
+const FIT_WIDTH = 'M4 5v14M20 5v14M8 12h8M10.5 9.5L8 12l2.5 2.5M13.5 9.5L16 12l-2.5 2.5';
+
+function GlyphButton({ d, label, active, onClick }: { d: string; label: string; active?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className={`btn-icon ${active ? 'active' : ''}`} aria-label={label} title={label} aria-pressed={active} onClick={onClick}>
+      <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={d} />
+      </svg>
+    </button>
   );
 }

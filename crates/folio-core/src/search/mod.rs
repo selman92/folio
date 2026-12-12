@@ -34,7 +34,7 @@ const MAX_TOKENS: usize = 32;
 const PREFIX_MIN: usize = 3;
 /// A prefix expanding to more terms than this is narrowed to the first ones, alphabetically.
 const PREFIX_CAP: usize = 64;
-/// Rows each ranked lane reads; beyond these, `total` falls back to a count query.
+/// Rows each lane ranks (pages, documents); `total` still counts every match.
 const PAGE_CAP: usize = 3000;
 const META_CAP: usize = 1000;
 /// Identifier lookup: longest normalised key and most spellings tried per index.
@@ -267,95 +267,106 @@ fn identifier_spellings(c: &Connection, fts: &str, key: &[char]) -> Result<Vec<V
     Ok(w.out)
 }
 
-// Lane queries materialize the FTS match first and fix the join order with CROSS JOIN (which
-// SQLite never reorders). Left to the planner, a selective scope made it drive from `document`
-// and re-run the MATCH per row, and a broad one made it scan page_ref per scope row: seconds.
+// Every lane reads all of its matches once: the ranked list comes from them and so does the
+// exact `total` (each matching document's scope flags land in `Matched`), so nothing re-runs a
+// MATCH to count. Joins are fixed with CROSS JOIN, which SQLite never reorders: left to the
+// planner, a selective scope made it drive from `document` and re-run the MATCH per row.
 
-/// Best page per document, best first. With a `broad` scope (most pages in scope) it first maps
-/// only the 2 × PAGE_CAP best-scoring matches to documents, and keeps that answer only when it
-/// provably holds the top in-scope rows; otherwise every match is filtered before the limit.
-// ponytail: bm25 is still computed for every match (~40 ms per 90k pages); a word on nearly
-// every page misses the 100 ms p95. Upgrade: rank by a cheaper signal past a match-count
-// threshold, or report totals as "N+" for such queries.
-fn page_lane(c: &Connection, expr: &str, pred: &Pred, broad: bool) -> Result<(Vec<(String, u32)>, bool), FolioError> {
-    let run = |fts_limit: Option<usize>| -> Result<(Vec<(String, u32)>, usize, i64), FolioError> {
-        // FTS5's own ORDER BY rank is slower than sorting bm25() here.
-        let (top, cut) = match fts_limit {
-            Some(k) => ("MATERIALIZED", format!("(SELECT id, score FROM m ORDER BY score, id LIMIT {k})")),
-            None => ("NOT MATERIALIZED", "m".to_string()),
-        };
-        let sql = format!(
-            "WITH m AS MATERIALIZED (SELECT rowid AS id, bm25(page_fts) AS score FROM page_fts WHERE page_fts MATCH ?),
-                  top AS {top} (SELECT id, score FROM {cut}),
-                  hits AS MATERIALIZED (
-                    SELECT pr.revision_id AS rev, pr.ordinal AS ordinal, m.score AS score FROM top AS m
-                    CROSS JOIN page_ref pr ON pr.id = m.id
-                    WHERE pr.revision_id IN (SELECT d.current_revision_id FROM document d WHERE {})
-                    ORDER BY m.score, pr.id LIMIT {PAGE_CAP})
-             SELECT r.document_id, hits.ordinal, (SELECT count(*) FROM top) FROM hits
-             CROSS JOIN revision r ON r.id = hits.rev
-             ORDER BY hits.score, r.document_id, hits.ordinal",
-            pred.sql
-        );
-        let params = std::iter::once(Value::Text(expr.into())).chain(pred.params.iter().cloned());
-        let mut stmt = c.prepare_cached(&sql)?;
-        let mut rows = stmt.query(params_from_iter(params))?;
-        let (mut out, mut seen, mut n, mut matched) = (Vec::new(), HashSet::new(), 0, 0);
-        while let Some(r) = rows.next()? {
-            n += 1;
-            matched = r.get(2)?;
-            let id: String = r.get(0)?;
-            if seen.insert(id.clone()) {
-                out.push((id, r.get(1)?));
-            }
+/// Matching documents: id -> (in the requested scope, in the library outside the trash).
+type Matched = HashMap<String, (bool, bool)>;
+
+/// The requested scope and the whole library, as two 0/1 result columns plus their parameters.
+fn scope_columns(pred: &Pred, everywhere: &Pred) -> (String, Vec<Value>) {
+    let sql = format!("coalesce({}, 0), coalesce({}, 0)", pred.sql, everywhere.sql); // NULL IN (...) is NULL
+    (sql, pred.params.iter().chain(&everywhere.params).cloned().collect())
+}
+
+/// Best page per in-scope document, best first, taken from the PAGE_CAP best in-scope pages
+/// (score, then page id); ties between documents go to the lower ID, within one to the first page.
+// ponytail: bm25 is computed for every match (~40 ms for a word on all 100k pages, linear
+// beyond). Past ~1M pages rank the commonest words by a cheaper signal or cap the scan.
+fn page_lane(c: &Connection, expr: &str, scopes: (&Pred, &Pred), matched: &mut Matched) -> Result<Vec<(String, u32)>, FolioError> {
+    // Score and map every match in one pass; ranking happens here, not in an SQL sort.
+    let mut revisions: HashMap<String, u32> = HashMap::new();
+    let mut pages: Vec<(f64, i64, u32, u32)> = Vec::new(); // score, page id, revision, ordinal
+    let mut stmt = c.prepare_cached(
+        "SELECT pr.revision_id, pr.ordinal, pr.id, bm25(page_fts) FROM page_fts
+         CROSS JOIN page_ref pr ON pr.id = page_fts.rowid WHERE page_fts MATCH ?1",
+    )?;
+    let mut rows = stmt.query([expr])?;
+    let mut last = (String::new(), u32::MAX);
+    while let Some(r) = rows.next()? {
+        let rev = r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        // Matches come in page order, so a revision's pages mostly arrive together.
+        if last.1 == u32::MAX || rev != last.0 {
+            let next = revisions.len() as u32;
+            last = (rev.to_owned(), *revisions.entry(rev.to_owned()).or_insert(next));
         }
-        Ok((out, n, matched))
-    };
-    if broad {
-        let k = 2 * PAGE_CAP;
-        let (out, n, matched) = run(Some(k))?;
-        // Either the top k matches already held PAGE_CAP in-scope rows, or there were fewer
-        // than k matches at all: both equal ranking everything first.
-        if n == PAGE_CAP || (n > 0 && (matched as usize) < k) {
-            return Ok((out, n == PAGE_CAP));
+        pages.push((r.get(3)?, r.get(2)?, last.1, r.get(1)?));
+    }
+    drop(rows);
+    if pages.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Matched revisions -> their documents, where the revision is current.
+    let mut names = vec![""; revisions.len()];
+    for (name, &i) in &revisions {
+        names[i as usize] = name;
+    }
+    let (columns, mut params) = scope_columns(scopes.0, scopes.1);
+    params.push(Value::Text(serde_json::to_string(&names)?));
+    let mut stmt = c.prepare_cached(&format!(
+        "SELECT j.key, d.id, {columns} FROM json_each(?) j CROSS JOIN document d ON d.current_revision_id = j.value"
+    ))?;
+    let mut docs: Vec<Option<String>> = vec![None; names.len()];
+    let mut rows = stmt.query(params_from_iter(params))?;
+    while let Some(r) = rows.next()? {
+        let (i, id, scoped, all): (i64, String, bool, bool) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+        if scoped || all {
+            matched.insert(id.clone(), (scoped, all));
+        }
+        if scoped {
+            docs[i as usize] = Some(id);
         }
     }
-    let (out, n, _) = run(None)?;
-    Ok((out, n == PAGE_CAP))
+
+    // bm25 of a match is never 0, so total_cmp orders scores as SQL does.
+    let mut hits: Vec<(f64, i64, &String, u32)> =
+        pages.into_iter().filter_map(|(s, id, rev, ord)| docs[rev as usize].as_ref().map(|d| (s, id, d, ord))).collect();
+    if hits.len() > PAGE_CAP {
+        hits.select_nth_unstable_by(PAGE_CAP - 1, |a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        hits.truncate(PAGE_CAP);
+    }
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.2.cmp(b.2)).then(a.3.cmp(&b.3)));
+    let mut seen = HashSet::new();
+    Ok(hits.into_iter().filter(|h| seen.insert(h.2)).map(|h| (h.2.clone(), h.3)).collect())
 }
 
-/// Documents whose title, filename or labels match, title weighted highest; with titles.
-fn meta_lane(c: &Connection, expr: &str, pred: &Pred) -> Result<(Vec<(String, String)>, bool), FolioError> {
-    let sql = format!(
+/// Documents whose title, filename or labels match, title weighted highest; with titles. Ranks
+/// the first META_CAP in scope.
+fn meta_lane(c: &Connection, expr: &str, scopes: (&Pred, &Pred), matched: &mut Matched) -> Result<Vec<(String, String)>, FolioError> {
+    let (columns, params) = scope_columns(scopes.0, scopes.1);
+    let mut stmt = c.prepare_cached(&format!(
         "WITH m AS MATERIALIZED (SELECT rowid AS id, bm25(document_fts, 0.0, 10.0, 4.0, 2.0) AS score
                                  FROM document_fts WHERE document_fts MATCH ?)
-         SELECT d.id, d.title FROM m
+         SELECT d.id, d.title, {columns} FROM m
          CROSS JOIN document_search s ON s.id = m.id
          CROSS JOIN document d ON d.id = s.document_id
-         WHERE {}
-         ORDER BY m.score, d.id LIMIT {META_CAP}",
-        pred.sql
-    );
-    let params = std::iter::once(Value::Text(expr.into())).chain(pred.params.iter().cloned());
-    let mut stmt = c.prepare_cached(&sql)?;
-    let out: Vec<(String, String)> =
-        stmt.query_map(params_from_iter(params), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    let capped = out.len() == META_CAP;
-    Ok((out, capped))
-}
-
-/// Documents in `pred` matching either index.
-fn count_matches(c: &Connection, page_expr: &str, meta_expr: &str, pred: &Pred) -> Result<u32, FolioError> {
-    let sql = format!(
-        "SELECT count(*) FROM document d WHERE {} AND (
-           d.id IN (SELECT s.document_id FROM document_fts CROSS JOIN document_search s ON s.id = document_fts.rowid
-                    WHERE document_fts MATCH ?)
-           OR d.current_revision_id IN (SELECT pr.revision_id FROM page_fts CROSS JOIN page_ref pr ON pr.id = page_fts.rowid
-                    WHERE page_fts MATCH ?))",
-        pred.sql
-    );
-    let params = pred.params.iter().cloned().chain([Value::Text(meta_expr.into()), Value::Text(page_expr.into())]);
-    Ok(c.query_row(&sql, params_from_iter(params), |r| r.get(0))?)
+         ORDER BY m.score, d.id"
+    ))?;
+    let mut out = Vec::new();
+    let mut rows = stmt.query(params_from_iter(std::iter::once(Value::Text(expr.into())).chain(params)))?;
+    while let Some(r) = rows.next()? {
+        let (id, scoped, all): (String, bool, bool) = (r.get(0)?, r.get(2)?, r.get(3)?);
+        if scoped && out.len() < META_CAP {
+            out.push((id.clone(), r.get(1)?));
+        }
+        if scoped || all {
+            matched.insert(id, (scoped, all));
+        }
+    }
+    Ok(out)
 }
 
 struct Candidate {
@@ -368,23 +379,20 @@ struct Candidate {
 
 struct Ranking {
     candidates: Vec<Candidate>,
-    capped: bool,
     patterns: Vec<Pattern>,
-    page_expr: String,
-    meta_expr: String,
+    matched: Matched,
 }
 
 /// Identifier, metadata and page lanes, fused by reciprocal rank. Scope, active revision,
 /// trash and facets apply inside every lane query, before its limit.
-fn rank(c: &Connection, terms: &[Term], pred: &Pred, broad: bool) -> Result<Ranking, FolioError> {
+fn rank(c: &Connection, terms: &[Term], scopes: (&Pred, &Pred)) -> Result<Ranking, FolioError> {
     let page_general = fts_expr(c, terms, "page_vocab")?;
     let meta_general = fts_expr(c, terms, "document_vocab")?;
-    let (mut page_expr, mut meta_expr) = (page_general.clone(), meta_general.clone());
     let mut patterns: Vec<Pattern> = terms.iter().map(|t| t.pattern.clone()).collect();
     let words: Vec<&String> = terms.iter().flat_map(|t| &t.pattern.tokens).collect();
 
+    let mut matched = Matched::new();
     let mut found: HashMap<String, Candidate> = HashMap::new();
-    let mut capped = false;
     let mut credit = |id: &str, rank: usize, page: Option<u32>, exact: bool| {
         let cand = found.entry(id.to_owned()).or_insert_with(|| Candidate { id: id.to_owned(), page: None, tier: 1, score: 0.0 });
         cand.score += 1.0 / (RRF_K + rank as f64 + 1.0);
@@ -395,37 +403,32 @@ fn rank(c: &Connection, terms: &[Term], pred: &Pred, broad: bool) -> Result<Rank
     };
 
     if let Some(key) = identifier_key(terms) {
-        for (fts, expr) in [("page_fts", &mut page_expr), ("document_fts", &mut meta_expr)] {
+        for fts in ["page_fts", "document_fts"] {
             let spellings = identifier_spellings(c, fts, &key)?;
             let Some(ids) = any_of(&spellings) else { continue };
             if fts == "page_fts" {
-                let (rows, cap) = page_lane(c, &ids, pred, broad)?;
-                capped |= cap;
+                let rows = page_lane(c, &ids, scopes, &mut matched)?;
                 rows.iter().enumerate().for_each(|(i, (id, page))| credit(id, i, Some(*page), true));
             } else {
-                let (rows, cap) = meta_lane(c, &ids, pred)?;
-                capped |= cap;
+                let rows = meta_lane(c, &ids, scopes, &mut matched)?;
                 rows.iter().enumerate().for_each(|(i, (id, _))| credit(id, i, None, true));
             }
-            *expr = format!("({expr}) OR {ids}");
             patterns.extend(spellings.into_iter().map(|tokens| Pattern { tokens, prefix: false }));
         }
     }
 
-    let (rows, cap) = meta_lane(c, &meta_general, pred)?;
-    capped |= cap;
+    let rows = meta_lane(c, &meta_general, scopes, &mut matched)?;
     for (i, (id, title)) in rows.iter().enumerate() {
         let title_words: Vec<String> = text::tokens(title).into_iter().map(|t| t.folded).collect();
         let whole_title = title_words.len() == words.len() && title_words.iter().zip(&words).all(|(a, b)| a == *b);
         credit(id, i, None, whole_title);
     }
-    let (rows, cap) = page_lane(c, &page_general, pred, broad)?;
-    capped |= cap;
+    let rows = page_lane(c, &page_general, scopes, &mut matched)?;
     rows.iter().enumerate().for_each(|(i, (id, page))| credit(id, i, Some(*page), false));
 
     let mut candidates: Vec<Candidate> = found.into_values().collect();
     candidates.sort_by(|a, b| a.tier.cmp(&b.tier).then(b.score.total_cmp(&a.score)).then_with(|| a.id.cmp(&b.id)));
-    Ok(Ranking { candidates, capped, patterns, page_expr, meta_expr })
+    Ok(Ranking { candidates, patterns, matched })
 }
 
 /// Pages of active documents still waiting for extraction or OCR. Page text is indexed by
@@ -471,12 +474,12 @@ pub fn search(lib: &Library, req: SearchRequest) -> Result<SearchResponse, Folio
             next_cursor: None,
         };
         let pred = filter::predicate(c, lib.id(), &req.scope, &req.filters)?;
-        let broad = req.scope == Scope::Library && req.filters == Filters::default();
+        let everywhere = filter::predicate(c, lib.id(), &Scope::Library, &Filters::default())?;
         if terms.is_empty() {
             return Ok(response);
         }
 
-        let Ranking { mut candidates, capped, patterns, page_expr, meta_expr } = rank(c, &terms, &pred, broad)?;
+        let Ranking { mut candidates, patterns, matched } = rank(c, &terms, (&pred, &everywhere))?;
         if req.sort != SortOrder::Relevance {
             let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
             let sql = format!(
@@ -491,14 +494,10 @@ pub fn search(lib: &Library, req: SearchRequest) -> Result<SearchResponse, Folio
             candidates = order.into_iter().filter_map(|id| by_id.remove(&id)).collect();
         }
 
-        response.total = if capped { count_matches(c, &page_expr, &meta_expr, &pred)? } else { candidates.len() as u32 };
-        if !broad {
-            let everywhere = filter::predicate(c, lib.id(), &Scope::Library, &Filters::default())?;
-            let all = count_matches(c, &page_expr, &meta_expr, &everywhere)?;
-            // Trash is disjoint from the library; every other scope is a subset of it.
-            response.matches_outside_scope =
-                if req.scope == Scope::Trash { all } else { all.saturating_sub(response.total) };
-        }
+        response.total = matched.values().filter(|m| m.0).count() as u32;
+        let all = matched.values().filter(|m| m.1).count() as u32;
+        // Trash is disjoint from the library; every other scope is a subset of it.
+        response.matches_outside_scope = if req.scope == Scope::Trash { all } else { all.saturating_sub(response.total) };
 
         let end = (offset + limit).min(candidates.len());
         let slice = &candidates[offset.min(end)..end];

@@ -32,27 +32,58 @@ export function useClient(): DocumentClient {
   return client;
 }
 
+/**
+ * Runs `fn` at once, then at most once more per `ms` while calls keep coming. A bulk import
+ * sends about ten change events a second; refetching on each kept the reader busy and the
+ * screen seconds stale.
+ */
+function throttle(fn: () => void, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let again = false;
+  const run = () => {
+    if (timer) {
+      again = true;
+      return;
+    }
+    fn();
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (again) {
+        again = false;
+        run();
+      }
+    }, ms);
+  };
+  run.cancel = () => clearTimeout(timer);
+  return run;
+}
+
 /** Invalidates cached queries when the library changes. */
 function EventBridge({ client }: { client: DocumentClient }) {
   const qc = useQueryClient();
-  useEffect(
-    () =>
-      client.subscribe((e) => {
-        switch (e.type) {
-          case 'documentsChanged':
-          case 'catalogChanged':
-            // ponytail: refetch everything active; narrow by key if it ever costs frames.
-            void qc.invalidateQueries();
-            break;
-          case 'jobProgress':
-            qc.setQueryData(queryKeys.jobProgress, e);
-            break;
-          case 'libraryStatus':
-            void qc.invalidateQueries({ queryKey: queryKeys.sidebar });
-            break;
-        }
-      }),
-    [client, qc],
-  );
+  useEffect(() => {
+    // ponytail: refetch everything active; narrow by key if it ever costs frames.
+    const all = throttle(() => void qc.invalidateQueries(), 500);
+    const sidebar = throttle(() => void qc.invalidateQueries({ queryKey: queryKeys.sidebar }), 500);
+    const off = client.subscribe((e) => {
+      switch (e.type) {
+        case 'documentsChanged':
+        case 'catalogChanged':
+          all();
+          break;
+        case 'jobProgress':
+          qc.setQueryData(queryKeys.jobProgress, e);
+          break;
+        case 'libraryStatus':
+          sidebar();
+          break;
+      }
+    });
+    return () => {
+      off();
+      all.cancel();
+      sidebar.cancel();
+    };
+  }, [client, qc]);
   return null;
 }

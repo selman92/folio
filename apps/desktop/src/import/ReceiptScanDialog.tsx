@@ -298,7 +298,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
                 ))}
               </div>
 
-              <div className="rcpt-grid-3">
+              <div className="rcpt-grid-3 rcpt-totals">
                 <label className="rcpt-field">
                   Tax / KDV
                   <input

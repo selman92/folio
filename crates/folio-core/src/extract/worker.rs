@@ -75,7 +75,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
         }
         Request::Extract { path, kind: Kind::Pdf, password, ocr_langs } => {
             let pdfium = bind_pdfium()?;
-            let doc = match open_pdf(&pdfium, &path, password.as_deref()) {
+            let doc = match open_pdf(&pdfium, &path, password.as_ref().map(|s| s.0.as_str())) {
                 Ok(doc) => doc,
                 Err(m) => return send(m),
             };
@@ -113,7 +113,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
             let img = match kind {
                 Kind::Pdf => {
                     let pdfium = bind_pdfium()?;
-                    let doc = match open_pdf(&pdfium, &path, password.as_deref()) {
+                    let doc = match open_pdf(&pdfium, &path, password.as_ref().map(|s| s.0.as_str())) {
                         Ok(doc) => doc,
                         Err(m) => return send(m),
                     };

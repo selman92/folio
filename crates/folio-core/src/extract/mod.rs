@@ -33,7 +33,10 @@ pub const ENGINE_VERSION: &str = "b2-pdfium8179-ppocrv5";
 // ponytail: flags ride on failed job rows because the schema routes flags through
 // `job.error_class`; a dedicated flag column would stop them counting as failed jobs.
 pub const FLAG_ENGINE: &str = "extract-flag";
-
+/// Flag-row class kept after a password-protected PDF was extracted with its password, so
+/// the revision stays known as locked. Not a document flag by itself: the host shows
+/// `NeedsPassword` for it whenever it holds no session password.
+pub const ENCRYPTED: &str = "encrypted";
 
 // Caps on untrusted input and on what the worker may send back.
 const MAX_INPUT_BYTES: u64 = 512 << 20;
@@ -67,8 +70,20 @@ enum Kind {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Request {
-    Extract { path: PathBuf, kind: Kind, password: Option<String>, ocr_langs: Vec<String> },
-    Render { path: PathBuf, kind: Kind, password: Option<String>, page: u32, width: u32, max_height: u32, out: PathBuf },
+    Extract { path: PathBuf, kind: Kind, password: Option<Secret>, ocr_langs: Vec<String> },
+    Render { path: PathBuf, kind: Kind, password: Option<Secret>, page: u32, width: u32, max_height: u32, out: PathBuf },
+}
+
+/// A document password on its way to the worker: a plain string on the wire, redacted in
+/// `Debug`, never written to disk, logs or errors.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct Secret(String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -194,6 +209,25 @@ pub fn get_page(lib: &Library, req: GetPageRequest) -> Result<PageView, FolioErr
 /// PNG bytes of one page at a scale bucket, cached as an `artifact` under
 /// `<library>/cache/`. Formats without a page image fail with `Unsupported`.
 pub fn render_page(lib: &Library, revision_id: &str, page: u32, scale: ScaleBucket) -> Result<Vec<u8>, FolioError> {
+    render(lib, revision_id, page, scale, None)
+}
+
+/// `render_page` for a password-protected PDF. Renders through the worker every time and
+/// caches nothing, so no page image of a locked file outlives the session that holds its
+/// password; a wrong password is `NeedsPassword`.
+// ponytail: one worker start per page view of an unlocked PDF; cache in memory per session
+// if that is noticeably slow.
+pub fn render_page_with_password(
+    lib: &Library,
+    revision_id: &str,
+    page: u32,
+    scale: ScaleBucket,
+    password: &str,
+) -> Result<Vec<u8>, FolioError> {
+    render(lib, revision_id, page, scale, Some(password))
+}
+
+fn render(lib: &Library, revision_id: &str, page: u32, scale: ScaleBucket, password: Option<&str>) -> Result<Vec<u8>, FolioError> {
     if page == 0 {
         return Err(FolioError::Invalid("pages are one-based".into()));
     }
@@ -227,7 +261,8 @@ pub fn render_page(lib: &Library, revision_id: &str, page: u32, scale: ScaleBuck
         )
         .optional()?)
     })?;
-    if let Some(rel) = cached {
+    // Renders with a password never come from (or go to) the cache.
+    if let Some(rel) = cached.filter(|_| password.is_none()) {
         // A deleted or damaged cache file is simply rendered again.
         if let Ok(bytes) = std::fs::read(cache.join(rel)) {
             if png_size(&bytes).is_some() {
@@ -241,7 +276,7 @@ pub fn render_page(lib: &Library, revision_id: &str, page: u32, scale: ScaleBuck
     std::fs::create_dir_all(path.parent().expect("has a parent"))?;
     let tmp = path.with_extension(format!("{}.tmp", new_id("w")));
     let (blob, _) = blob_file(lib, revision_id)?;
-    let req = Request::Render { path: blob, kind, password: None, page, width, max_height, out: tmp.clone() };
+    let req = Request::Render { path: blob, kind, password: password.map(|p| Secret(p.into())), page, width, max_height, out: tmp.clone() };
     let mut outcome = None;
     let ran = run_worker(&req, RENDER_TIMEOUT, |msg| {
         match msg {
@@ -264,6 +299,10 @@ pub fn render_page(lib: &Library, revision_id: &str, page: u32, scale: ScaleBuck
             return Err(e);
         }
     };
+    if password.is_some() {
+        std::fs::remove_file(&tmp)?;
+        return Ok(bytes);
+    }
     std::fs::rename(&tmp, &path)?;
     lib.write(|tx| {
         tx.execute(
@@ -343,10 +382,20 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
 
     // Only Apple Vision reads these; the Latin Paddle model covers every Latin language.
     let ocr_langs = settings::get(lib)?.ocr_languages;
+    // A password only marks the file as locked if it was found locked before.
+    let locked = password.is_some()
+        && lib.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM job WHERE revision_id = ?1 AND engine_version = ?2
+                                  AND error_class IN ('needsPassword', ?3))",
+                params![revision_id, FLAG_ENGINE, ENCRYPTED],
+                |r| r.get(0),
+            )?)
+        })?;
     let req = Request::Extract {
         path,
         kind,
-        password: password.map(Into::into),
+        password: password.map(|p| Secret(p.into())),
         ocr_langs,
     };
     let mut sizes: Vec<[f64; 2]> = Vec::new();
@@ -407,6 +456,9 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
     }
     if ocr_pages > 0 && readable_ocr_pages == 0 {
         flags.push(("ocr", 0, "poorScan", "OCR found no readable text".into()));
+    }
+    if locked {
+        flags.push(("extract", 0, ENCRYPTED, "opens with a password".into()));
     }
     lib.write(|tx| {
         tx.execute("DELETE FROM page WHERE revision_id = ?1 AND ordinal > ?2", params![revision_id, sizes.len() as i64])?;

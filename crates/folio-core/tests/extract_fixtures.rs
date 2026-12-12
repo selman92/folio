@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use extract_common::*;
 use folio_core::contract::{DocumentFlag, GetPageRequest, ScaleBucket};
-use folio_core::extract::{extract_revision, extract_revision_with_password, get_page, render_page};
+use folio_core::extract::{extract_revision, extract_revision_with_password, get_page, render_page, render_page_with_password};
 use rusqlite::params;
 
 fn get(lib: &folio_core::db::Library, rev: &str, page: u32, highlight: Option<&str>) -> folio_core::contract::PageView {
@@ -219,6 +219,13 @@ fn failures_end_in_flags_without_panics() {
     assert_eq!(err.class(), "needsPassword");
     extract_revision_with_password(lib, &rev, "folio-test").unwrap();
     assert!(flags(lib, &doc).is_empty());
+    // Pages render with the password only, and none is cached.
+    assert_eq!(render_page_with_password(lib, &rev, 1, ScaleBucket::Thumb, "nope").unwrap_err().class(), "needsPassword");
+    assert!(render_page_with_password(lib, &rev, 1, ScaleBucket::Thumb, "folio-test").unwrap().starts_with(b"\x89PNG"));
+    assert_eq!(render_page(lib, &rev, 1, ScaleBucket::Thumb).unwrap_err().class(), "needsPassword");
+    let cached: i64 =
+        lib.read(|c| Ok(c.query_row("SELECT count(*) FROM artifact WHERE revision_id = ?1", [&rev], |r| r.get(0))?)).unwrap();
+    assert_eq!(cached, 0);
     assert!(squash(&page(lib, &rev, 1).text).contains("Closing balance"));
     // A later pass without the password flags again but keeps the text.
     extract_revision(lib, &rev).unwrap();

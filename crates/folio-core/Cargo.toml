@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde.workspace = true
 serde_json.workspace = true
 ts-rs = "12"
@@ -14,3 +14,5 @@ sha2 = "0.11"
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_8179", "image_latest", "thread_safe"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
 encoding_rs = "0.8"
+age = { version = "0.13", default-features = false }
+tar = { version = "0.4", default-features = false }

@@ -91,7 +91,7 @@ export interface DocumentClient {
   undo(undoId: string): Promise<UndoReport>;
   /** See `ReviewSuggestionRequest` for how edits combine with accepted keys. */
   reviewSuggestion(req: ReviewSuggestionRequest): Promise<UpdateOutcome>;
-  /** Re-extracts a locked PDF; the record's flags say whether the password worked. */
+  /** Re-extracts a locked PDF. A wrong password rejects with `needsPassword`; nothing is kept. */
   unlockDocument(req: UnlockRequest): Promise<DocumentRecord>;
 
   // Import and processing

@@ -696,11 +696,10 @@ export function createMockClient(): DocumentClient {
 
     async unlockDocument(req) {
       const m = get(req.documentId);
-      if (req.password === MOCK_PASSWORD) {
-        m.rec.flags = m.rec.flags.filter((f) => f !== 'needsPassword');
-        m.rec.version++;
-        docsChanged([m.rec.id]);
-      }
+      if (req.password !== MOCK_PASSWORD) throw fail('needsPassword', 'that password did not unlock the document');
+      m.rec.flags = m.rec.flags.filter((f) => f !== 'needsPassword');
+      m.rec.version++;
+      docsChanged([m.rec.id]);
       return out(m);
     },
 

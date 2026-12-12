@@ -385,7 +385,12 @@ fn dispatch(lib: &Library, job: &Job) -> Result<(), FolioError> {
             }
             Ok(())
         }
-        JobStage::Thumbnail => extract::render_page(lib, revision, 1, ScaleBucket::Thumb).map(drop),
+        // A locked or unreadable file gets no cover; extraction shows why as a document flag,
+        // so this is not a failed job (which would also pin `NeedsPassword` after an unlock).
+        JobStage::Thumbnail => match extract::render_page(lib, revision, 1, ScaleBucket::Thumb) {
+            Ok(_) | Err(FolioError::NeedsPassword(_) | FolioError::Unsupported(_)) => Ok(()),
+            Err(e) => Err(e),
+        },
         JobStage::Index => lib.write(|tx| {
             let doc: String = tx.query_row("SELECT document_id FROM revision WHERE id = ?1", [revision], |r| r.get(0))?;
             search::index_metadata(tx, &[doc])

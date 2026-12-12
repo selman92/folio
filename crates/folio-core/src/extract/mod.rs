@@ -7,6 +7,7 @@
 //! `db::load_documents` surfaces as document flags; the extraction itself returns `Ok`.
 //! Transient trouble (worker crash, timeout, database) returns `Err` so the job retries.
 
+mod ocr;
 mod worker;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -27,7 +28,7 @@ use crate::{settings, store};
 pub use worker::worker_main;
 
 /// Keys page rows and cached renders; bump when output changes.
-pub const ENGINE_VERSION: &str = "b1-pdfium8179";
+pub const ENGINE_VERSION: &str = "b2-pdfium8179-ppocrv5";
 /// `job.engine_version` of the rows that carry extraction outcomes as document flags.
 // ponytail: flags ride on failed job rows because the schema routes flags through
 // `job.error_class`; a dedicated flag column would stop them counting as failed jobs.
@@ -95,7 +96,6 @@ struct PageOut {
     ocr: bool,
     /// OCR was needed but no engine could be run.
     ocr_missing: bool,
-    lang: Option<String>,
     words: Vec<Word>,
     /// Plain text without positions (TXT and Markdown).
     text: Option<String>,
@@ -341,13 +341,13 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
         return lib.write(|tx| replace_flags(tx, lib.id(), revision_id, &[flag]));
     }
 
-    // The best-scoring language on a document's first OCR page is used for the rest of it.
+    // Only Apple Vision reads these; the Latin Paddle model covers every Latin language.
     let ocr_langs = settings::get(lib)?.ocr_languages;
     let req = Request::Extract {
         path,
         kind,
         password: password.map(Into::into),
-        ocr_langs: ocr_langs.clone(),
+        ocr_langs,
     };
     let mut sizes: Vec<[f64; 2]> = Vec::new();
     let mut seen: Vec<bool> = Vec::new();
@@ -382,10 +382,10 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
                 }
             }
             if p.ocr_missing {
-                flags.push(("ocr", p.n, "unsupported", "no OCR engine available; install Tesseract and re-run".into()));
+                flags.push(("ocr", p.n, "unsupported", "OCR engine unavailable (models or ONNX Runtime missing); re-run once installed".into()));
             }
             let [w, h] = sizes[i];
-            lib.write(|tx| write_page(tx, revision_id, &p, (w, h), &text, &spans, &ocr_langs))
+            lib.write(|tx| write_page(tx, revision_id, &p, (w, h), &text, &spans))
         }
         Msg::Fail { class, message } if sizes.is_empty() && failed.is_none() => {
             failed = Some((class, message));
@@ -506,7 +506,6 @@ fn write_page(
     (w, h): (f64, f64),
     text: &str,
     spans: &[Span],
-    ocr_langs: &[String],
 ) -> Result<(), FolioError> {
     let size = |v: f64| (v > 0.0).then_some(v);
     let old: Option<(i64, String)> = tx
@@ -530,7 +529,9 @@ fn write_page(
     };
     let confs: Vec<f64> = spans.iter().filter_map(|s| s.conf).collect();
     let confidence = (!confs.is_empty()).then(|| confs.iter().sum::<f64>() / confs.len() as f64);
-    let language = if p.ocr { p.lang.as_deref().filter(|l| ocr_langs.iter().any(|o| o == l)) } else { None };
+    // ponytail: no per-page language; neither engine reports one. Add detection if
+    // search ever needs per-language tokenising.
+    let language: Option<&str> = None;
     let page_id: i64 = tx.query_row(
         "INSERT INTO page (revision_id, ordinal, width_pt, height_pt, text_origin, language, confidence, text, engine_version)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -613,7 +614,7 @@ fn worker_exe() -> Result<PathBuf, FolioError> {
 /// least every `idle` and exit cleanly; a crash, hang, oversized or malformed message, or
 /// an `on_msg` error kills it and becomes an error.
 // ponytail: a child process is the only isolation; add a Job Object (memory/CPU caps,
-// kill-on-close for Tesseract grandchildren) and an OS sandbox per plan §09.
+// kill-on-close) and an OS sandbox per plan §09.
 fn run_worker(req: &Request, idle: Duration, on_msg: impl FnMut(Msg) -> Result<(), FolioError>) -> Result<(), FolioError> {
     run_process(Command::new(worker_exe()?), &serde_json::to_vec(req)?, idle, on_msg)
 }

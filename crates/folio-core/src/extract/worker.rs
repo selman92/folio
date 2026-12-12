@@ -32,6 +32,9 @@ pub fn worker_main() -> ExitCode {
     if std::io::stdin().take(MAX_REQUEST_BYTES).read_to_end(&mut input).is_err() {
         return ExitCode::from(2);
     }
+    if let Some(code) = crate::scan::worker::run_if_scan(&input) {
+        return code; // scan assembly (track M)
+    }
     let Ok(req) = serde_json::from_slice::<Request>(&input) else {
         return ExitCode::from(2);
     };

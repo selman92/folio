@@ -333,6 +333,10 @@
 .lib-batch-count { padding: 0 8px; font-weight: 600; white-space: nowrap; }
 .lib-batch-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--line); }
 .lib-batch-btn.btn { height: 28px; padding: 0 10px; }
+/* The bar floats over the window's bottom edge: in Split, keep the list's last row and the
+   reader's page controls clear of it (the wide layouts already leave room below). */
+:root:has(.lib-batch) .lib-scroll-split { padding-bottom: 72px; }
+:root:has(.lib-batch) .rd-dock { bottom: 74px; }
 
 /* Empty states. */
 .lib-empty {

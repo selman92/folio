@@ -670,6 +670,13 @@ pub(crate) fn worker_command() -> Result<Command, FolioError> {
 /// that kills its members when the last handle to it (held until exit) closes, so a crashed
 /// or killed host leaves no worker behind.
 pub(crate) fn spawn_child(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    // The worker is a console program and the desktop host is not: without this flag Windows
+    // opens a console window for every document processed.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
     let child = cmd.spawn()?;
     #[cfg(windows)]
     kill_with_host(&child);
@@ -938,6 +945,38 @@ mod tests {
         garbage.args(["/C", "echo not json"]);
         let err = run_process(garbage, b"{}", Duration::from_secs(5), |_| Ok(())).unwrap_err();
         assert!(err.message().contains("malformed"), "{err}");
+    }
+
+    /// Workers never get a console window. The desktop host has no console to share, so
+    /// without the flag Windows opens one per document; the stand-in host here is detached
+    /// from any console for the same reason.
+    #[cfg(windows)]
+    #[test]
+    fn workers_have_no_console_window() {
+        use std::os::windows::process::CommandExt;
+        const NAME: &str = "extract::tests::workers_have_no_console_window";
+        if std::env::var_os("FOLIO_STAND_IN_HOST").is_some() {
+            let mut ps = Command::new("powershell");
+            ps.args([
+                "-NoProfile",
+                "-Command",
+                "(Add-Type -PassThru -Name W -Namespace N -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow();')::GetConsoleWindow()",
+            ]);
+            ps.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+            let out = spawn_child(&mut ps).unwrap().wait_with_output().unwrap();
+            println!("window={}", String::from_utf8_lossy(&out.stdout).trim());
+            return;
+        }
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env("FOLIO_STAND_IN_HOST", "1")
+            .creation_flags(0x0000_0008) // DETACHED_PROCESS: a host with no console
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert!(out.contains("window=0"), "{out}");
     }
 
     /// A host killed outright (crash, Task Manager) takes its workers with it.

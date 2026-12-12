@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useApp, type Layout, type ThemePref } from '../app/state';
-import { Button, Icon, IconButton, Kbd, MOD_KEY, type IconName } from '../ui';
+import { Button, Icon, IconButton, Kbd, MOD_KEY, OptionMenu, type IconName } from '../ui';
+import { requestImport } from './importActions';
 import './shell.css';
 
 const LAYOUTS: [Layout, IconName, string][] = [
@@ -8,10 +9,13 @@ const LAYOUTS: [Layout, IconName, string][] = [
   ['gallery', 'grid', 'Gallery view'],
   ['list', 'list', 'List view'],
 ];
-const NEXT_THEME: Record<ThemePref, ThemePref> = { system: 'vellum', vellum: 'slate', slate: 'system' };
-const THEME_LABEL: Record<ThemePref, string> = { system: 'System', vellum: 'Vellum', slate: 'Slate' };
+const THEMES: { id: ThemePref; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'vellum', label: 'Vellum' },
+  { id: 'slate', label: 'Slate' },
+];
 
-/** Placeholder; track E replaces it. Search, layout switch, theme override. */
+/** Search (Ctrl/Cmd+K), Split/Gallery/List, theme override, Scan and Add files. */
 export function Topbar() {
   const query = useApp((s) => s.query);
   const setQuery = useApp((s) => s.setQuery);
@@ -19,14 +23,16 @@ export function Topbar() {
   const setLayout = useApp((s) => s.setLayout);
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
-  const showToast = useApp((s) => s.showToast);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        input.current?.focus();
+        const s = useApp.getState();
+        if (s.readerOpen && s.layout !== 'split') s.closeReader();
+        // After the overlay has gone, so its focus return does not win.
+        setTimeout(() => input.current?.select());
       }
     };
     window.addEventListener('keydown', onKey);
@@ -34,36 +40,54 @@ export function Topbar() {
   }, []);
 
   return (
-    <div className="topbar">
-      <label className="search-box">
+    <div className="shell-topbar">
+      <label className="shell-search">
         <Icon name="search" size={15} />
         <input
           ref={input}
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query) {
+              e.stopPropagation(); // clears here; the frame's Escape handling stays out of it
+              setQuery('');
+            }
+          }}
           placeholder="Search text, clauses, people, or IDs…"
           aria-label="Search documents"
+          aria-keyshortcuts={MOD_KEY === '⌘' ? 'Meta+K' : 'Control+K'}
         />
         {query ? (
-          <IconButton icon="close" label="Clear search" size={13} onClick={() => setQuery('')} />
+          <IconButton
+            icon="close"
+            label="Clear search"
+            size={13}
+            onClick={() => {
+              setQuery('');
+              input.current?.focus();
+            }}
+          />
         ) : (
           <Kbd>{MOD_KEY}K</Kbd>
         )}
       </label>
-      <div className="topbar-right">
-        <div className="seg" role="group" aria-label="Layout">
+      <div className="shell-topbar-right">
+        <div className="shell-seg" role="group" aria-label="View">
           {LAYOUTS.map(([value, icon, label]) => (
             <IconButton key={value} icon={icon} label={label} size={14} active={layout === value} onClick={() => setLayout(value)} />
           ))}
         </div>
-        <Button onClick={() => setTheme(NEXT_THEME[theme])} aria-label={`Theme: ${THEME_LABEL[theme]}. Switch theme`}>
-          {THEME_LABEL[theme]}
-        </Button>
-        <Button icon="scan" onClick={() => showToast('Scanning arrives with paper intake')}>
+        <OptionMenu label="Theme" options={THEMES} value={[theme]} onChange={([t]) => setTheme(t as ThemePref)}>
+          <Button className="shell-theme" aria-label={`Theme: ${THEMES.find((t) => t.id === theme)?.label}`}>
+            <span className="shell-theme-dot" aria-hidden="true" />
+            {THEMES.find((t) => t.id === theme)?.label}
+          </Button>
+        </OptionMenu>
+        <Button icon="scan" onClick={() => requestImport('scan')}>
           Scan
         </Button>
-        <Button variant="primary" icon="plus" onClick={() => showToast('Drop files or folders anywhere to import')}>
+        <Button variant="primary" icon="plus" onClick={() => requestImport('files')}>
           Add files
         </Button>
       </div>

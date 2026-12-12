@@ -58,6 +58,7 @@ pub fn library_status(lib: &Library) -> Result<LibraryStatus, FolioError> {
         )?;
         Ok(LibraryStatus {
             library_id: lib.id().to_owned(),
+            library_dir: lib.root().to_string_lossy().into_owned(),
             document_count,
             pending_jobs,
             failed_jobs,

@@ -2,6 +2,10 @@
 
 export type LibraryStatus = { libraryId: string, 
 /**
+ * Absolute path of the open library's directory, for display and "Reveal".
+ */
+libraryDir: string, 
+/**
  * Documents not in the trash.
  */
 documentCount: number, pendingJobs: number, 

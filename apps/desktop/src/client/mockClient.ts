@@ -460,6 +460,7 @@ export function createMockClient(): DocumentClient {
 
   // Processing, intake, backup and settings: in-memory stand-ins with the core's rules.
   let paused = false;
+  let libraryDir = 'C:\\Users\\you\\AppData\\Roaming\\app.folio.desktop\\library';
   let failures: JobFailure[] = [];
   let watch: WatchFolderStatus | null = null;
   let backup: BackupStatus = { lastVerifiedAt: null, destination: null, stale: true };
@@ -471,7 +472,7 @@ export function createMockClient(): DocumentClient {
   const MOCK_PASSWORD = 'folio';
 
   const status = (): LibraryStatus => ({
-    libraryId: 'lib_mock', documentCount: active().length, pendingJobs: 0, failedJobs: failures.length, lowDiskSpace: false, processingPaused: paused,
+    libraryId: 'lib_mock', libraryDir, documentCount: active().length, pendingJobs: 0, failedJobs: failures.length, lowDiskSpace: false, processingPaused: paused,
   });
 
   function newDoc(name: string, pageCount: number, folderId: string | null, mediaType = 'application/octet-stream'): string {
@@ -743,7 +744,7 @@ export function createMockClient(): DocumentClient {
 
     async setWatchFolder(req) {
       if (req.path !== null && !req.path.trim()) throw fail('invalid', 'choose a folder');
-      watch = req.path === null ? null : { path: req.path, available: true, imported: 0, lastImportedAt: null };
+      watch = req.path === null ? null : { path: req.path, available: true, imported: 0, lastImportedAt: null, lastScanAt: null, pending: 0 };
       return clone(watch);
     },
 
@@ -833,6 +834,12 @@ export function createMockClient(): DocumentClient {
     },
 
     async revealLibraryFolder() {},
+
+    async openLibrary(dir) {
+      if (!dir.trim()) throw fail('invalid', 'choose a library folder');
+      libraryDir = dir;
+      return status();
+    },
 
     onFileDrop() {
       // The browser mock has no native drops; the host delivers them in the desktop app.

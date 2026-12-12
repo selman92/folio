@@ -139,6 +139,8 @@ export interface DocumentClient {
   /** Opens the original in its default app. */
   openOriginal(documentId: string): Promise<void>;
   revealLibraryFolder(): Promise<void>;
+  /** Switches the app to the library in libraryDir (a picked folder or a restore target). */
+  openLibrary(libraryDir: string): Promise<LibraryStatus>;
   /** Returns the unsubscribe function. */
   onFileDrop(listener: (event: FileDropEvent) => void): () => void;
 

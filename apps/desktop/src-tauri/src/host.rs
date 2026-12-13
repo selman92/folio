@@ -584,7 +584,7 @@ fn safe_filename(name: &str) -> String {
 // Mail intake
 // ---------------------------------------------------------------------------------------
 
-use folio_core::contract::{ConnectMailRequest, MailOptions, MailStatus};
+use folio_core::contract::{ConnectMailRequest, MailOptions, MailStatus, PastMailRequest, PastMailResult};
 use folio_core::mail;
 
 /// How often the mail timer wakes to see whether a check is due (`mail::CHECK_INTERVAL`).
@@ -612,6 +612,12 @@ impl Host {
 
     pub fn check_mail_now(&self) -> R<MailStatus> {
         self.mail.check_now(&self.lib())
+    }
+
+    /// Reads only: the mailbox is already connected, so no confirmation (the request carries a
+    /// period and a cap, nothing about the account).
+    pub fn import_past_mail(&self, req: PastMailRequest) -> R<PastMailResult> {
+        self.mail.import_past(&self.lib(), req)
     }
 
     /// Checks the open library's mailbox when one is connected and a check is due; a no-op
@@ -905,6 +911,10 @@ mod tests {
             let req = ConnectMailRequest { method: MailMethod::Password, address: address.into(), password: password.into(), server: server.into(), ..Default::default() };
             assert_eq!(h.connect_mail(req, |_| panic!("opened a browser")).unwrap_err().class(), "invalid", "{address:?}");
         }
+        // Past mail: only while connected, and only a period and a cap.
+        use folio_core::contract::PastMailRequest;
+        assert_eq!(h.import_past_mail(PastMailRequest { days: Some(30), cap: 100 }).unwrap_err().class(), "conflict");
+        assert_eq!(h.import_past_mail(PastMailRequest { days: None, cap: 0 }).unwrap_err().class(), "invalid");
         assert_eq!(h.disconnect_mail().unwrap().state, MailState::Off);
     }
 }

@@ -1023,6 +1023,44 @@ contract! {
         pub received_at: Option<i64>,
         pub message_id: String,
     }
+
+    /// `importPastMail`: imports attachments from mail already in the connected mailbox (the
+    /// watched folder, or Gmail with its label filter), newest first, by the current options.
+    /// Only while connected; it cannot change the account, server, folder or credentials, and
+    /// it leaves the cursor for new mail alone.
+    pub struct PastMailRequest {
+        /// Mail received in the last this many days (1 to 3650); `None` for all of it.
+        pub days: Option<u32>,
+        /// At most this many documents imported by this run (1 to 5000). Attachments already
+        /// imported or already in the library do not count.
+        pub cap: u32,
+    }
+
+    pub struct PastMailResult {
+        /// Attachments imported as new documents, found already in the library, and failed,
+        /// by this run.
+        pub imported: u32,
+        pub duplicates: u32,
+        pub failed: u32,
+        /// Messages looked at by this run, and messages passed over because Folio had already
+        /// handled them (earlier runs or new-mail checks).
+        pub messages: u32,
+        pub earlier: u32,
+        pub stopped: PastMailStop,
+        pub status: MailStatus,
+    }
+
+    #[derive(Copy)]
+    pub enum PastMailStop {
+        /// Imported `cap` documents; older mail may hold more.
+        Cap,
+        /// Looked at all mail in the period.
+        End,
+        /// Looked at as many messages as one run may; running again continues further back.
+        Bound,
+        /// The mail server or Google failed or refused; `status.lastError` says why.
+        Interrupted,
+    }
 }
 
 /// `connectMail`: the only way to turn the intake on. The host asks for confirmation in a

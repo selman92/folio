@@ -8,6 +8,8 @@
 .mail-url { user-select: all; color: var(--ink); }
 .mail-steps { margin: 6px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 0.7813rem; line-height: 1.5; color: var(--ink-2); }
 .mail-steps b { font-weight: 550; color: var(--ink); }
+.mail-past-fields { display: flex; flex-direction: column; gap: 8px; }
+.mail-cap { max-width: 120px; }
 .mail-senders { height: auto; padding: 8px 10px; resize: vertical; }
 
 /* Inspector: where a mailed document came from. Untrusted text, so it wraps rather than overflows. */

@@ -1,23 +1,60 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { isMailServerName, isMicrosoftMail, knownMailServer, mailDomain, useClient, type ConnectMailRequest, type MailOptions, type MailStatus } from '../client';
+import {
+  isMailServerName, isMicrosoftMail, knownMailServer, mailDomain, useClient,
+  type ConnectMailRequest, type MailOptions, type MailStatus, type PastMailRequest, type PastMailResult,
+} from '../client';
 import { Button, Checkbox } from '../ui';
 import { SaveNote, errorText, when, type Note } from './shared';
 import './mail.css';
 
 const mailKey = ['set-mail'] as const;
 
-const BACKFILL: { days: number; label: string }[] = [
-  { days: 0, label: 'Only mail that arrives from now on' },
-  { days: 7, label: 'Also the last 7 days' },
-  { days: 30, label: 'Also the last 30 days' },
-  { days: 90, label: 'Also the last 90 days' },
+/** How far back past mail goes; `all` is all mail in the folder. */
+const PERIODS: { value: string; label: string }[] = [
+  { value: '7', label: 'the last 7 days' },
+  { value: '30', label: 'the last 30 days' },
+  { value: '90', label: 'the last 90 days' },
+  { value: '365', label: 'the last year' },
+  { value: 'all', label: 'all past mail' },
 ];
+const MAX_CAP = 5000;
+
+interface Past {
+  /** `none` (connect form only: new mail only), else a `PERIODS` value. */
+  period: string;
+  cap: string;
+}
+
+/** The request for these fields; null for `none`, undefined while the cap is not 1 to 5000. */
+function pastRequest(p: Past): PastMailRequest | null | undefined {
+  if (p.period === 'none') return null;
+  const cap = /^\d{1,4}$/.test(p.cap.trim()) ? Number(p.cap) : NaN;
+  if (!(cap >= 1 && cap <= MAX_CAP)) return undefined;
+  return { days: p.period === 'all' ? null : Number(p.period), cap };
+}
+
+/** What a past-mail run did, in words; `cap` is the limit it ran with. */
+function pastText(r: PastMailResult, cap: number): string {
+  const counts = `${r.imported} imported · ${r.duplicates} already in your library · ${r.failed} could not be imported.`;
+  switch (r.stopped) {
+    case 'cap':
+      return `${counts} Stopped at your limit of ${cap}; run it again to import older mail.`;
+    case 'bound':
+      return `${counts} Looked at ${r.messages} messages, as many as one run does; run it again to go further back.`;
+    case 'interrupted':
+      return `${counts} Stopped early: ${r.status.lastError ?? 'the mail server did not answer'}. Running it again continues from here.`;
+    default:
+      return r.messages === 0 && r.earlier > 0
+        ? `Nothing new: Folio had already looked at all ${r.earlier} messages in this period.`
+        : `${counts} That is all the mail in this period.`;
+  }
+}
 
 /** Where Google lists app passwords. Shown as text: the webview has no way to open a URL. */
 const APP_PASSWORDS = 'myaccount.google.com/apppasswords';
 
-type Busy = 'connect' | 'connect-google' | 'check' | 'disconnect';
+type Busy = 'connect' | 'connect-google' | 'check' | 'disconnect' | 'past';
 
 /**
  * Mail intake. Connecting is the host's: it confirms in its own dialog (naming the address and
@@ -48,10 +85,27 @@ export function MailSection() {
     }
   };
 
+  const importPast = async (req: PastMailRequest) => {
+    setBusy('past');
+    try {
+      const r = await client.importPastMail(req);
+      qc.setQueryData(mailKey, r.status);
+      setNote({ at: 'past', ok: r.stopped !== 'interrupted', text: pastText(r, req.cap) });
+    } catch (e) {
+      setNote({ at: 'past', ok: false, text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const s = mail.data;
-  const connect = (req: ConnectMailRequest) =>
-    run(req.method === 'google' ? 'connect-google' : 'connect', () => client.connectMail(req), (r) =>
+  // Past mail chosen while connecting is one past-mail run right after.
+  const connect = async (req: ConnectMailRequest, past: PastMailRequest | null) => {
+    const ok = await run(req.method === 'google' ? 'connect-google' : 'connect', () => client.connectMail(req), (r) =>
       `${s?.state === 'needsReconnect' ? 'Reconnected' : 'Connected'} to ${r.address ?? 'your mailbox'}`);
+    if (ok && past) await importPast(past);
+    return ok;
+  };
   return (
     <>
       <section className="set-group" aria-labelledby="set-h-mail">
@@ -90,6 +144,7 @@ export function MailSection() {
           </>
         )}
       </section>
+      {s && s.state !== 'off' && <PastMail status={s} busy={busy} note={note} run={importPast} />}
       {s && <Filters status={s} saved={(next) => qc.setQueryData(mailKey, next)} />}
     </>
   );
@@ -123,24 +178,25 @@ function ConnectForm({ status, busy, note, connect }: {
   status: MailStatus;
   busy: Busy | null;
   note: Note;
-  connect: (req: ConnectMailRequest) => Promise<boolean>;
+  connect: (req: ConnectMailRequest, past: PastMailRequest | null) => Promise<boolean>;
 }) {
   const mine = status.method === 'password';
   const [address, setAddress] = useState(mine ? (status.address ?? '') : '');
   const [password, setPassword] = useState('');
   const [server, setServer] = useState(mine ? (status.server ?? '') : '');
-  const [days, setDays] = useState(0);
+  const [past, setPast] = useState<Past>({ period: 'none', cap: '100' });
+  const pastReq = pastRequest(past);
   const domain = mailDomain(address);
   const microsoft = domain !== null && isMicrosoftMail(domain);
   const needServer = domain !== null && !microsoft && knownMailServer(domain) === null;
-  const ok = domain !== null && !microsoft && password.trim() !== '' && (!needServer || isMailServerName(server));
+  const ok = domain !== null && !microsoft && password.trim() !== '' && (!needServer || isMailServerName(server)) && pastReq !== undefined;
   const reconnect = status.state === 'needsReconnect';
 
   const submit = async () => {
-    const req = { method: 'password' as const, address: address.trim(), password, server: needServer ? server.trim() : '', clientId: '', clientSecret: '', backfillDays: days };
+    const req = { method: 'password' as const, address: address.trim(), password, server: needServer ? server.trim() : '', clientId: '', clientSecret: '', backfillDays: 0 };
     // The app password is kept in this form only until it is handed over, whatever the answer.
-    await connect(req);
     setPassword('');
+    await connect(req, pastReq ?? null);
   };
 
   return (
@@ -190,12 +246,7 @@ function ConnectForm({ status, busy, note, connect }: {
           Google requires 2-Step Verification for app passwords. Kept in this computer’s credential store, never in your library or its backups.
         </span>
       </label>
-      <label className="set-label-block">
-        <span className="set-label">Mail already in the mailbox</span>
-        <select className="set-input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-          {BACKFILL.map((b) => <option key={b.days} value={b.days}>{b.label}</option>)}
-        </select>
-      </label>
+      <PastFields value={past} onChange={setPast} atConnect />
       <div className="set-row">
         <Button variant="primary" disabled={!ok || busy !== null} onClick={() => void submit()}>
           {busy === 'connect' ? 'Connecting…' : reconnect ? 'Reconnect' : 'Connect'}
@@ -204,19 +255,20 @@ function ConnectForm({ status, busy, note, connect }: {
       </div>
       <details className="mail-advanced" open={reconnect && status.method === 'google' ? true : undefined}>
         <summary className="set-strong">Advanced: read-only access with your own Google sign-in</summary>
-        <GoogleForm status={status} busy={busy} note={note} days={days} connect={connect} />
+        <GoogleForm status={status} busy={busy} note={note} past={pastReq} connect={connect} />
       </details>
     </div>
   );
 }
 
 /** The Gmail API route: Google enforces read-only access, at the price of a Google Cloud setup. */
-function GoogleForm({ status, busy, note, days, connect }: {
+function GoogleForm({ status, busy, note, past, connect }: {
   status: MailStatus;
   busy: Busy | null;
   note: Note;
-  days: number;
-  connect: (req: ConnectMailRequest) => Promise<boolean>;
+  /** The past mail chosen above; undefined while its fields are not valid. */
+  past: PastMailRequest | null | undefined;
+  connect: (req: ConnectMailRequest, past: PastMailRequest | null) => Promise<boolean>;
 }) {
   const [clientId, setClientId] = useState(status.clientId ?? '');
   const [secret, setSecret] = useState('');
@@ -224,8 +276,8 @@ function GoogleForm({ status, busy, note, days, connect }: {
 
   const submit = async () => {
     // The secret is kept in this form only until it is handed over.
-    const req = { method: 'google' as const, clientId: clientId.trim(), clientSecret: secret.trim(), backfillDays: days, address: '', password: '', server: '' };
-    if (await connect(req)) setSecret('');
+    const req = { method: 'google' as const, clientId: clientId.trim(), clientSecret: secret.trim(), backfillDays: 0, address: '', password: '', server: '' };
+    if (await connect(req, past ?? null)) setSecret('');
   };
 
   return (
@@ -243,8 +295,8 @@ function GoogleForm({ status, busy, note, days, connect }: {
         <li>In <b>Clients</b>, click <b>Create client</b>, choose <b>Desktop app</b>, then copy its client ID and client secret here.</li>
       </ol>
       <p className="set-hint">
-        While your Google app is in “Testing”, Google ends the sign-in after 7 days and Folio will ask you to reconnect. Mail already in
-        the mailbox is imported as chosen above.
+        While your Google app is in “Testing”, Google ends the sign-in after 7 days and Folio will ask you to reconnect. Past mail is
+        imported as chosen above.
       </p>
       <label className="set-label-block">
         <span className="set-label">Client ID</span>
@@ -264,13 +316,83 @@ function GoogleForm({ status, busy, note, days, connect }: {
         <span className="set-hint">Kept in this computer’s credential store with the sign-in, never in your library or its backups.</span>
       </label>
       <div className="set-row">
-        <Button disabled={!idOk || busy !== null} onClick={() => void submit()}>
+        <Button disabled={!idOk || past === undefined || busy !== null} onClick={() => void submit()}>
           {busy === 'connect-google' ? 'Waiting for your browser…' : status.state === 'needsReconnect' && status.method === 'google' ? 'Reconnect Gmail…' : 'Connect Gmail…'}
         </Button>
         <SaveNote note={note} at="connect-google" />
       </div>
       {busy === 'connect-google' && <p className="set-hint">Finish signing in in your browser. Folio waits up to 5 minutes.</p>}
     </div>
+  );
+}
+
+/** The period and the cap. At connect time the first choice is new mail only. */
+function PastFields({ value, onChange, atConnect = false }: { value: Past; onChange: (p: Past) => void; atConnect?: boolean }) {
+  const capBad = value.period !== 'none' && pastRequest(value) === undefined;
+  return (
+    <div className="mail-past-fields">
+      <label className="set-label-block">
+        <span className="set-label">{atConnect ? 'Mail already in the mailbox' : 'How far back'}</span>
+        <select className="set-input" value={value.period} onChange={(e) => onChange({ ...value, period: e.target.value })}>
+          {atConnect && <option value="none">Only mail that arrives from now on</option>}
+          {PERIODS.map((p) => (
+            <option key={p.value} value={p.value}>{atConnect ? `Also import from ${p.label}` : capital(p.label)}</option>
+          ))}
+        </select>
+      </label>
+      {value.period !== 'none' && (
+        <label className="set-label-block">
+          <span className="set-label">At most this many documents</span>
+          <input
+            className="set-input mail-cap"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={MAX_CAP}
+            step={1}
+            value={value.cap}
+            aria-invalid={capBad}
+            onChange={(e) => onChange({ ...value, cap: e.target.value })}
+          />
+          <span className={capBad ? 'set-hint set-error' : 'set-hint'}>
+            {capBad ? `Enter a whole number from 1 to ${MAX_CAP}.` : 'Newest mail first. Documents already in your library do not count.'}
+          </span>
+        </label>
+      )}
+    </div>
+  );
+}
+
+/** Connected: import attachments from mail already in the mailbox, as often as wanted. */
+function PastMail({ status, busy, note, run }: {
+  status: MailStatus;
+  busy: Busy | null;
+  note: Note;
+  run: (req: PastMailRequest) => Promise<void>;
+}) {
+  const [past, setPast] = useState<Past>({ period: '30', cap: '100' });
+  const req = pastRequest(past);
+  const connected = status.state === 'connected';
+  return (
+    <section className="set-group" aria-labelledby="set-h-past">
+      <h3 id="set-h-past">Import from past mail</h3>
+      <p>
+        Folio looks through mail already in your mailbox, newest first, and imports the attachments your filters below allow, up to
+        the number you choose. Running it again continues further back; nothing is imported twice.
+      </p>
+      <PastFields value={past} onChange={setPast} />
+      <div className="set-row">
+        <Button disabled={!connected || !req || busy !== null} aria-busy={busy === 'past'} onClick={() => req && void run(req)}>
+          {busy === 'past' ? 'Importing…' : 'Import from past mail'}
+        </Button>
+        <SaveNote note={note} at="past" />
+      </div>
+      {busy === 'past' ? (
+        <p className="set-hint">This can take several minutes for a large mailbox. It keeps going if you close Settings.</p>
+      ) : (
+        !connected && <p className="set-hint">Reconnect the mailbox above first.</p>
+      )}
+    </section>
   );
 }
 

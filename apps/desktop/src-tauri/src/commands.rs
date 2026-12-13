@@ -40,6 +40,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         save_category, save_tag, save_person, save_saved_view, delete_entity,
         // Mail intake
         get_mail_status, connect_mail, disconnect_mail, set_mail_options, check_mail_now, get_mail_source,
+        import_past_mail,
     ]
 }
 
@@ -547,6 +548,12 @@ async fn set_mail_options(h: H<'_>, options: MailOptions) -> R<MailStatus> {
 #[tauri::command]
 async fn check_mail_now(h: H<'_>) -> R<MailStatus> {
     run(&h, |h| h.check_mail_now()).await
+}
+
+/// On a blocking worker like "Check now"; it runs to its end even if Settings is closed.
+#[tauri::command]
+async fn import_past_mail(h: H<'_>, req: PastMailRequest) -> R<PastMailResult> {
+    run(&h, move |h| h.import_past_mail(req)).await
 }
 
 #[tauri::command]

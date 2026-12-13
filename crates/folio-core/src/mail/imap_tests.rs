@@ -243,6 +243,7 @@ fn respond(st: &mut ImapState, cmd: &str, selected: &mut Option<String>) -> Vec<
                     }
                     u
                 }
+                (Some("ALL"), None) => f.messages.iter().map(|m| m.uid).collect(),
                 (Some("SINCE"), Some(date)) => {
                     let day = mail_parser::DateTime::parse_rfc822(&format!("{} 00:00:00 +0000", date.replace('-', " "))).unwrap().to_timestamp() / DAY;
                     f.messages.iter().filter(|m| m.date / DAY >= day).map(|m| m.uid).collect()
@@ -960,4 +961,240 @@ fn the_webview_cannot_turn_mail_on_or_redirect_it() {
     assert_eq!((st.address.as_deref(), st.server.as_deref()), (Some(ADDRESS), Some("imap.gmail.com")));
     assert_eq!(key(&t), before);
     assert_eq!(vault_get(&t.service, &before).unwrap().unwrap().password, PASSWORD);
+}
+
+// ---------------------------------------------------------------------------
+// Past mail
+// ---------------------------------------------------------------------------
+
+fn past(t: &T, days: Option<u32>, cap: u32) -> R<PastMailResult> {
+    t.mail.import_past(&t.lib, PastMailRequest { days, cap })
+}
+
+/// A PDF no other test message has: the same document with a different trailing comment.
+fn doc(n: u32) -> Vec<u8> {
+    let mut bytes = fixture(PDF_A);
+    bytes.extend(format!("\n% copy {n}\n").as_bytes());
+    bytes
+}
+
+/// A message with one PDF (`n.pdf`), received `days_ago`.
+fn old_mail(n: u32, days_ago: i64) -> FMsg {
+    let mut m = mail(&format!("m{n}@x.example"), "billing@shop.example", &format!("Invoice {n}"), vec![text_part(), pdf(&format!("{n}.pdf"), &doc(n))]);
+    m.date = now_ms() / 1000 - days_ago * DAY;
+    m
+}
+
+fn tally(r: &PastMailResult) -> (u32, u32, u32, u32, u32, PastMailStop) {
+    (r.imported, r.duplicates, r.failed, r.messages, r.earlier, r.stopped)
+}
+
+fn cursor(t: &T) -> (Option<String>, Option<i64>, Option<i64>, Option<i64>) {
+    let a = t.lib.read(|c| account(c, t.lib.id())).unwrap().unwrap();
+    (a.folder, a.uid_validity, a.uid_next, a.last_check_at)
+}
+
+#[test]
+fn past_mail_comes_newest_first_up_to_the_cap_and_never_twice() {
+    let t = setup();
+    for n in 1..=6 {
+        t.imap.deliver("INBOX", old_mail(n, 10 - i64::from(n))); // 1 is the oldest
+    }
+    connect(&t);
+    let r = past(&t, None, 3).unwrap();
+    assert_eq!(tally(&r), (3, 0, 0, 3, 0, PastMailStop::Cap));
+    assert_eq!(names(&t.lib), ["6.pdf", "5.pdf", "4.pdf"]);
+    assert_eq!(r.status.imported, 3);
+    assert_eq!(t.imap.count("SEARCH ALL"), 1);
+
+    // Again: the handled messages are passed over without asking the server, the rest come in.
+    let fetches = t.imap.count("UID FETCH");
+    let r = past(&t, None, 3).unwrap();
+    assert_eq!(tally(&r), (3, 0, 0, 3, 3, PastMailStop::End));
+    assert_eq!(t.imap.count("UID FETCH") - fetches, 3 * 3, "structure, MIME header and attachment of the three new ones only");
+    // And again, after a restart: nothing at all.
+    let again = Mail::new(Google::fake("http://127.0.0.1:9"), &t.service).with_fake_imap(t.imap.port);
+    let fetches = t.imap.count("UID FETCH");
+    let r = again.import_past(&t.lib, PastMailRequest { days: None, cap: 100 }).unwrap();
+    assert_eq!(tally(&r), (0, 0, 0, 0, 6, PastMailStop::End));
+    assert_eq!(t.imap.count("UID FETCH"), fetches);
+    assert_eq!(docs(&t.lib).len(), 6);
+}
+
+#[test]
+fn a_cap_reached_inside_a_message_leaves_its_other_attachments_for_the_next_run() {
+    let t = setup();
+    let mut two = mail("two@x.example", "a@x.example", "Two", vec![pdf("first.pdf", &doc(1)), pdf("second.pdf", &doc(2))]);
+    two.date -= DAY;
+    t.imap.deliver("INBOX", two);
+    connect(&t);
+    let r = past(&t, None, 1).unwrap();
+    assert_eq!(tally(&r), (1, 0, 0, 1, 0, PastMailStop::Cap));
+    // Only the attachment that was imported was downloaded.
+    assert_eq!((t.imap.count("BODY.PEEK[1]<"), t.imap.count("BODY.PEEK[2]<")), (1, 0));
+    let r = past(&t, None, 1).unwrap();
+    assert_eq!(tally(&r), (1, 0, 0, 1, 0, PastMailStop::End));
+    assert_eq!(names(&t.lib), ["first.pdf", "second.pdf"]);
+    assert_eq!(t.imap.count("BODY.PEEK[1]<"), 1, "not downloaded again");
+    assert_eq!(tally(&past(&t, None, 1).unwrap()), (0, 0, 0, 0, 1, PastMailStop::End));
+}
+
+#[test]
+fn imported_and_duplicate_attachments_do_not_count_against_the_cap() {
+    let t = setup();
+    // Already in the library from elsewhere: the same bytes as an older message's attachment.
+    let dropped = t._dir.0.join("dropped.pdf");
+    std::fs::write(&dropped, doc(1)).unwrap();
+    import::import_batch(
+        &t.lib,
+        ImportBatchRequest {
+            paths: vec![dropped.to_string_lossy().into_owned()],
+            keep_subfolders: false,
+            target_folder_id: None,
+            on_duplicate: DuplicatePolicy::Skip,
+            idempotency_key: "dropped".into(),
+        },
+    )
+    .unwrap();
+    t.imap.deliver("INBOX", old_mail(2, 4));
+    t.imap.deliver("INBOX", old_mail(3, 3));
+    t.imap.deliver("INBOX", old_mail(1, 2)); // the duplicate, newest of the old mail
+    connect(&t);
+    let newer = t.imap.deliver("INBOX", old_mail(4, 0));
+    assert_eq!(t.mail.check_now(&t.lib).unwrap().imported, 1); // new mail, imported by the check
+
+    let r = past(&t, None, 2).unwrap();
+    // The checked message is passed over, the duplicate is counted as such, and two new.
+    assert_eq!(tally(&r), (2, 1, 0, 3, 1, PastMailStop::End));
+    assert_eq!(names(&t.lib), ["dropped.pdf", "4.pdf", "3.pdf", "2.pdf"]);
+    assert!(newer > 3);
+}
+
+#[test]
+fn past_mail_leaves_the_cursor_for_new_mail_alone() {
+    let t = setup();
+    t.imap.deliver("INBOX", old_mail(1, 5));
+    connect(&t);
+    t.mail.check_now(&t.lib).unwrap();
+    // Arrives after the last check, and a past-mail run gets to it first.
+    let arrived = t.imap.deliver("INBOX", old_mail(2, 0));
+    let before = cursor(&t);
+    let r = past(&t, Some(30), 100).unwrap();
+    assert_eq!(tally(&r), (2, 0, 0, 2, 0, PastMailStop::End));
+    assert_eq!(cursor(&t), before, "folder, UIDVALIDITY, next UID and last check untouched");
+
+    // The next check sees it as new mail and knows it is handled: no second download.
+    let fetched = t.imap.count(&format!("UID FETCH {arrived} (UID BODY.PEEK[2]"));
+    let s = t.mail.check_now(&t.lib).unwrap();
+    assert!(s.last_error.is_none(), "{:?}", s.last_error);
+    assert_eq!(t.imap.count(&format!("UID FETCH {arrived} (UID BODY.PEEK[2]")), fetched);
+    assert_eq!(docs(&t.lib).len(), 2);
+    assert_eq!(cursor(&t).2, Some(i64::from(arrived) + 1));
+
+    // Mail after the run comes in with the next check, once.
+    t.imap.deliver("INBOX", old_mail(3, 0));
+    assert_eq!(t.mail.check_now(&t.lib).unwrap().imported, 3);
+    t.mail.check_now(&t.lib).unwrap();
+    assert_eq!(names(&t.lib), ["2.pdf", "1.pdf", "3.pdf"]);
+}
+
+#[test]
+fn the_period_bounds_past_mail() {
+    let t = setup();
+    t.imap.deliver("INBOX", old_mail(400, 400));
+    t.imap.deliver("INBOX", old_mail(40, 40));
+    t.imap.deliver("INBOX", old_mail(5, 5));
+    connect(&t);
+    assert_eq!(tally(&past(&t, Some(30), 100).unwrap()), (1, 0, 0, 1, 0, PastMailStop::End));
+    assert_eq!(names(&t.lib), ["5.pdf"]);
+    assert_eq!(tally(&past(&t, Some(365), 100).unwrap()), (1, 0, 0, 1, 1, PastMailStop::End));
+    assert_eq!(tally(&past(&t, None, 100).unwrap()), (1, 0, 0, 1, 2, PastMailStop::End));
+    assert_eq!(names(&t.lib), ["5.pdf", "40.pdf", "400.pdf"]);
+    assert_eq!((t.imap.count("SEARCH SINCE"), t.imap.count("SEARCH ALL")), (2, 1));
+}
+
+#[test]
+fn past_mail_requests_are_checked_and_need_a_connected_mailbox() {
+    let t = setup();
+    for (days, cap) in [(None, 0), (None, 5001), (Some(0), 10), (Some(3651), 10)] {
+        assert_eq!(past(&t, days, cap).unwrap_err().class(), "invalid", "{days:?} {cap}");
+    }
+    assert!(matches!(past(&t, None, 100), Err(FolioError::Conflict(m)) if m.contains("connect")));
+    connect(&t);
+    assert_eq!(past(&t, Some(3650), 5000).unwrap().stopped, PastMailStop::End);
+    t.imap.st().password = "revoked".into();
+    t.mail.check_now(&t.lib).unwrap();
+    let connections = t.imap.st().connections;
+    assert!(matches!(past(&t, None, 100), Err(FolioError::Conflict(m)) if m.contains("reconnect")));
+    assert_eq!(t.imap.st().connections, connections, "refused before connecting");
+}
+
+#[test]
+fn the_message_bound_stops_a_run_and_the_next_one_goes_further_back() {
+    let t = setup();
+    let mut pdf_mail = old_mail(1, 30);
+    pdf_mail.date -= DAY;
+    t.imap.deliver("INBOX", pdf_mail);
+    // A thousand messages without attachments, newer: as many as a run with a cap of 1 looks at.
+    for i in 0..past_bound(1) {
+        let mut m = mail(&format!("chat{i}@x.example"), "friend@x.example", "Hi", vec![text_part()]);
+        m.date -= DAY;
+        t.imap.deliver("INBOX", m);
+    }
+    connect(&t);
+    let r = past(&t, None, 1).unwrap();
+    assert_eq!(tally(&r), (0, 0, 0, 1000, 0, PastMailStop::Bound));
+    let r = past(&t, None, 1).unwrap();
+    assert_eq!(tally(&r), (1, 0, 0, 1, 1000, PastMailStop::End));
+    assert_eq!(names(&t.lib), ["1.pdf"]);
+}
+
+#[test]
+fn past_mail_follows_the_options_and_stops_on_failures_like_a_check() {
+    let t = setup();
+    let mut photo = mail("p@x.example", "billing@shop.example", "Photo", vec![part("IMAGE", "JPEG", "Content-Type: image/jpeg; name=\"scan.jpg\"\r\nContent-Disposition: attachment; filename=\"scan.jpg\"", &fixture(JPEG))]);
+    photo.date -= DAY;
+    t.imap.deliver("INBOX", photo);
+    let mut other = old_mail(1, 2);
+    other.header = other.header.replace("billing@shop.example", "news@other.example");
+    t.imap.deliver("INBOX", other);
+    t.imap.deliver("Rechnungen", old_mail(2, 3));
+    connect(&t);
+    set_options(&t.lib, MailOptions { senders: vec!["shop.example".into()], ..MailOptions::default() }).unwrap();
+    // Images off, the other sender filtered: nothing from the Inbox.
+    assert_eq!(tally(&past(&t, None, 10).unwrap()), (0, 0, 0, 2, 0, PastMailStop::End));
+    assert_eq!(t.imap.count("BODY.PEEK[1]<"), 0, "nothing downloaded");
+    // The folder option is the folder searched.
+    set_options(&t.lib, MailOptions { senders: vec!["shop.example".into()], label: "Rechnungen".into(), ..MailOptions::default() }).unwrap();
+    assert_eq!(tally(&past(&t, None, 10).unwrap()), (1, 0, 0, 1, 0, PastMailStop::End));
+    assert_eq!(names(&t.lib), ["2.pdf"]);
+
+    // The server goes away: the run stops, reports it, and the timer backs off.
+    t.imap.st().drop_next = true;
+    let r = past(&t, None, 10).unwrap();
+    assert_eq!(r.stopped, PastMailStop::Interrupted);
+    assert!(r.status.last_error.is_some());
+    assert!(t.lib.read(|c| account(c, t.lib.id())).unwrap().unwrap().retry_at.is_some());
+    // A refused password: needs reconnecting, like a check.
+    t.imap.st().password = "revoked".into();
+    let r = past(&t, None, 10).unwrap();
+    assert_eq!((r.stopped, r.status.state), (PastMailStop::Interrupted, MailState::NeedsReconnect));
+}
+
+#[test]
+fn the_timer_does_not_wait_behind_a_running_import() {
+    let t = setup();
+    connect(&t);
+    let busy = lock(&t.mail.busy); // a past-mail run (or a check) in progress
+    std::thread::scope(|s| {
+        let timer = s.spawn(|| t.mail.check_if_due(&t.lib));
+        let start = std::time::Instant::now();
+        while !timer.is_finished() && start.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let finished = timer.is_finished();
+        drop(busy);
+        assert!(finished, "the timer waited for the lock");
+        timer.join().unwrap().unwrap();
+    });
 }

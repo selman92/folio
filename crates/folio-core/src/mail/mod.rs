@@ -23,7 +23,7 @@ mod imap;
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -38,6 +38,7 @@ use imap::Fetched;
 
 use crate::contract::{
     ConnectMailRequest, DuplicatePolicy, ImportBatchRequest, MailMethod, MailOptions, MailSource, MailState, MailStatus,
+    PastMailRequest, PastMailResult, PastMailStop,
 };
 use crate::db::{Library, new_id, now_ms};
 use crate::error::FolioError;
@@ -71,6 +72,9 @@ const MAX_HEADER: usize = 64 << 10;
 const MAX_MIME: usize = 16 << 10;
 /// IMAP: a message's structure and header fields.
 const MAX_META: usize = 1 << 20;
+/// `importPastMail`: the most documents one run may import, and the longest period in days.
+const MAX_PAST_CAP: u32 = 5000;
+const MAX_PAST_DAYS: u32 = 3650;
 
 type R<T> = Result<T, FolioError>;
 
@@ -79,7 +83,7 @@ pub struct Mail {
     google: Google,
     service: String,
     access: Mutex<Option<Access>>,
-    /// One check at a time (the timer and "Check now").
+    /// One check at a time (the timer, "Check now" and a past-mail run).
     busy: Mutex<()>,
     /// Tests: every IMAP connection goes to a local plain-TCP fake on this port instead.
     #[cfg(any(test, debug_assertions))]
@@ -148,6 +152,60 @@ impl From<FolioError> for Stop {
     fn from(e: FolioError) -> Self {
         Self::Library(e)
     }
+}
+
+/// What one pass did with attachments, and the most documents it may import (`None`: no
+/// limit, as for new mail).
+#[derive(Default)]
+struct Tally {
+    imported: u32,
+    duplicates: u32,
+    failed: u32,
+    cap: Option<u32>,
+}
+
+impl Tally {
+    fn full(&self) -> bool {
+        self.cap.is_some_and(|cap| self.imported >= cap)
+    }
+
+    fn count(&mut self, outcome: &Outcome) {
+        match outcome {
+            Outcome::Imported(_) => self.imported += 1,
+            Outcome::Duplicate => self.duplicates += 1,
+            Outcome::Failed(_) => self.failed += 1,
+            Outcome::Message => {}
+        }
+    }
+}
+
+/// A past-mail run: its attachments, the messages it looked at or passed over, and why it
+/// stopped (`None` while going).
+struct Past {
+    tally: Tally,
+    messages: u32,
+    earlier: u32,
+    bound: u32,
+    stopped: Option<PastMailStop>,
+}
+
+impl Past {
+    /// Before the next message: whether to go on, else why not.
+    fn go_on(&mut self) -> bool {
+        if self.tally.full() {
+            self.stopped = Some(PastMailStop::Cap);
+        } else if self.messages >= self.bound {
+            self.stopped = Some(PastMailStop::Bound);
+        }
+        self.stopped.is_none()
+    }
+}
+
+/// The most messages one past-mail run looks at (passing over handled ones does not count).
+// ponytail: twenty messages per wanted document, 1,000 to 20,000; a cap that is never reached
+// cannot walk a huge mailbox in one go, and running again continues from the ledger.
+fn past_bound(cap: u32) -> u32 {
+    cap.saturating_mul(20).clamp(1_000, 20_000)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -330,12 +388,138 @@ impl Mail {
         self.check(lib, false)
     }
 
+    /// `importPastMail`: imports attachments from mail already in the mailbox, newest first,
+    /// until `cap` documents, the end of the period, or `past_bound` messages. Same rules as
+    /// new mail (options, sizes, read-only); handled mail is passed over, so running again or
+    /// after an interruption continues where the ledger stands. The cursor for new mail stays.
+    pub fn import_past(&self, lib: &Library, req: PastMailRequest) -> R<PastMailResult> {
+        if !(1..=MAX_PAST_CAP).contains(&req.cap) {
+            return Err(FolioError::Invalid(format!("import between 1 and {MAX_PAST_CAP} documents at a time")));
+        }
+        if req.days.is_some_and(|d| !(1..=MAX_PAST_DAYS).contains(&d)) {
+            return Err(FolioError::Invalid("choose a period of 1 day to 10 years, or all mail".into()));
+        }
+        let _busy = lock(&self.busy);
+        let acct = match lib.read(|c| account(c, lib.id()))? {
+            None => return Err(FolioError::Conflict("connect a mailbox first".into())),
+            Some(a) if a.state != "connected" => return Err(FolioError::Conflict("reconnect the mailbox first".into())),
+            Some(a) => a,
+        };
+        let after = req.days.map(|d| now_ms() / 1000 - i64::from(d) * 86_400);
+        let mut run = Past {
+            tally: Tally { cap: Some(req.cap), ..Tally::default() },
+            messages: 0,
+            earlier: 0,
+            bound: past_bound(req.cap),
+            stopped: None,
+        };
+        let outcome = match acct.method.as_str() {
+            "password" => self.past_imap(lib, &acct, after, &mut run),
+            _ => self.past_gmail(lib, &acct, after, &mut run),
+        };
+        let stopped = match &outcome {
+            Ok(()) => run.stopped.unwrap_or(PastMailStop::End),
+            Err(_) => PastMailStop::Interrupted,
+        };
+        self.settle(lib, &acct, outcome.as_ref().map(|()| None))?;
+        if let Err(Stop::Library(e)) = outcome {
+            return Err(e);
+        }
+        Ok(PastMailResult {
+            imported: run.tally.imported,
+            duplicates: run.tally.duplicates,
+            failed: run.tally.failed,
+            messages: run.messages,
+            earlier: run.earlier,
+            stopped,
+            status: status(lib)?,
+        })
+    }
+
+    /// The watched folder's mail since `after` (or all of it), newest UID first.
+    fn past_imap(&self, lib: &Library, acct: &Account, after: Option<i64>, run: &mut Past) -> Result<(), Stop> {
+        let opts = lib.read(|c| options(c, lib.id()))?;
+        let folder = folder_of(&opts);
+        let (mut s, validity, _) = self.open(acct, &folder)?;
+        let mut uids = s.search(&after.map_or_else(|| "ALL".into(), imap::since))?;
+        uids.sort_unstable_by(|a, b| b.cmp(a));
+        uids.dedup();
+        let origin = imap_origin(acct, &folder);
+        for uid in uids {
+            if handled(lib, &seen(validity, uid, &origin), "")? {
+                run.earlier += 1;
+                continue;
+            }
+            if !run.go_on() {
+                break;
+            }
+            run.messages += 1;
+            if !self.imap_message(lib, &mut s, &opts, validity, uid, &origin, &mut run.tally)? {
+                run.stopped = Some(PastMailStop::Cap); // more attachments in this very message
+                break;
+            }
+        }
+        s.logout();
+        Ok(())
+    }
+
+    /// Gmail's messages with attachments since `after` (or all), newest first, as listed.
+    fn past_gmail(&self, lib: &Library, acct: &Account, after: Option<i64>, run: &mut Past) -> Result<(), Stop> {
+        #[derive(Deserialize, Default)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Page {
+            messages: Vec<Ref>,
+            next_page_token: Option<String>,
+        }
+        let opts = lib.read(|c| options(c, lib.id()))?;
+        let label = match opts.label.as_str() {
+            "" => None,
+            name => Some(self.label_id(acct, name)?),
+        };
+        let q = after.map_or_else(|| "has:attachment".to_owned(), |t| format!("has:attachment after:{t}"));
+        let mut token: Option<String> = None;
+        for _ in 0..MAX_HISTORY_PAGES {
+            let mut query = vec![("q", q.as_str()), ("maxResults", "500")];
+            if let Some(t) = &token {
+                query.push(("pageToken", t));
+            }
+            let page: Page = parse(&self.api(acct, "messages", &query, MAX_JSON)?)?;
+            for id in page.messages.into_iter().map(|m| m.id).filter(|id| message_id(id)) {
+                if handled(lib, &id, "")? {
+                    run.earlier += 1;
+                    continue;
+                }
+                if !run.go_on() {
+                    return Ok(());
+                }
+                run.messages += 1;
+                if !self.message(lib, acct, &id, &opts, label.as_deref(), &mut run.tally)? {
+                    run.stopped = Some(PastMailStop::Cap);
+                    return Ok(());
+                }
+            }
+            token = page.next_page_token.filter(|t| page_token(t));
+            if token.is_none() {
+                return Ok(());
+            }
+        }
+        // 25,000 listed, most of them handled before: as far as one run goes.
+        run.stopped = Some(PastMailStop::Bound);
+        Ok(())
+    }
+
     // -----------------------------------------------------------------------------------
     // Checking
     // -----------------------------------------------------------------------------------
 
     fn check(&self, lib: &Library, forced: bool) -> R<()> {
-        let _busy = lock(&self.busy);
+        // The timer does not wait behind a check or a past-mail run: it looks again next tick.
+        let _busy = match self.busy.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) if !forced => return Ok(()),
+            Err(TryLockError::WouldBlock) => lock(&self.busy),
+        };
         let Some(acct) = lib.read(|c| account(c, lib.id()))? else { return Ok(()) };
         if acct.state != "connected" {
             return Ok(());
@@ -347,14 +531,24 @@ impl Mail {
         }
 
         let outcome = self.sync(lib, &acct);
-        // Written only while the same connection is stored: a disconnect or reconnect during
-        // the check wins.
+        self.settle(lib, &acct, outcome.as_ref().map(Some))?;
+        match outcome {
+            Err(Stop::Library(e)) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes how a check (with its new cursor) or a past-mail run (`None`: the cursor stays)
+    /// ended: lasting refusals need reconnecting, other failures back off. Only while the same
+    /// connection is stored: a disconnect or reconnect meanwhile wins.
+    fn settle(&self, lib: &Library, acct: &Account, outcome: Result<Option<&Cursor>, &Stop>) -> R<()> {
         let now = now_ms();
         let backoff = (60_000_i64 << acct.failures.clamp(0, 10)).min(MAX_BACKOFF_MS);
         let (lib_id, key) = (lib.id(), &acct.key);
         lib.write(|tx| {
             match &outcome {
-                Ok(cursor) => {
+                Ok(None) => 0,
+                Ok(Some(cursor)) => {
                     let (history, folder, validity, next) = match cursor {
                         Cursor::History(h) => (h.as_str(), None, None, None),
                         Cursor::Uids(f, v, n) => (acct.history_id.as_str(), Some(f.as_str()), Some(*v), Some(*n)),
@@ -388,10 +582,7 @@ impl Mail {
         if matches!(outcome, Err(Stop::Remote(Fail::Revoked(_)))) {
             *lock(&self.access) = None;
         }
-        match outcome {
-            Err(Stop::Library(e)) => Err(e),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 
     /// One pass: mail added since the cursor (plus a requested backfill), each message once.
@@ -428,7 +619,7 @@ impl Mail {
         let mut seen = HashSet::new();
         ids.retain(|id| seen.insert(id.clone()));
         for id in ids {
-            self.message(lib, acct, &id, &opts, label.as_deref())?;
+            self.message(lib, acct, &id, &opts, label.as_deref(), &mut Tally::default())?;
         }
         Ok(Cursor::History(cursor))
     }
@@ -542,9 +733,11 @@ impl Mail {
     }
 
     /// Handles one message once: its wanted attachments go to the ledger and the Inbox.
-    fn message(&self, lib: &Library, acct: &Account, id: &str, opts: &MailOptions, label: Option<&str>) -> Result<(), Stop> {
+    /// Returns false when `tally` filled up before every wanted attachment was handled: the
+    /// message is then not marked handled, and a later run takes the rest.
+    fn message(&self, lib: &Library, acct: &Account, id: &str, opts: &MailOptions, label: Option<&str>, tally: &mut Tally) -> Result<bool, Stop> {
         if handled(lib, id, "")? {
-            return Ok(());
+            return Ok(true);
         }
         let raw = match self.api(acct, &format!("messages/{id}"), &[("format", "full")], MAX_JSON) {
             Ok(raw) => Some(raw),
@@ -580,13 +773,17 @@ impl Mail {
                     if handled(lib, id, &part.key)? {
                         continue;
                     }
+                    if tally.full() {
+                        return Ok(false);
+                    }
                     let outcome = self.attachment(lib, acct, id, &part)?;
+                    tally.count(&outcome);
                     record(lib, id, &part.key, &Info { filename: Some(part.filename.clone()), ..info.clone() }, &outcome)?;
                 }
             }
         }
         record(lib, id, "", &Info::default(), &Outcome::Message)?;
-        Ok(())
+        Ok(true)
     }
 
     /// Downloads one attachment and imports it. Google's lasting refusals and bad bytes are
@@ -637,16 +834,7 @@ impl Mail {
     fn sync_imap(&self, lib: &Library, acct: &Account) -> Result<Cursor, Stop> {
         let opts = lib.read(|c| options(c, lib.id()))?;
         let folder = folder_of(&opts);
-        let server = acct.server.clone().unwrap_or_default();
-        let password = match vault_get(&self.service, &acct.key) {
-            Ok(Some(s)) if !s.password.is_empty() => s.password,
-            Ok(_) => return Err(Fail::Revoked("this computer's credential store no longer holds the app password".into()).into()),
-            Err(_) => return Err(Fail::Later("the credential store is not available".into()).into()),
-        };
-        let mut s = self.dial(&server)?;
-        s.login(&acct.address, &password)?;
-        let (validity, next) = s.examine(&folder)?;
-        let (validity, next) = (i64::from(validity), i64::from(next));
+        let (mut s, validity, next) = self.open(acct, &folder)?;
 
         let mut uids = Vec::new();
         if let Some(after) = acct.backfill_after {
@@ -666,30 +854,75 @@ impl Mail {
         uids.dedup();
         // The newest, when a backfill or recovery finds more.
         let skip = uids.len().saturating_sub(MAX_LISTED);
-        let origin = format!("imap:{server}/{folder}/");
+        let origin = imap_origin(acct, &folder);
         let mut cursor = next;
         for uid in uids.into_iter().skip(skip) {
-            self.imap_message(lib, &mut s, &opts, validity, uid, &origin)?;
+            self.imap_message(lib, &mut s, &opts, validity, uid, &origin, &mut Tally::default())?;
             cursor = cursor.max(i64::from(uid) + 1);
         }
         s.logout();
         Ok(Cursor::Uids(folder, validity, cursor))
     }
 
+    /// Signs in with the stored app password and opens `folder` read-only: the session, the
+    /// folder's UIDVALIDITY and its UIDNEXT.
+    fn open(&self, acct: &Account, folder: &str) -> Result<(imap::Session, i64, i64), Stop> {
+        let password = match vault_get(&self.service, &acct.key) {
+            Ok(Some(s)) if !s.password.is_empty() => s.password,
+            Ok(_) => return Err(Fail::Revoked("this computer's credential store no longer holds the app password".into()).into()),
+            Err(_) => return Err(Fail::Later("the credential store is not available".into()).into()),
+        };
+        let mut s = self.dial(acct.server.as_deref().unwrap_or_default())?;
+        s.login(&acct.address, &password)?;
+        let (validity, next) = s.examine(folder)?;
+        Ok((s, i64::from(validity), i64::from(next)))
+    }
+
     /// Handles one message once: its wanted attachments go to the ledger and the Inbox. Only
     /// its structure, a few header fields, its attachments' MIME headers and the wanted
     /// attachments are downloaded; never the message text.
-    fn imap_message(&self, lib: &Library, s: &mut imap::Session, opts: &MailOptions, validity: i64, uid: u32, origin: &str) -> Result<(), Stop> {
+    ///
+    /// Also marks the UID itself handled (`seen`), so a past-mail run passes over it without
+    /// asking the server. Returns false when `tally` filled up first, like `message`.
+    #[allow(clippy::too_many_arguments)]
+    fn imap_message(
+        &self,
+        lib: &Library,
+        s: &mut imap::Session,
+        opts: &MailOptions,
+        validity: i64,
+        uid: u32,
+        origin: &str,
+        tally: &mut Tally,
+    ) -> Result<bool, Stop> {
+        let done = self.imap_parts(lib, s, opts, validity, uid, origin, tally)?;
+        if done {
+            record(lib, &seen(validity, uid, origin), "", &Info::default(), &Outcome::Message)?;
+        }
+        Ok(done)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn imap_parts(
+        &self,
+        lib: &Library,
+        s: &mut imap::Session,
+        opts: &MailOptions,
+        validity: i64,
+        uid: u32,
+        origin: &str,
+        tally: &mut Tally,
+    ) -> Result<bool, Stop> {
         let fallback = format!("uid:{validity}:{uid}");
         let items = format!("INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})]<0.{MAX_HEADER}>");
         let f = match s.fetch(uid, &items, MAX_META)? {
-            Fetched::Gone => return Ok(()), // expunged before Folio got to it
+            Fetched::Gone => return Ok(true), // expunged before Folio got to it
             Fetched::TooLarge => {
                 if !handled(lib, &fallback, "")? {
                     record(lib, &fallback, UNREADABLE, &Info::default(), &Outcome::Failed("Folio could not read this message".into()))?;
                     record(lib, &fallback, "", &Info::default(), &Outcome::Message)?;
                 }
-                return Ok(());
+                return Ok(true);
             }
             Fetched::Items(f) => f,
         };
@@ -703,7 +936,7 @@ impl Mail {
             .filter(|k| k.len() > 2)
             .unwrap_or(fallback);
         if handled(lib, &key, "")? {
-            return Ok(());
+            return Ok(true);
         }
         let from = parsed.and_then(|m| m.from()).and_then(|l| l.first());
         let addr = from.and_then(|m| m.address()).unwrap_or_default();
@@ -742,6 +975,9 @@ impl Mail {
                 if handled(lib, &key, &leaf.section)? {
                     continue;
                 }
+                if tally.full() {
+                    return Ok(false);
+                }
                 let file = Attachment {
                     slot: format!("imap-{validity}-{uid}-{}", leaf.section.replace('.', "_")),
                     idempotency_key: format!("mail:{key}:{}", leaf.section),
@@ -750,11 +986,12 @@ impl Mail {
                     image,
                 };
                 let outcome = Self::imap_attachment(lib, s, uid, leaf, mime, &file)?;
+                tally.count(&outcome);
                 record(lib, &key, &leaf.section, &Info { filename: Some(filename.clone()), ..info.clone() }, &outcome)?;
             }
         }
         record(lib, &key, "", &Info::default(), &Outcome::Message)?;
-        Ok(())
+        Ok(true)
     }
 
     /// Downloads one attachment part (its declared size checked first, the read bounded) and
@@ -894,6 +1131,16 @@ fn import_bytes(lib: &Library, file: &Attachment, bytes: &[u8]) -> Result<Outcom
         (None, false) => Outcome::Duplicate,
         (None, true) => Outcome::Failed("could not be read".into()),
     })
+}
+
+/// Where an IMAP attachment came from, up to the UID: `imap:{server}/{folder}/`.
+fn imap_origin(acct: &Account, folder: &str) -> String {
+    format!("imap:{}/{folder}/", acct.server.as_deref().unwrap_or_default())
+}
+
+/// The ledger's marker for one UID of one folder (`origin`) handled under `validity`.
+fn seen(validity: i64, uid: u32, origin: &str) -> String {
+    format!("seen:{validity}:{uid}:{origin}")
 }
 
 /// The folder an app-password connection watches: the `label` option, else the Inbox.

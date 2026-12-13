@@ -56,7 +56,7 @@ import type {
   UpdateOutcome,
   WatchFolderStatus,
 } from './generated';
-import type { ConnectMailRequest, MailOptions, MailSource, MailStatus, PhoneCaptureSession } from './generated';
+import type { ConnectMailRequest, MailOptions, MailSource, MailStatus, PastMailRequest, PastMailResult, PhoneCaptureSession } from './generated';
 
 /** What the import pickers choose: files, one folder, images for a scan, or receipt images/PDFs. */
 export type PickKind = 'files' | 'folder' | 'images' | 'receipt';
@@ -183,6 +183,8 @@ export interface DocumentClient {
   disconnectMail(): Promise<MailStatus>;
   setMailOptions(options: MailOptions): Promise<MailStatus>;
   checkMailNow(): Promise<MailStatus>;
+  /** Attachments from mail already in the mailbox, newest first, up to `cap` documents. */
+  importPastMail(req: PastMailRequest): Promise<PastMailResult>;
   /** The message a document arrived in, or null when it did not come by mail. */
   getMailSource(documentId: string): Promise<MailSource | null>;
 

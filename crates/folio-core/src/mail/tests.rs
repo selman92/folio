@@ -740,6 +740,34 @@ fn helpers() {
     assert_eq!(clean("a\u{0}b\u{202e}c\r\n", 10), "abc");
 }
 
+#[test]
+fn past_gmail_mail_comes_newest_first_up_to_the_cap_and_once() {
+    let t = setup();
+    connect(&t);
+    let send = |n: u32, files: &[(&str, &str)]| {
+        let parts = files.iter().enumerate().map(|(i, (name, att))| pdf(&(i + 1).to_string(), name, att, &fixture(name))).collect();
+        let bytes: Vec<(&str, Vec<u8>)> = files.iter().map(|(name, att)| (*att, fixture(name))).collect();
+        t.fake.deliver(message(&format!("m{n}"), "a@x.example", "Doc", &["INBOX"], parts), &bytes);
+    };
+    send(1, &[(PDF_A, "a")]);
+    send(2, &[(PDF_B, "b")]);
+    send(3, &[(PDF_C, "c"), (PDF_D, "d")]);
+    let past = |cap| t.mail.import_past(&t.lib, PastMailRequest { days: Some(30), cap }).unwrap();
+    // The cap is reached inside the newest message: its second attachment waits.
+    let r = past(1);
+    assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (1, 1, 0, PastMailStop::Cap));
+    assert_eq!(t.fake.count("/attachments/d"), 0, "not downloaded");
+    let r = past(2);
+    assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (2, 2, 0, PastMailStop::Cap));
+    let r = past(2);
+    assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (1, 1, 2, PastMailStop::End));
+    assert_eq!(names(&t.lib), [PDF_C, PDF_D, PDF_B, PDF_A]);
+    // New-mail checks see the same messages and know them: nothing downloaded again.
+    let status = t.mail.check_now(&t.lib).unwrap();
+    assert_eq!((status.imported, docs(&t.lib).len()), (4, 4));
+    assert_eq!(t.fake.count("/attachments/"), 4);
+}
+
 /// The app-password route, against a fake IMAP server, with the helpers above.
 #[path = "imap_tests.rs"]
 mod imap_tests;

@@ -1187,10 +1187,10 @@ export function createMockClient(): DocumentClient {
 // ---------------------------------------------------------------------------
 // Mail intake: a pretend mailbox. Connecting succeeds at once for a well-formed address with
 // any app password (or a Google-shaped client ID); each "Check now" brings one new PDF into the
-// Inbox.
+// Inbox, and the past holds a few PDFs per period for "Import from past mail".
 // ---------------------------------------------------------------------------
 
-type MailOps = Pick<DocumentClient, 'getMailStatus' | 'connectMail' | 'disconnectMail' | 'setMailOptions' | 'checkMailNow' | 'getMailSource'>;
+type MailOps = Pick<DocumentClient, 'getMailStatus' | 'connectMail' | 'disconnectMail' | 'setMailOptions' | 'checkMailNow' | 'getMailSource' | 'importPastMail'>;
 
 function mockMail(addPdf: (name: string) => string): MailOps {
   let status: MailStatus = {
@@ -1200,6 +1200,9 @@ function mockMail(addPdf: (name: string) => string): MailOps {
   const sources = new Map<string, MailSource>();
   const SENDERS = ['"Northwind Energy" <billing@northwind.example>', '"City Clinic" <no-reply@clinic.example>', '"Harbor Bank" <statements@harbor.example>'];
   const now = () => clone(status);
+  // Past mail: PDFs in the pretend mailbox by age (newest first), and how many are imported.
+  const pastDays = [2, 5, 9, 16, 24, 41, 60, 77, 130, 200, 290, 340, 500, 800, 1200];
+  let pastTaken = 0;
   return {
     async getMailStatus() {
       return now();
@@ -1250,6 +1253,26 @@ function mockMail(addPdf: (name: string) => string): MailOps {
       sources.set(id, { sender, subject: `Your document ${n + 1}`, receivedAt: Date.now(), messageId: rid('m') });
       status = { ...status, imported: n + 1, lastCheckAt: Date.now() };
       return now();
+    },
+    async importPastMail(req) {
+      if (!Number.isInteger(req.cap) || req.cap < 1 || req.cap > 5000) throw fail('invalid', 'import between 1 and 5000 documents at a time');
+      if (req.days !== null && (req.days < 1 || req.days > 3650)) throw fail('invalid', 'choose a period of 1 day to 10 years, or all mail');
+      if (status.state === 'off') throw fail('conflict', 'connect a mailbox first');
+      if (status.state !== 'connected') throw fail('conflict', 'reconnect the mailbox first');
+      await new Promise((r) => setTimeout(r, 300)); // a believable moment of work
+      const inPeriod = pastDays.filter((d) => req.days === null || d <= req.days).length;
+      const earlier = Math.min(pastTaken, inPeriod);
+      const take = Math.min(req.cap, inPeriod - earlier);
+      for (let i = 0; i < take; i++) {
+        const n = pastTaken++;
+        const id = addPdf(`Invoice_2026_${String(n + 1).padStart(3, '0')}.pdf`);
+        sources.set(id, { sender: SENDERS[n % SENDERS.length], subject: `Invoice ${n + 1}`, receivedAt: Date.now() - pastDays[n] * 86_400_000, messageId: rid('m') });
+      }
+      status = { ...status, imported: status.imported + take };
+      return {
+        imported: take, duplicates: 0, failed: 0, messages: take * 4, earlier: earlier * 4,
+        stopped: earlier + take < inPeriod ? 'cap' : 'end', status: now(),
+      };
     },
     async getMailSource(documentId) {
       return clone(sources.get(documentId) ?? null);

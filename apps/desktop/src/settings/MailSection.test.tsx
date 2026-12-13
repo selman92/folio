@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
-import { ClientProvider, createMockClient, emptyFilters, type DocumentClient, type MailStatus } from '../client';
+import { ClientProvider, createMockClient, emptyFilters, type DocumentClient, type MailStatus, type PastMailResult } from '../client';
 import { SettingsHost } from './SettingsHost';
 import { MailSourceLine } from './MailSection';
 
@@ -32,6 +32,7 @@ describe('Mail settings', () => {
     const client = createMockClient();
     const update = vi.spyOn(client, 'updateSettings');
     const connect = vi.spyOn(client, 'connectMail');
+    const past = vi.spyOn(client, 'importPastMail');
     setup(client);
 
     expect(await screen.findByText('Off')).toBeTruthy();
@@ -50,13 +51,19 @@ describe('Mail settings', () => {
     fireEvent.change(field(/Email address/), { target: { value: ' you@gmail.com ' } });
     // A provider Folio knows: no server to enter.
     expect(screen.queryByLabelText(/Mail server/)).toBeNull();
+    // Past mail at connect time: off by default (no cap to set), then the last 30 days, at most 2.
+    expect(screen.queryByLabelText(/At most this many documents/)).toBeNull();
     fireEvent.change(screen.getByLabelText(/Mail already in the mailbox/), { target: { value: '30' } });
+    fireEvent.change(field(/At most this many documents/), { target: { value: '2' } });
     fireEvent.click(go);
 
     expect(await screen.findByText('Connected: you@gmail.com (imap.gmail.com)')).toBeTruthy();
     expect(connect).toHaveBeenCalledWith({
-      method: 'password', address: 'you@gmail.com', password: 'abcd efgh ijkl mnop', server: '', clientId: '', clientSecret: '', backfillDays: 30,
+      method: 'password', address: 'you@gmail.com', password: 'abcd efgh ijkl mnop', server: '', clientId: '', clientSecret: '', backfillDays: 0,
     });
+    expect(await screen.findByText(/2 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 2/)).toBeTruthy();
+    expect(past).toHaveBeenCalledTimes(1);
+    expect(past).toHaveBeenCalledWith({ days: 30, cap: 2 });
     expect(update).not.toHaveBeenCalled();
     expect(screen.queryByDisplayValue('abcd efgh ijkl mnop')).toBeNull();
     expect(screen.queryByLabelText(/App password/)).toBeNull();
@@ -138,10 +145,12 @@ describe('Mail settings', () => {
     fireEvent.change(field(/Client ID/), { target: { value: CLIENT_ID } });
     fireEvent.change(field(/Client secret/), { target: { value: 'GOCSPX-shh' } });
     fireEvent.change(screen.getByLabelText(/Mail already in the mailbox/), { target: { value: '7' } });
+    const past = vi.spyOn(client, 'importPastMail');
     fireEvent.click(go);
 
     expect(await screen.findByText('Connected: you@example.com')).toBeTruthy();
-    expect(connect).toHaveBeenCalledWith({ method: 'google', clientId: CLIENT_ID, clientSecret: 'GOCSPX-shh', backfillDays: 7, address: '', password: '', server: '' });
+    expect(connect).toHaveBeenCalledWith({ method: 'google', clientId: CLIENT_ID, clientSecret: 'GOCSPX-shh', backfillDays: 0, address: '', password: '', server: '' });
+    await waitFor(() => expect(past).toHaveBeenCalledWith({ days: 7, cap: 100 }));
     expect(screen.queryByDisplayValue('GOCSPX-shh')).toBeNull();
     expect(screen.queryByLabelText(/Client secret/)).toBeNull();
   });
@@ -188,6 +197,91 @@ describe('Mail settings', () => {
     expect(screen.getByText('Advanced: read-only access with your own Google sign-in').closest('details')!.open).toBe(true);
     expect(field(/Client ID/).value).toBe(CLIENT_ID);
     expect(button('Reconnect Gmail…').disabled).toBe(false);
+  });
+
+  it('imports from past mail when connected: busy while running, then what happened', async () => {
+    const client = createMockClient();
+    await client.connectMail({ method: 'password', address: 'you@gmail.com', password: 'x', server: '', clientId: '', clientSecret: '', backfillDays: 0 });
+    const past = vi.spyOn(client, 'importPastMail');
+    setup(client);
+    expect(await screen.findByRole('heading', { name: 'Import from past mail' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/How far back/), { target: { value: 'all' } });
+    fireEvent.change(field(/At most this many documents/), { target: { value: '3' } });
+    const go = button('Import from past mail');
+    fireEvent.click(go);
+    // Busy: says so, and a second click does nothing (nor does Check now).
+    const busy = button('Importing…');
+    expect(busy.disabled).toBe(true);
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+    expect(button('Check now').disabled).toBe(true);
+    expect(screen.getByText(/keeps going if you close Settings/)).toBeTruthy();
+    fireEvent.click(busy);
+    expect(await screen.findByText(/^3 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 3; run it again/)).toBeTruthy();
+    expect(past).toHaveBeenCalledTimes(1);
+    expect(past).toHaveBeenCalledWith({ days: null, cap: 3 });
+    // The status's counts follow.
+    expect(screen.getByText(/3 imported · 0 already in library/)).toBeTruthy();
+    const inbox = await client.listDocuments({ scope: { kind: 'inbox' }, filters: emptyFilters(), sort: 'recentlyAdded', limit: 10 });
+    expect(inbox.items.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('the cap must be a whole number from 1 to 5000', async () => {
+    const client = createMockClient();
+    await client.connectMail({ method: 'password', address: 'you@gmail.com', password: 'x', server: '', clientId: '', clientSecret: '', backfillDays: 0 });
+    setup(client);
+    const cap = await screen.findByLabelText<HTMLInputElement>(/At most this many documents/);
+    expect(cap.value).toBe('100');
+    for (const bad of ['0', '5001', '2.5', '', '-3']) {
+      fireEvent.change(cap, { target: { value: bad } });
+      expect(button('Import from past mail').disabled, bad).toBe(true);
+      expect(cap.getAttribute('aria-invalid'), bad).toBe('true');
+    }
+    expect(screen.getByText('Enter a whole number from 1 to 5000.')).toBeTruthy();
+    fireEvent.change(cap, { target: { value: '5000' } });
+    expect(button('Import from past mail').disabled).toBe(false);
+    expect(cap.getAttribute('aria-invalid')).toBe('false');
+  });
+
+  it('says why a past-mail run stopped', async () => {
+    const client = createMockClient();
+    await client.connectMail({ method: 'password', address: 'you@gmail.com', password: 'x', server: '', clientId: '', clientSecret: '', backfillDays: 0 });
+    const status = await client.getMailStatus();
+    const results: PastMailResult[] = [
+      { imported: 4, duplicates: 2, failed: 1, messages: 300, earlier: 0, stopped: 'end', status },
+      { imported: 0, duplicates: 0, failed: 0, messages: 0, earlier: 120, stopped: 'end', status },
+      { imported: 1, duplicates: 0, failed: 0, messages: 2000, earlier: 0, stopped: 'bound', status },
+      { imported: 2, duplicates: 0, failed: 0, messages: 9, earlier: 0, stopped: 'interrupted', status: { ...status, lastError: 'the mail server did not answer in time' } },
+    ];
+    client.importPastMail = async () => results.shift()!;
+    setup(client);
+    const go = await screen.findByRole<HTMLButtonElement>('button', { name: 'Import from past mail' });
+    const expected = [
+      '4 imported · 2 already in your library · 1 could not be imported. That is all the mail in this period.',
+      'Nothing new: Folio had already looked at all 120 messages in this period.',
+      '1 imported · 0 already in your library · 0 could not be imported. Looked at 2000 messages, as many as one run does; run it again to go further back.',
+      '2 imported · 0 already in your library · 0 could not be imported. Stopped early: the mail server did not answer in time. Running it again continues from here.',
+    ];
+    for (const text of expected) {
+      fireEvent.click(go);
+      expect(await screen.findByText(text)).toBeTruthy();
+    }
+    expect(screen.getByText(expected[3]).className).toContain('set-note-error');
+  });
+
+  it('past mail waits for a reconnect, and is not offered while off', async () => {
+    const client = createMockClient();
+    const stale: MailStatus = {
+      state: 'needsReconnect', address: 'you@gmail.com', clientId: null, lastCheckAt: 1, lastError: 'refused', imported: 0, duplicates: 0, failed: 0,
+      options: { includeImages: false, senders: [], label: '' }, method: 'password', server: 'imap.gmail.com',
+    };
+    client.getMailStatus = async () => stale;
+    setup(client);
+    expect(await screen.findByText('Reconnect the mailbox above first.')).toBeTruthy();
+    expect(button('Import from past mail').disabled).toBe(true);
+    cleanup();
+    setup(createMockClient());
+    expect(await screen.findByText('Off')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Import from past mail' })).toBeNull();
   });
 
   it('saves filters through setMailOptions and shows refusals in place', async () => {

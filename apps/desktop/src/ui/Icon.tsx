@@ -36,6 +36,7 @@ export const ICONS = {
   alert: 'M12 3.5l9.5 16.5h-19zM12 10v4.5M12 17.5h.01',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   edit: 'M16.5 3.5a2.1 2.1 0 013 3L8 18l-4 1 1-4z',
+  note: 'M5 4h14a1 1 0 011 1v10.5L15.5 20H5a1 1 0 01-1-1V5a1 1 0 011-1zM15 20v-4.5H19.5M8 9h8M8 13h5',
 } as const;
 
 export type IconName = keyof typeof ICONS;

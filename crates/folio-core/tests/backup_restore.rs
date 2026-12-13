@@ -74,7 +74,7 @@ fn count(lib: &Library, sql: &str) -> i64 {
 }
 
 fn counts(lib: &Library) -> BTreeMap<&'static str, i64> {
-    ["document", "revision", "blob", "person", "tag", "folder", "category", "document_tag", "document_person"]
+    ["document", "revision", "blob", "person", "tag", "folder", "category", "document_tag", "document_person", "document_note"]
         .into_iter()
         .map(|t| (t, count(lib, &format!("SELECT count(*) FROM {t}"))))
         .collect()
@@ -159,6 +159,12 @@ fn backup_and_restore_round_trip() {
     )
     .unwrap();
     assert!(matches!(outcome, UpdateOutcome::Updated { .. }));
+    let note = AddNoteRequest {
+        document_id: lease_id.clone(),
+        body: "Deposit wired to Halden\nref EFT #99412".into(),
+        mutation_id: new_id("m"),
+    };
+    let want_note = catalog::add_note(&lib, note).unwrap().note;
     // One document in the trash must come back in the trash.
     let trashed = receipt.document_ids.iter().find(|d| **d != lease_id).unwrap().clone();
     catalog::trash_documents(&lib, DocumentIdsRequest { document_ids: vec![trashed.clone()], mutation_id: new_id("m") })
@@ -195,6 +201,7 @@ fn backup_and_restore_round_trip() {
 
     let lib = Library::open(&target).unwrap();
     assert_eq!(counts(&lib), want_counts);
+    assert_eq!(want_counts["document_note"], 1);
     assert_eq!(originals(&lib), want_originals, "every original byte-identical");
 
     let lease = catalog::get_document(&lib, &lease_id).unwrap();
@@ -203,6 +210,8 @@ fn backup_and_restore_round_trip() {
     assert_eq!(lease.folder_id.as_deref(), Some(apt.id.as_str()));
     assert_eq!(lease.category_id.as_deref(), Some(contract.id.as_str()));
     assert_eq!(lease.tag_ids.len(), 2);
+    assert_eq!(lease.note_count, 1);
+    assert_eq!(catalog::list_notes(&lib, &lease_id).unwrap(), [want_note], "the note with its id, text and timestamps");
     let mut people: Vec<_> = lease.people.iter().map(|p| (p.person_id.clone(), p.role.clone())).collect();
     people.sort();
     let mut want = vec![(selman.clone(), Some("Tenant".into())), (ada.clone(), Some("Tenant".into()))];
@@ -235,6 +244,19 @@ fn backup_and_restore_round_trip() {
         assert!(hits.iter().any(|h| h.document.id == lease_id), "{term}");
         assert!(hits.iter().all(|h| h.document.id != trashed), "{term}");
     }
+    // The note is in the rebuilt index too.
+    let req = SearchRequest {
+        request_id: "t".into(),
+        text: "Halden".into(),
+        scope: Scope::Library,
+        filters: Filters::default(),
+        sort: SortOrder::Relevance,
+        cursor: None,
+        limit: 50,
+    };
+    let hits = folio_core::search::search(&lib, req).unwrap().hits;
+    assert_eq!(hits.iter().map(|h| h.document.id.as_str()).collect::<Vec<_>>(), [lease_id.as_str()]);
+    assert!(hits[0].matched_note && hits[0].excerpt.contains("Deposit wired to Halden"), "{:?}", hits[0].excerpt);
     let ok: String = lib.read(|c| Ok(c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?)).unwrap();
     assert_eq!(ok, "ok");
     drop(lib);
@@ -390,6 +412,17 @@ fn hand_made_archive(
     edit: impl FnOnce(&rusqlite::Connection),
     missing: impl FnOnce(Vec<String>) -> Vec<String>,
 ) -> String {
+    hand_made_archive_with(lib_dir, out, edit, missing, |_| {})
+}
+
+/// `hand_made_archive` with a last word on the manifest (all of it but `files`).
+fn hand_made_archive_with(
+    lib_dir: &Path,
+    out: &Path,
+    edit: impl FnOnce(&rusqlite::Connection),
+    missing: impl FnOnce(Vec<String>) -> Vec<String>,
+    tweak: impl FnOnce(&mut serde_json::Value),
+) -> String {
     use std::io::Write;
     use sha2::Digest;
     let snap = out.join(new_id("snap")).with_extension("db");
@@ -400,8 +433,12 @@ fn hand_made_archive(
     edit(&s);
     let blobs: Vec<String> = s.prepare("SELECT sha256 FROM blob").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
     let one = |sql: &str| -> i64 { s.query_row(sql, [], |r| r.get(0)).unwrap() };
-    let counted = ["document", "revision", "blob", "folder", "category", "tag", "person", "alias", "document_tag",
+    let mut counted = vec!["document", "revision", "blob", "folder", "category", "tag", "person", "alias", "document_tag",
         "document_person", "page", "text_correction", "saved_view"];
+    // As the Folio that wrote the catalog would: no count for a table it does not have.
+    if one("SELECT count(*) FROM sqlite_schema WHERE name = 'document_note'") == 1 {
+        counted.push("document_note");
+    }
     let counts: BTreeMap<String, i64> = counted.iter().map(|t| (t.to_string(), one(&format!("SELECT count(*) FROM {t}")))).collect();
     let manifest = serde_json::json!({
         "format": "folio-backup", "formatVersion": 1, "schemaVersion": one("PRAGMA user_version"),
@@ -414,6 +451,7 @@ fn hand_made_archive(
     fs::remove_file(&snap).unwrap();
     let db_sha: String = sha2::Sha256::digest(&db).iter().map(|b| format!("{b:02x}")).collect();
     let mut manifest = manifest;
+    tweak(&mut manifest);
     manifest["files"] = serde_json::json!([{ "path": "folio.db", "sha256": db_sha, "size": db.len() }]);
     let json = serde_json::to_vec(&manifest).unwrap();
     let archive = out.join(new_id("gift")).with_extension("tar.age");
@@ -497,6 +535,92 @@ fn hostile_archives_are_rejected_and_leave_nothing() {
     let honest = hand_made_archive(&src.0, &out.0, |_| {}, all);
     let target = out.0.join("honest");
     assert_eq!(restore(&honest, &target, PASSPHRASE).unwrap().documents, 2);
+}
+
+/// A catalog as schema 14 (the last before notes) left it: every earlier migration, one
+/// document whose original is gone. Returns the library folder.
+fn pre_notes_library(root: &Path) -> PathBuf {
+    let dir = root.join("v14");
+    fs::create_dir(&dir).unwrap();
+    let mut migrations: Vec<PathBuf> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/db/migrations"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_str().unwrap()[..3].parse::<u32>().unwrap() < 15)
+        .collect();
+    migrations.sort();
+    assert!(migrations.last().unwrap().ends_with("014_mail.sql"), "{migrations:?}");
+    let c = rusqlite::Connection::open(dir.join("folio.db")).unwrap();
+    for m in migrations {
+        c.execute_batch(&fs::read_to_string(m).unwrap()).unwrap();
+    }
+    c.execute_batch(&format!(
+        "PRAGMA user_version = 14;
+         BEGIN;
+         INSERT INTO library (id, name, created_at) VALUES ('lib_old', 'Old', 0);
+         INSERT INTO blob (id, library_id, sha256, size, media_type, created_at)
+           VALUES ('b_old', 'lib_old', '{}', 10, 'application/pdf', 0);
+         INSERT INTO document (id, library_id, title, added_at, current_revision_id)
+           VALUES ('d_old', 'lib_old', 'Old lease', 0, 'r_old');
+         INSERT INTO revision (id, library_id, document_id, blob_id, original_filename, capture_source, created_at)
+           VALUES ('r_old', 'lib_old', 'd_old', 'b_old', 'lease.pdf', 'import', 0);
+         INSERT INTO page (revision_id, ordinal, text) VALUES ('r_old', 1, 'Rent is due monthly.');
+         COMMIT;",
+        "ab".repeat(32)
+    ))
+    .unwrap();
+    dir
+}
+
+/// A backup made before migration 015 has no `document_note` count. It restores (with no
+/// notes, and notes work afterwards); the missing count is excused for nothing else.
+#[test]
+fn backups_from_before_notes_still_restore() {
+    let _s = serial();
+    let (src, out) = (Temp::new("folio-h-src"), Temp::new("folio-h-out"));
+    let all = |b: Vec<String>| b;
+
+    let old = hand_made_archive(&pre_notes_library(&out.0), &out.0, |_| {}, all);
+    let target = out.0.join("restored");
+    assert_eq!(restore(&old, &target, PASSPHRASE).unwrap().documents, 1);
+    let lib = Library::open(&target).unwrap();
+    assert_eq!(count(&lib, "PRAGMA user_version"), 15);
+    assert_eq!(count(&lib, "SELECT count(*) FROM document_note"), 0);
+    assert_eq!(catalog::get_document(&lib, "d_old").unwrap().note_count, 0);
+    let note = AddNoteRequest { document_id: "d_old".into(), body: "Deposit wired to Halden".into(), mutation_id: new_id("m") };
+    catalog::add_note(&lib, note).unwrap();
+    let req = SearchRequest {
+        request_id: "t".into(),
+        text: "Halden".into(),
+        scope: Scope::Library,
+        filters: Filters::default(),
+        sort: SortOrder::Relevance,
+        cursor: None,
+        limit: 50,
+    };
+    assert!(folio_core::search::search(&lib, req).unwrap().hits[0].matched_note);
+    drop(lib);
+
+    // A current library with a note, its manifest stripped of the count.
+    let lib = Library::open(&src.0).unwrap();
+    let docs = import(&lib, &[&fixtures().join("notes.txt")]).document_ids;
+    catalog::add_note(&lib, AddNoteRequest { document_id: docs[0].clone(), body: "hello".into(), mutation_id: new_id("m") })
+        .unwrap();
+    drop(lib);
+    let uncounted = |claimed_schema: Option<u32>| {
+        hand_made_archive_with(&src.0, &out.0, |_| {}, all, |m| {
+            assert_eq!(m["counts"].as_object_mut().unwrap().remove("document_note"), Some(serde_json::json!(1)));
+            if let Some(v) = claimed_schema {
+                m["schemaVersion"] = v.into();
+            }
+        })
+    };
+    for (what, archive) in [("schema 15 without the count", uncounted(None)), ("notes in a 'schema 14' backup", uncounted(Some(14)))] {
+        let target = out.0.join(new_id("t"));
+        let err = restore(&archive, &target, PASSPHRASE).unwrap_err();
+        assert_eq!(err.class(), "invalid", "{what}: {err}");
+        assert!(err.message().contains("does not match the backup manifest"), "{what}: {err}");
+        assert!(!target.exists(), "{what} left {}", target.display());
+    }
 }
 
 /// A legitimate backup of a library with the CLI provider enabled, a watch folder, queued

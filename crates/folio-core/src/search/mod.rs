@@ -2,8 +2,9 @@
 //! keyset cursors for lists; query parsing, FTS5 ranking, best-page collapse, excerpts and
 //! UTF-16 match offsets for search; the metadata index and full rebuild.
 //!
-//! Indexes (migration 004): `page_fts` over `page.text` and `document_fts` over
-//! `document_search`, both unicode61 with diacritics removed and Turkish ı mapped to i.
+//! Indexes (migrations 011 and 015): `page_fts` over `page.text` and `document_fts` over
+//! `document_search` (title, filename, labels and notes), both unicode61 with diacritics
+//! removed and Turkish ı mapped to i.
 //! User text never reaches FTS5 as syntax: it is tokenized here and every token is quoted.
 
 mod filter;
@@ -343,12 +344,12 @@ fn page_lane(c: &Connection, expr: &str, scopes: (&Pred, &Pred), matched: &mut M
     Ok(hits.into_iter().filter(|h| seen.insert(h.2)).map(|h| (h.2.clone(), h.3)).collect())
 }
 
-/// Documents whose title, filename or labels match, title weighted highest; with titles. Ranks
-/// the first META_CAP in scope.
+/// Documents whose title, filename, labels or notes match, title weighted highest; with titles.
+/// Ranks the first META_CAP in scope.
 fn meta_lane(c: &Connection, expr: &str, scopes: (&Pred, &Pred), matched: &mut Matched) -> Result<Vec<(String, String)>, FolioError> {
     let (columns, params) = scope_columns(scopes.0, scopes.1);
     let mut stmt = c.prepare_cached(&format!(
-        "WITH m AS MATERIALIZED (SELECT rowid AS id, bm25(document_fts, 0.0, 10.0, 4.0, 2.0) AS score
+        "WITH m AS MATERIALIZED (SELECT rowid AS id, bm25(document_fts, 0.0, 10.0, 4.0, 2.0, 3.0) AS score
                                  FROM document_fts WHERE document_fts MATCH ?)
          SELECT d.id, d.title, {columns} FROM m
          CROSS JOIN document_search s ON s.id = m.id
@@ -509,12 +510,34 @@ pub fn search(lib: &Library, req: SearchRequest) -> Result<SearchResponse, Folio
             "SELECT p.text FROM page p JOIN document d ON d.current_revision_id = p.revision_id
              WHERE d.id = ?1 AND p.ordinal = ?2",
         )?;
+        let mut note_bodies =
+            c.prepare_cached("SELECT body FROM document_note WHERE document_id = ?1 ORDER BY created_at DESC, id DESC")?;
         for (cand, document) in slice.iter().zip(load_documents(c, &ids)?) {
-            // Metadata-only hits show the start of the first page.
-            let body: String = page_text.query_row((&cand.id, cand.page.unwrap_or(1)), |r| r.get(0)).optional()?.unwrap_or_default();
-            let (excerpt, match_offsets) = text::excerpt(&body, &text::find(&body, &patterns));
+            // A hit with no matching page shows its newest matching note, if a note is why it matched.
+            let mut note = None;
+            if cand.page.is_none() && document.note_count > 0 {
+                let mut rows = note_bodies.query([&cand.id])?;
+                while let Some(r) = rows.next()? {
+                    let body: String = r.get(0)?;
+                    let found = text::find(&body, &patterns);
+                    if !found.is_empty() {
+                        note = Some(text::excerpt(&body, &found));
+                        break;
+                    }
+                }
+            }
+            let matched_note = note.is_some();
+            let (excerpt, match_offsets) = match note {
+                Some(note) => note,
+                None => {
+                    // Other metadata-only hits show the start of the first page.
+                    let body: String =
+                        page_text.query_row((&cand.id, cand.page.unwrap_or(1)), |r| r.get(0)).optional()?.unwrap_or_default();
+                    text::excerpt(&body, &text::find(&body, &patterns))
+                }
+            };
             let title_match_offsets = text::utf16_ranges(&document.title, &text::find(&document.title, &patterns));
-            response.hits.push(SearchHit { document, page: cand.page, excerpt, match_offsets, title_match_offsets });
+            response.hits.push(SearchHit { document, page: cand.page, excerpt, match_offsets, title_match_offsets, matched_note });
         }
         Ok(response)
     })
@@ -527,11 +550,11 @@ pub fn search(lib: &Library, req: SearchRequest) -> Result<SearchResponse, Folio
 /// Rewrites the `document_search` row (and through triggers the `document_fts` row) of each of
 /// `document_ids`; deleted documents end up with none. Trashed documents stay indexed: queries
 /// exclude them outside the Trash scope. Call inside the write transaction that changed title,
-/// filename, folder, category, tags, people or aliases.
+/// filename, folder, category, tags, people, aliases or notes.
 pub fn index_metadata(tx: &Connection, document_ids: &[String]) -> Result<(), FolioError> {
     let mut delete = tx.prepare_cached("DELETE FROM document_search WHERE document_id = ?1")?;
     let mut insert = tx.prepare_cached(
-        "INSERT INTO document_search (document_id, title, original_filename, labels)
+        "INSERT INTO document_search (document_id, title, original_filename, labels, notes)
          SELECT d.id, replace(d.title, 'ı', 'i'), replace(r.original_filename, 'ı', 'i'),
                 replace(concat_ws(' ', f.name, c.name,
                   (SELECT group_concat(t.name, ' ')
@@ -540,7 +563,9 @@ pub fn index_metadata(tx: &Connection, document_ids: &[String]) -> Result<(), Fo
                   (SELECT group_concat(p.name || coalesce(' ' ||
                             (SELECT group_concat(a.alias, ' ') FROM alias a WHERE a.person_id = p.id), ''), ' ')
                      FROM person p
-                    WHERE p.id IN (SELECT person_id FROM document_person WHERE document_id = d.id))), 'ı', 'i')
+                    WHERE p.id IN (SELECT person_id FROM document_person WHERE document_id = d.id))), 'ı', 'i'),
+                replace(coalesce((SELECT group_concat(n.body, char(10)) FROM document_note n WHERE n.document_id = d.id), ''),
+                        'ı', 'i')
          FROM document d
          JOIN revision r ON r.id = d.current_revision_id
          LEFT JOIN folder f ON f.id = d.folder_id

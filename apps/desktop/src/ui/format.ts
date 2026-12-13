@@ -23,3 +23,11 @@ export function formatDocDate(date: DocDate | null, style: 'short' | 'long' = 's
   if (date.precision === 'month') return `${MONTHS[m - 1]} ${y}`;
   return style === 'short' && y === new Date().getFullYear() ? `${MONTHS[m - 1]} ${d}` : `${MONTHS[m - 1]} ${d}, ${y}`;
 }
+
+/** Local time of a note: "Dec 4 · 14:32" this year, "Dec 4, 2025 · 14:32" otherwise. */
+export function formatNoteTimestamp(ms: number): string {
+  const d = new Date(ms);
+  const day = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  const year = d.getFullYear() === new Date().getFullYear() ? '' : `, ${d.getFullYear()}`;
+  return `${day}${year} · ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}

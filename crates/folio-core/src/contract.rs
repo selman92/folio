@@ -3,7 +3,7 @@
 //!
 //! Conventions (plan §04):
 //! - JSON is camelCase; IDs are stable opaque strings (`d_…` document, `r_…` revision,
-//!   `f_…` folder, `c_…` category, `t_…` tag, `p_…` person, `v_…` saved view).
+//!   `f_…` folder, `c_…` category, `t_…` tag, `p_…` person, `v_…` saved view, `n_…` note).
 //! - Page numbers are one-based.
 //! - Text offsets are zero-based, half-open UTF-16 ranges into the string they accompany.
 //! - Timestamps are UTC milliseconds since the Unix epoch. Date-only values are
@@ -63,6 +63,41 @@ contract! {
         /// True when an earlier source scan is stored alongside a generated document (e.g. a parsed receipt).
         #[serde(default)]
         pub has_source_scan: bool,
+        /// Number of contextual notes attached to this document.
+        #[serde(default)]
+        pub note_count: u32,
+    }
+
+    /// One timestamped contextual note attached to a document.
+    pub struct DocumentNote {
+        pub id: String,
+        pub document_id: String,
+        pub body: String,
+        pub created_at: i64,
+        pub updated_at: i64,
+    }
+
+    pub struct AddNoteRequest {
+        pub document_id: String,
+        pub body: String,
+        pub mutation_id: String,
+    }
+
+    pub struct UpdateNoteRequest {
+        pub note_id: String,
+        pub body: String,
+        pub mutation_id: String,
+    }
+
+    pub struct DeleteNoteRequest {
+        pub note_id: String,
+        pub mutation_id: String,
+    }
+
+    /// Result of adding or editing a note, with its `undoId`.
+    pub struct NoteOutcome {
+        pub note: DocumentNote,
+        pub undo_id: String,
     }
 
     /// Date printed on the document, as precise as the evidence allows.
@@ -224,6 +259,9 @@ contract! {
         pub excerpt: String,
         pub match_offsets: Vec<(u32, u32)>,
         pub title_match_offsets: Vec<(u32, u32)>,
+        /// True when `excerpt` and `matchOffsets` come from a contextual note on the document.
+        #[serde(default)]
+        pub matched_note: bool,
     }
 }
 

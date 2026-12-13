@@ -38,6 +38,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         preview_suggestion_payload, detect_cli_agents, pick_import_paths, pick_directory,
         pick_file, open_original, open_source_scan, reveal_library_folder, open_library, save_folder,
         save_category, save_tag, save_person, save_saved_view, delete_entity,
+        list_notes, add_note, update_note, delete_note,
         // Mail intake
         get_mail_status, connect_mail, disconnect_mail, set_mail_options, check_mail_now, get_mail_source,
     ]
@@ -103,6 +104,11 @@ async fn import_preview(h: H<'_>, req: ImportPreviewRequest) -> R<ImportPreview>
     run(&h, move |h| h.import_preview(req)).await
 }
 
+#[tauri::command]
+async fn list_notes(h: H<'_>, document_id: String) -> R<Vec<DocumentNote>> {
+    run(&h, move |h| catalog::list_notes(&h.lib(), &document_id)).await
+}
+
 // Document mutations ---------------------------------------------------------------------
 
 #[tauri::command]
@@ -155,6 +161,21 @@ async fn review_suggestion(h: H<'_>, req: ReviewSuggestionRequest) -> R<UpdateOu
 #[tauri::command]
 async fn unlock_document(h: H<'_>, req: UnlockRequest) -> R<DocumentRecord> {
     run(&h, move |h| h.unlock(req)).await
+}
+
+#[tauri::command]
+async fn add_note(h: H<'_>, req: AddNoteRequest) -> R<NoteOutcome> {
+    run(&h, move |h| catalog::add_note(&h.lib(), req)).await
+}
+
+#[tauri::command]
+async fn update_note(h: H<'_>, req: UpdateNoteRequest) -> R<NoteOutcome> {
+    run(&h, move |h| catalog::update_note(&h.lib(), req)).await
+}
+
+#[tauri::command]
+async fn delete_note(h: H<'_>, req: DeleteNoteRequest) -> R<ChangeReceipt> {
+    run(&h, move |h| catalog::delete_note(&h.lib(), req)).await
 }
 
 // Import and processing ------------------------------------------------------------------

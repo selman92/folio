@@ -47,4 +47,8 @@ trashedAt: number | null,
 /**
  * True when an earlier source scan is stored alongside a generated document (e.g. a parsed receipt).
  */
-hasSourceScan: boolean, };
+hasSourceScan: boolean, 
+/**
+ * Number of contextual notes attached to this document.
+ */
+noteCount: number, };

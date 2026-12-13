@@ -229,6 +229,8 @@
 
 .lib-review { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 0.6563rem; font-weight: 600; color: var(--accent-ink); background: var(--accent-soft); }
 .lib-page { flex: none; font-size: 0.7188rem; color: var(--accent-ink); }
+.lib-page-note { display: inline-flex; align-items: center; gap: 3.5px; font-weight: 550; }
+.lib-note-pill { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; flex: none; font-size: 0.6563rem; color: var(--ink-3); }
 .lib-flag { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 0.6563rem; font-weight: 550; white-space: nowrap; color: var(--ink-2); background: var(--badge-bg); }
 .lib-flag-needsPassword,
 .lib-flag-originalMissing { color: var(--accent-ink); background: var(--accent-soft); }

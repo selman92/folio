@@ -39,13 +39,15 @@ const PARTIAL_ABANDONED: Duration = Duration::from_secs(60 * 60);
 /// Tables whose row counts must survive backup and restore unchanged.
 const COUNTED: &[&str] = &[
     "document", "revision", "blob", "folder", "category", "tag", "person", "alias", "document_tag",
-    "document_person", "page", "text_correction", "saved_view",
+    "document_person", "page", "text_correction", "saved_view", "document_note",
 ];
+/// The schema that added `document_note`; a backup from before it has no count for the table.
+const NOTES_SCHEMA: u32 = 15;
 const MIGRATIONS: &[(u32, &str, &str)] = include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
 /// `(table, id prefix)`: a restored row whose ID is not `db::new_id(prefix)`-shaped is refused.
 const ID_SHAPES: &[(&str, &str)] = &[
     ("library", "lib"), ("document", "d"), ("revision", "r"), ("blob", "b"), ("folder", "f"), ("category", "c"),
-    ("tag", "t"), ("person", "p"), ("alias", "a"), ("saved_view", "v"),
+    ("tag", "t"), ("person", "p"), ("alias", "a"), ("saved_view", "v"), ("document_note", "n"),
 ];
 
 // ponytail: "Back up now" only. The opt-in schedule and snapshot retention (seven daily, four
@@ -235,7 +237,12 @@ fn restore_into(archive: &Path, target: &Path, passphrase: &SecretString) -> Res
     store::reconcile(&lib)?; // marks originals listed in missing_blobs, requeues dead leases
 
     let restored = lib.read(count_rows)?;
-    if restored != manifest.counts {
+    // A backup made before notes existed does not count them; it must restore with none.
+    let mut expected = manifest.counts.clone();
+    if manifest.schema_version < NOTES_SCHEMA {
+        expected.entry("document_note".into()).or_insert(0);
+    }
+    if restored != expected {
         return Err(FolioError::Invalid(format!(
             "restored library does not match the backup manifest: {restored:?} vs {:?}",
             manifest.counts

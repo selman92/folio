@@ -9,4 +9,8 @@ page: number | null,
 /**
  * Plain text; render escaped.
  */
-excerpt: string, matchOffsets: Array<[number, number]>, titleMatchOffsets: Array<[number, number]>, };
+excerpt: string, matchOffsets: Array<[number, number]>, titleMatchOffsets: Array<[number, number]>, 
+/**
+ * True when `excerpt` and `matchOffsets` come from a contextual note on the document.
+ */
+matchedNote: boolean, };

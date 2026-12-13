@@ -5,6 +5,7 @@ import type {
   Category,
   ChangeReceipt,
   DocumentChange,
+  DocumentNote,
   DocumentPage,
   DocumentRecord,
   FieldKey,
@@ -43,6 +44,8 @@ interface MockDoc {
   pages: string[];
   /** Clause rectangles by page number, returned as highlights when the query is on that page. */
   clauses?: Record<number, Rect>;
+  /** Any order; `rec.noteCount` is kept equal to its length. */
+  notes: DocumentNote[];
 }
 
 interface Catalog {
@@ -57,6 +60,8 @@ interface UndoEntry {
   docs: [string, MockDoc | undefined][];
   suggestions: [string, Suggestion | undefined][];
   catalog?: Catalog;
+  /** A note action: undo restores the documents' notes and nothing else. */
+  notes?: boolean;
 }
 
 const DAY = 86_400_000;
@@ -65,6 +70,8 @@ const dayDate = (d: number) => ({ value: `2026-12-${String(d).padStart(2, '0')}`
 const fail = (cls: FolioError['class'], message: string): FolioError => ({ class: cls, message }) as FolioError;
 const clone = <T>(v: T): T => structuredClone(v);
 const rid = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
+/** The core's note order: `created_at DESC, id DESC`. */
+const newestFirst = (notes: DocumentNote[]) => [...notes].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
 /** Three finder squares on white: looks like a QR code, scans as nothing. */
 const MOCK_QR =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" width="232" height="232"><path fill="#fff" d="M0 0h29v29H0z"/>' +
@@ -117,6 +124,8 @@ interface Seed {
   folder: string | null; category: string | null; star: boolean; inbox: boolean;
   people: [string, string][]; tags: string[]; excerpt: string; pages: string[];
   clauses?: Record<number, Rect>;
+  /** Note text and the December day it was written. */
+  notes?: [string, number][];
 }
 
 const SEED: Seed[] = [
@@ -130,6 +139,7 @@ const SEED: Seed[] = [
       'Financial Terms. 3.2 Security Deposit. The security deposit equals one month of rent. The landlord will return it within 14 days of handover after inspection. Signatures: Tenant 1 Selman Kaya, Tenant 2 Ada Kaya.',
     ],
     clauses: { 2: { x: 24 / 400, y: 202 / 552, w: 352 / 400, h: 44 / 552 } },
+    notes: [['Landlord verbally agreed to waive late fee for Jan 2027', 10]],
   },
   {
     id: 'd_img4821', art: 1, title: 'IMG_4821', orig: 'IMG_4821.jpg', size: 1_100_000, date: 12,
@@ -148,6 +158,7 @@ const SEED: Seed[] = [
     folder: 'f_work', category: 'c_invoice', star: false, inbox: false, people: [['p_selman', 'Client']], tags: ['t_paid', 't_tax2026'],
     excerpt: 'Nord Studio · INV-2026/0031 · Design services, licensing, and materials. Total $1,850.00.',
     pages: ['Invoice INV-2026/0031 from Nord Studio billed to Selman Kaya. Design services $1,250.00, Licensing $360.00, Materials $240.00. Total $1,850.00. Paid in full.'],
+    notes: [['Paid via EFT ref #99412 on Dec 4', 12], ['Accountant asked to keep original invoice for Q4 VAT return.', 11]],
   },
   {
     id: 'd_report', art: 4, title: 'Annual report', orig: 'Forma_FY2026_Report.pdf', size: 2_600_000, date: 11,
@@ -179,6 +190,7 @@ const SEED: Seed[] = [
     people: [['p_selman', 'Holder'], ['p_ada', 'Insured'], ['p_emre', 'Dependent']], tags: ['t_active', 't_signed'],
     excerpt: 'Annual comprehensive household coverage including dental and international travel.',
     pages: ['Family health insurance. Annual Household Policy 2026 for Selman, Ada and Emre Kaya.', 'Details. Annual comprehensive household coverage including dental and international travel.'],
+    notes: [['Called clinic — reimbursement approved', 7]],
   },
   {
     id: 'd_scan0094', art: 9, title: 'SCAN_0094', orig: 'SCAN_0094.pdf', size: 271_000, date: 3,
@@ -192,14 +204,18 @@ function seedDocs(): Map<string, MockDoc> {
   return new Map(
     SEED.map((s) => {
       const media = s.orig.endsWith('.jpg') ? 'image/jpeg' : 'application/pdf';
+      const notes = (s.notes ?? []).map(([body, d], i): DocumentNote => (
+        { id: `n_${s.id.slice(2)}_${i + 1}`, documentId: s.id, body, createdAt: day(d), updatedAt: day(d) }
+      ));
       const rec: DocumentRecord = {
         id: s.id, revisionId: `r_${s.id.slice(2)}`, title: s.title, originalFilename: s.orig,
         format: s.orig.split('.').pop()!.toUpperCase(), mediaType: media, sizeBytes: s.size, pageCount: s.pages.length,
         date: dayDate(s.date), addedAt: day(s.date), folderId: s.folder, categoryId: s.category, tagIds: s.tags,
         people: s.people.map(([personId, role]) => ({ personId, role })), starred: s.star,
         reviewState: s.inbox ? 'inbox' : 'reviewed', version: 1, flags: [], thumbnailUrl: null, trashedAt: null, hasSourceScan: false,
+        noteCount: notes.length,
       };
-      return [s.id, { rec, art: s.art, excerpt: s.excerpt, pages: s.pages, clauses: s.clauses }];
+      return [s.id, { rec, art: s.art, excerpt: s.excerpt, pages: s.pages, clauses: s.clauses, notes }];
     }),
   );
 }
@@ -397,18 +413,36 @@ export function createMockClient(): DocumentClient {
       names([r.folderId], cat.folders), names([r.categoryId], cat.categories), names(r.tagIds, cat.tags),
       r.people.map((p) => { const x = people(p.personId); return x ? [x.name, ...x.aliases].join(' ') : ''; }).join(' '),
       ...m.pages,
+      ...m.notes.map((n) => n.body),
     ].join(' '));
   }
 
   // Undo bookkeeping: remember prior state of what an action touches.
-  function record(docIds: string[], opts: { catalog?: boolean; suggestions?: string[] } = {}): string {
+  function record(docIds: string[], opts: { catalog?: boolean; suggestions?: string[]; notes?: boolean } = {}): string {
     const id = rid('u');
     undos.set(id, {
       docs: docIds.map((d) => [d, clone(docs.get(d))]),
       suggestions: (opts.suggestions ?? []).map((d) => [d, clone(suggestions.get(d))]),
       catalog: opts.catalog ? clone(cat) : undefined,
+      notes: opts.notes,
     });
     return id;
+  }
+
+  /** The core's `validate_note_body`: trimmed at both ends, at most 16 KB of UTF-8. */
+  function noteBody(raw: string): string {
+    const body = raw.trim();
+    if (!body) throw fail('invalid', 'note cannot be empty');
+    if (new TextEncoder().encode(body).length > 16_384) throw fail('invalid', 'note is too long (maximum 16 KB)');
+    return body;
+  }
+
+  function findNote(noteId: string): { m: MockDoc; note: DocumentNote } {
+    for (const m of docs.values()) {
+      const note = m.notes.find((n) => n.id === noteId);
+      if (note) return { m, note };
+    }
+    throw fail('notFound', `note ${noteId}`);
   }
 
   function validate(ch: DocumentChange) {
@@ -498,9 +532,9 @@ export function createMockClient(): DocumentClient {
       id, revisionId: `r_${id.slice(2)}`, title: name.replace(/\.[^.]+$/, ''), originalFilename: name,
       format: (name.split('.').pop() ?? 'file').toUpperCase(), mediaType, sizeBytes: 250_000 * pageCount, pageCount,
       date: null, addedAt: Date.now(), folderId, categoryId: null, tagIds: [], people: [], starred: false,
-      reviewState: 'inbox', version: 1, flags: [], thumbnailUrl: null, trashedAt: null, hasSourceScan: false,
+      reviewState: 'inbox', version: 1, flags: [], thumbnailUrl: null, trashedAt: null, hasSourceScan: false, noteCount: 0,
     };
-    docs.set(id, { rec, art: -1, excerpt: '', pages: Array.from({ length: pageCount }, () => '') });
+    docs.set(id, { rec, art: -1, excerpt: '', pages: Array.from({ length: pageCount }, () => ''), notes: [] });
     return id;
   }
 
@@ -563,16 +597,18 @@ export function createMockClient(): DocumentClient {
         const perPage = m.pages.map((p) => toks.reduce((n, t) => n + countOf(fold(p), t), 0));
         const best = perPage.indexOf(Math.max(...perPage));
         const titleHit = toks.some((t) => fold(m.rec.title).includes(t));
-        let hit: SearchHit;
-        if (perPage[best] > 0) {
-          const text = m.pages[best];
-          const first = Math.min(...toks.map((t) => fold(text).indexOf(t)).filter((i) => i >= 0));
-          const excerpt = excerptAround(text, first);
-          hit = { document: out(m), page: best + 1, excerpt, matchOffsets: offsets(excerpt, toks), titleMatchOffsets: offsets(m.rec.title, toks) };
-        } else {
-          const excerpt = excerptAround(m.pages[0] ?? '', 0);
-          hit = { document: out(m), page: null, excerpt, matchOffsets: [], titleMatchOffsets: offsets(m.rec.title, toks) };
-        }
+        /** The excerpt around the first match in `text`, with its match offsets. */
+        const around = (text: string) => {
+          const excerpt = excerptAround(text, Math.min(...toks.map((t) => fold(text).indexOf(t)).filter((i) => i >= 0)));
+          return { excerpt, matchOffsets: offsets(excerpt, toks) };
+        };
+        const onPage = perPage[best] > 0;
+        // As the core: a hit with no matching page shows its newest matching note, if it has one.
+        const note = onPage ? undefined : newestFirst(m.notes).find((n) => toks.some((t) => fold(n.body).includes(t)));
+        const base = { document: out(m), titleMatchOffsets: offsets(m.rec.title, toks) };
+        const hit: SearchHit = onPage ? { ...base, page: best + 1, ...around(m.pages[best]), matchedNote: false }
+          : note ? { ...base, page: null, ...around(note.body), matchedNote: true }
+          : { ...base, page: null, excerpt: excerptAround(m.pages[0] ?? '', 0), matchOffsets: [], matchedNote: false };
         return { m, hit, rank: (titleHit ? 1000 : 0) + perPage.reduce((a, b) => a + b, 0) };
       });
       const order = sorted(scored.map((s) => s.m), req.sort === 'relevance' ? 'newest' : req.sort);
@@ -673,7 +709,19 @@ export function createMockClient(): DocumentClient {
       for (const [id, prev] of entry.docs) {
         const now = docs.get(id);
         if (!prev) docs.delete(id);
-        else docs.set(id, { ...prev, rec: { ...prev.rec, version: Math.max(prev.rec.version, now?.rec.version ?? 0) + 1 } });
+        else if (entry.notes) {
+          // As the core: a note undo leaves the document's fields and `version` alone.
+          // ponytail: restores the document's whole note list, so undoing out of order drops
+          // later note edits; log per note if the mock ever needs that.
+          if (now) {
+            now.notes = prev.notes;
+            now.rec.noteCount = prev.notes.length;
+          }
+        } else {
+          // Notes are not document fields: undoing a metadata edit keeps the notes of today.
+          const notes = now?.notes ?? prev.notes;
+          docs.set(id, { ...prev, notes, rec: { ...prev.rec, noteCount: notes.length, version: Math.max(prev.rec.version, now?.rec.version ?? 0) + 1 } });
+        }
       }
       for (const [id, prev] of entry.suggestions) {
         if (prev) suggestions.set(id, prev);
@@ -687,6 +735,51 @@ export function createMockClient(): DocumentClient {
       if (ids.length) docsChanged(ids);
       // ponytail: snapshots restore whole records, so nothing is ever reported as skipped.
       return { receipt: receipt(ids, null), skipped: [] };
+    },
+
+    async listNotes(documentId) {
+      return clone(newestFirst(get(documentId).notes));
+    },
+
+    // Notes change `noteCount` and the search text, never `rec.version` (see the core's `add_note`).
+    async addNote(req) {
+      return once(req.mutationId, () => {
+        const body = noteBody(req.body);
+        const m = get(req.documentId);
+        const undoId = record([req.documentId], { notes: true });
+        const now = Date.now();
+        const note: DocumentNote = { id: rid('n'), documentId: req.documentId, body, createdAt: now, updatedAt: now };
+        m.notes.unshift(note);
+        m.rec.noteCount = m.notes.length;
+        docsChanged([req.documentId]);
+        return { note: clone(note), undoId };
+      });
+    },
+
+    async updateNote(req) {
+      return once(req.mutationId, () => {
+        const body = noteBody(req.body);
+        const { m, note } = findNote(req.noteId);
+        const undoId = record([m.rec.id], { notes: true });
+        // Saving the text a note already has changes nothing, `updatedAt` included.
+        if (note.body !== body) {
+          note.body = body;
+          note.updatedAt = Date.now();
+        }
+        docsChanged([m.rec.id]);
+        return { note: clone(note), undoId };
+      });
+    },
+
+    async deleteNote(req) {
+      return once(req.mutationId, () => {
+        const { m, note } = findNote(req.noteId);
+        const undoId = record([m.rec.id], { notes: true });
+        m.notes.splice(m.notes.indexOf(note), 1);
+        m.rec.noteCount = m.notes.length;
+        docsChanged([m.rec.id]);
+        return receipt([m.rec.id], undoId);
+      });
     },
 
     async reviewSuggestion(req) {
@@ -847,10 +940,10 @@ export function createMockClient(): DocumentClient {
           date: req.receipt.date ? { value: req.receipt.date, precision: 'day', source: 'document' } : null,
           addedAt: Date.now(), folderId: req.targetFolderId ?? null, categoryId: catId, tagIds: [], people: [],
           starred: false, reviewState: 'reviewed', version: 1, flags: [], thumbnailUrl: null, trashedAt: null,
-          hasSourceScan: true,
+          hasSourceScan: true, noteCount: 0,
         };
         const text = [req.receipt.merchant, ...req.receipt.items.map((i) => `${i.name}${i.translation ? ` / ${i.translation}` : ''} ${i.price}`), `TOTAL ${req.receipt.total}`].join('\n');
-        docs.set(id, { rec, art: 1, excerpt: `${req.receipt.merchant} · ${req.receipt.currency}${req.receipt.total}`, pages: [text], clauses: [] });
+        docs.set(id, { rec, art: 1, excerpt: `${req.receipt.merchant} · ${req.receipt.currency}${req.receipt.total}`, pages: [text], clauses: [], notes: [] });
         docsChanged([id]);
         return { batchId: rid('b'), documentIds: [id], duplicates: [], skipped: [] };
       });

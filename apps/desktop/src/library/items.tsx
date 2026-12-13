@@ -89,7 +89,11 @@ function Category({ doc, catalog }: { doc: DocumentRecord; catalog: Catalog }) {
 }
 
 const Review = () => <span className="lib-review">Review</span>;
-const Page = ({ hit }: { hit?: SearchHit }) => (hit?.page ? <span className="lib-page mono">p. {hit.page}</span> : null);
+/** Where the excerpt comes from: a page number, or a note on the document. */
+const Page = ({ hit }: { hit?: SearchHit }) =>
+  hit?.page ? <span className="lib-page mono">p. {hit.page}</span>
+  : hit?.matchedNote ? <span className="lib-page lib-page-note"><Icon name="note" size={11} />Note</span>
+  : null;
 
 const openProps = (p: ItemProps) => ({
   type: 'button' as const,
@@ -120,9 +124,15 @@ export function SplitRow(p: ItemProps) {
             <span className="mono">{formatDocDate(doc.date)}</span>
             <span aria-hidden="true">·</span>
             <span className="trunc">{folderLabel(doc, catalog)}</span>
-            {hit?.page && <span aria-hidden="true">·</span>}
+            {(hit?.page || hit?.matchedNote) && <span aria-hidden="true">·</span>}
             <Page hit={hit} />
             <Flags flags={doc.flags} />
+            {!hit && doc.noteCount > 0 && (
+              <span className="lib-note-pill mono" title={`${doc.noteCount} ${doc.noteCount === 1 ? 'note' : 'notes'}`}>
+                <Icon name="note" size={11} />
+                {doc.noteCount}
+              </span>
+            )}
           </span>
           <span className="lib-row-foot">
             <Category doc={doc} catalog={catalog} />

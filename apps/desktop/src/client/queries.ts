@@ -10,6 +10,7 @@ export const queryKeys = {
   document: (id: string) => ['document', id] as const,
   page: (req: GetPageRequest) => ['page', req] as const,
   suggestion: (documentId: string) => ['suggestion', documentId] as const,
+  notes: (documentId: string) => ['notes', documentId] as const,
   sidebar: ['sidebar'] as const,
   jobProgress: ['jobProgress'] as const,
   /** After `updateSettings`, set this key to the result so every reader updates. */
@@ -45,6 +46,11 @@ export function usePage(req: GetPageRequest | null) {
 export function useSuggestion(documentId: string | null) {
   const client = useClient();
   return useQuery({ queryKey: queryKeys.suggestion(documentId ?? ''), queryFn: () => client.getSuggestion(documentId!), enabled: !!documentId });
+}
+
+export function useNotes(documentId: string | null) {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.notes(documentId ?? ''), queryFn: () => client.listNotes(documentId!), enabled: !!documentId });
 }
 
 export function useSidebar() {

@@ -18,4 +18,9 @@ translatedTo?: string,
  * ISO 639-1 code of the language the receipt is printed in: the requested one, else the
  * detected one; None when unknown.
  */
-sourceLanguage?: string, };
+sourceLanguage?: string, 
+/**
+ * Why the enabled AI agent was not used and the local rules parsed instead (timed
+ * out, failed, unusable answer); None when it was used or none is enabled.
+ */
+aiError?: string, };

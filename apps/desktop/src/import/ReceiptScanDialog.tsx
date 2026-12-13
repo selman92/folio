@@ -430,8 +430,10 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
             <div className="rcpt-form">
               <div className="rcpt-banner">
                 <span>
-                  {parserLabel(draft.parser)}
-                  {translateTo && draft.parser === 'rules' && '. Translating products also needs Claude Code or Codex.'}
+                  {draft.aiError
+                    ? `The AI agent was not used: ${draft.aiError}. Parsed locally instead; press Re-parse to try the AI again.`
+                    : parserLabel(draft.parser)}
+                  {translateTo && draft.parser === 'rules' && !draft.aiError && '. Translating products also needs Claude Code or Codex.'}
                 </span>
                 {draft.parser === 'rules' && (
                   <button

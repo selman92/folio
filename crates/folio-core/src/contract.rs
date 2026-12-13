@@ -598,6 +598,10 @@ contract! {
         /// detected one; None when unknown.
         #[ts(optional)]
         pub source_language: Option<String>,
+        /// Why the enabled AI agent was not used and the local rules parsed instead (timed
+        /// out, failed, unusable answer); None when it was used or none is enabled.
+        #[ts(optional)]
+        pub ai_error: Option<String>,
     }
 
     /// Runs OCR + receipt parsing on picked image/PDF paths before the user confirms saving.

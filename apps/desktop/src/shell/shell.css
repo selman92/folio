@@ -1,55 +1,189 @@
 /* Shell: sidebar and topbar, ported from Design studies/Folio-Refined.html. */
 
 .shell-sidebar { display: flex; flex-direction: column; min-height: 100%; padding: 12px 10px 10px; }
-.shell-brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 14px; color: var(--ink); }
-.shell-brand-word { font-family: var(--font-serif); font-size: 1.4375rem; line-height: 1; letter-spacing: -0.01em; }
-[data-theme="slate"] .shell-brand-word { font-family: var(--font-sans); font-size: 1rem; font-weight: 650; letter-spacing: -0.03em; }
+.shell-brand { display: flex; align-items: center; gap: 8px; padding: 2px 10px 13px; color: var(--ink); }
+.shell-brand svg { color: var(--accent); }
+.shell-brand-word { font-family: var(--font-sans); font-size: 0.9375rem; font-weight: 620; line-height: 1; letter-spacing: -0.025em; }
+
+.shell-nav-wrap { position: relative; display: flex; flex-direction: column; }
+
+/* Spring-gliding matte active pill with tucked-in brass/terracotta accent bar (zero glow). */
+.shell-active-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 33px;
+  border-radius: 8px;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: var(--pill-bevel);
+  pointer-events: none;
+  z-index: 0;
+  transition: transform 260ms var(--ease-spring), height 200ms var(--ease-spring), opacity 160ms ease;
+}
+.shell-active-pill::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+@media (forced-colors: active) {
+  .shell-active-pill { display: none; }
+}
 
 .shell-nav-item {
+  position: relative;
+  z-index: 1;
   width: 100%;
-  height: 34px;
+  height: 33px;
   flex: none;
-  padding: 0 9px;
+  padding: 0 10px 0 13px;
   justify-content: flex-start;
-  gap: 9px;
+  gap: 10px;
   margin-bottom: 1px;
+  border-radius: 8px;
   font-size: 0.8125rem;
   font-weight: 470;
   color: var(--ink-2);
   text-align: left;
 }
-.shell-nav-item:hover { color: var(--ink); }
-.shell-nav-item svg { color: var(--ink-3); }
-.shell-nav-item[aria-current="page"] { background: var(--bg-active); color: var(--ink); font-weight: 560; }
-.shell-nav-item[aria-current="page"] svg { color: var(--ink); }
+.shell-nav-item:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 4.2%, transparent); }
+.shell-nav-item > svg:not(.folder-icon) { color: var(--ink-3); transition: color var(--dur-fast) ease; }
+.shell-nav-item:hover > svg:not(.folder-icon) { color: var(--ink-2); }
+.shell-nav-item[aria-current="page"] { background: var(--pill-bg); color: var(--ink); font-weight: 560; }
+.shell-nav-wrap[data-pill-ready="true"] .shell-nav-item[aria-current="page"] { background: transparent; }
+.shell-nav-item[aria-current="page"] > svg:not(.folder-icon) { color: var(--ink); }
 .shell-nav-item .avatar { border: 0; }
-.shell-badge { margin-left: auto; padding: 3px 6px; border-radius: 10px; font-size: 0.6875rem; line-height: 1; font-weight: 500; color: var(--ink-3); }
+
+/* Bare tabular count numerals + odometer roll; alert pill reserved for unread Inbox. */
+.shell-badge {
+  margin-left: auto;
+  padding: 2px 2px;
+  border-radius: 6px;
+  font-size: 0.7188rem;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--ink-3);
+  background: transparent;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--dur-fast) ease, transform 160ms var(--ease-spring), background 180ms ease, color 180ms ease;
+}
+.shell-nav-item[aria-current="page"] .shell-badge:not(.is-alert) {
+  color: var(--ink-2);
+}
+.shell-badge.is-alert {
+  padding: 3px 6px;
+  border-radius: 99px;
+  font-size: 0.6875rem;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.shell-badge-num { display: inline-block; }
+.shell-badge-num.is-rolling { animation: shell-odo-up 240ms var(--ease-spring); }
+.shell-badge.is-bumped { animation: shell-odo-flash 550ms var(--ease-spring); }
+@keyframes shell-odo-up {
+  from { transform: translateY(95%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes shell-odo-flash {
+  0% { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--accent-ink); padding: 2px 5px; }
+  100% { background: transparent; }
+}
+
 .shell-nav-row { position: relative; }
 .shell-nav-manage.btn-icon {
   position: absolute;
   top: 5px;
-  right: 3px;
+  right: 4px;
+  z-index: 2;
   width: 24px;
   height: 24px;
   color: var(--ink-3);
   opacity: 0;
+  transform: scale(.9);
+  transition: opacity var(--dur-fast) ease, transform 160ms var(--ease-spring), background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 .shell-nav-row:hover .shell-nav-manage,
-.shell-nav-manage:focus-visible { opacity: 1; }
-/* The count moves aside for the Manage button instead of disappearing under it. */
-.shell-nav-row:hover .shell-nav-item,
-.shell-nav-row:has(.shell-nav-manage:focus-visible) .shell-nav-item { padding-right: 30px; }
+.shell-nav-manage:focus-visible { opacity: 1; transform: scale(1); }
+/* Smooth cross-fade: count badge fades out in place as the More button appears (zero text jump). */
+.shell-nav-row:hover .shell-badge,
+.shell-nav-row:has(.shell-nav-manage:focus-visible) .shell-badge { opacity: 0; transform: translateX(-3px); }
 .shell-nav-manage.btn-icon:hover { color: var(--ink); background: var(--bg-hover); }
-.shell-badge.is-alert { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+
+/* Collapsible folder tree & vertical guide hairlines. */
+.shell-folder-chev {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--ink-3);
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+.shell-folder-chev:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.shell-folder-chev svg { transition: transform 180ms var(--ease-spring); }
+.shell-folder-chev[aria-expanded="true"] svg { transform: rotate(90deg); }
+
+.shell-tree-children {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 220ms var(--ease-spring), opacity 180ms ease;
+}
+.shell-tree-children.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+.shell-tree-inner {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+}
+.shell-tree-inner::before {
+  content: '';
+  position: absolute;
+  left: var(--tree-guide-x, 11px);
+  top: 3px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--line);
+  transition: background 180ms ease;
+  pointer-events: none;
+}
+.shell-tree-branch.has-active > .shell-tree-children > .shell-tree-inner::before {
+  background: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+.shell-divider {
+  height: 1px;
+  margin: 10px 8px 2px;
+  background: var(--line-subtle);
+}
 
 .shell-section {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 4px 1px 9px;
-  font-size: 0.6875rem;
-  font-weight: 550;
-  letter-spacing: 0.01em;
+  padding: 8px 4px 3px 9px;
+  font-size: 0.6563rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--ink-3);
 }
 .shell-section-add.btn-icon { width: 24px; height: 24px; color: var(--ink-3); opacity: 0; }
@@ -70,14 +204,41 @@
 .shell-name-input::placeholder { color: var(--ink-3); }
 
 .shell-spacer { flex: 1; min-height: 14px; }
+.shell-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 2px 0;
+  border-top: 1px solid var(--line);
+}
 .shell-status {
-  padding: 10px 8px 2px;
+  padding: 0 4px;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
-  border-top: 1px solid var(--line);
   font-size: 0.7188rem;
   color: var(--ink-3);
+}
+.shell-nav-item.shell-trash-btn {
+  width: auto;
+  height: 27px;
+  padding: 0 8px;
+  margin-bottom: 0;
+  gap: 5px;
+  border-radius: 7px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  border: 1px solid transparent;
+}
+.shell-nav-item.shell-trash-btn .shell-badge { margin-left: 1px; font-size: 0.6875rem; }
+.shell-nav-item.shell-trash-btn[aria-current="page"] {
+  background: var(--pill-bg);
+  border-color: var(--pill-border);
+  box-shadow: var(--pill-bevel);
+  color: var(--ink);
 }
 .shell-status-dot {
   --tone: var(--status-ok);

@@ -97,4 +97,22 @@ describe('Folder context menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'New folder' }));
     expect(screen.getByRole('textbox', { name: 'Folder name' })).toBeTruthy();
   });
+
+  it('collapses and expands parent folders via disclosure chevrons', async () => {
+    const client = createMockClient();
+    await client.saveFolder({ name: 'Utilities', parentId: 'f_home' });
+    setup(client);
+
+    const toggle = await screen.findByRole('button', { name: 'Collapse Home' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(toggle);
+    const expand = await screen.findByRole('button', { name: 'Expand Home' });
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    expect(useApp.getState().collapsedFolders).toContain('f_home');
+
+    fireEvent.click(expand);
+    expect((await screen.findByRole('button', { name: 'Collapse Home' })).getAttribute('aria-expanded')).toBe('true');
+    expect(useApp.getState().collapsedFolders).not.toContain('f_home');
+  });
 });

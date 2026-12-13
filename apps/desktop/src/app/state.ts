@@ -51,6 +51,8 @@ export interface AppState {
   manage: ManageTarget | null;
   /** Narrow windows hide the sidebar; this shows it as a drawer over the library. */
   navOpen: boolean;
+  /** IDs of parent folders currently collapsed in the sidebar tree. */
+  collapsedFolders: string[];
 
   setScope(scope: Scope): void;
   setQuery(query: string): void;
@@ -71,9 +73,32 @@ export interface AppState {
   closeSettings(): void;
   setManage(target: ManageTarget | null): void;
   setNavOpen(open: boolean): void;
+  toggleFolderCollapsed(id: string): void;
+  expandFolders(ids: string[]): void;
 }
 
 const THEME_KEY = 'folio.theme';
+const COLLAPSED_KEY = 'folio.collapsedFolders';
+
+function storedCollapsed(): string[] {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCollapsed(ids: string[]): void {
+  try {
+    if (ids.length === 0) localStorage.removeItem(COLLAPSED_KEY);
+    else localStorage.setItem(COLLAPSED_KEY, JSON.stringify(ids));
+  } catch {
+    // storage unavailable
+  }
+}
 
 function storedTheme(): ThemePref {
   try {
@@ -112,6 +137,7 @@ export const useApp = create<AppState>()((set) => ({
   settings: null,
   manage: null,
   navOpen: false,
+  collapsedFolders: storedCollapsed(),
 
   setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], page: 1, navOpen: false }),
   setQuery: (query) => set({ query }),
@@ -141,4 +167,19 @@ export const useApp = create<AppState>()((set) => ({
   closeSettings: () => set({ settings: null }),
   setManage: (manage) => set({ manage }),
   setNavOpen: (navOpen) => set({ navOpen }),
+  toggleFolderCollapsed: (id) =>
+    set((s) => {
+      const next = s.collapsedFolders.includes(id)
+        ? s.collapsedFolders.filter((x) => x !== id)
+        : [...s.collapsedFolders, id];
+      saveCollapsed(next);
+      return { collapsedFolders: next };
+    }),
+  expandFolders: (ids) =>
+    set((s) => {
+      if (ids.length === 0 || !ids.some((id) => s.collapsedFolders.includes(id))) return s;
+      const next = s.collapsedFolders.filter((x) => !ids.includes(x));
+      saveCollapsed(next);
+      return { collapsedFolders: next };
+    }),
 }));

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useApp } from '../app/state';
 import { emptyFilters, isFolioError, queryKeys, useClient, useSidebar, type CatalogKind, type Folder, type JobProgress, type Scope } from '../client';
 import { pickAndPreview } from '../import/actions';
@@ -8,7 +8,7 @@ import { exportDocuments, saveCurrentView } from '../library/actions';
 import { hasFilters, viewFilters } from '../library/filters';
 import { NameInput } from '../library/LibraryHead';
 import { personLabel } from '../manage/EntityDialog';
-import { Avatar, ContextMenu, Icon, IconButton, Logo, type ContextMenuItem } from '../ui';
+import { Avatar, ContextMenu, FolderIcon, Icon, IconButton, Logo, NavIcon, type ContextMenuItem } from '../ui';
 import './shell.css';
 
 const scopeKey = (s: Scope) => ('id' in s ? `${s.kind}:${s.id}` : s.kind);
@@ -23,15 +23,69 @@ export function Sidebar() {
   const filters = useApp((s) => s.filters);
   const setManage = useApp((s) => s.setManage);
   const showToast = useApp((s) => s.showToast);
+  const collapsedFolders = useApp((s) => s.collapsedFolders);
+  const toggleFolderCollapsed = useApp((s) => s.toggleFolderCollapsed);
+  const expandFolders = useApp((s) => s.expandFolders);
   const [naming, setNaming] = useState<'folder' | 'view' | 'person' | null>(null);
   const [subfolderOf, setSubfolderOf] = useState<string | null>(null);
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ folder: Folder | null; x: number; y: number } | null>(null);
   const [reorganizeFolder, setReorganizeFolder] = useState<Folder | null>(null);
+  const navWrapRef = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ top: number; height: number } | null>(null);
   const viewable = hasFilters(viewFilters(scope, filters));
 
   const folders = data?.folders ?? [];
   const people = data?.people ?? [];
+  const hasHierarchy = folders.some((f) => f.parentId !== null);
+
+  // Auto-expand collapsed ancestors when navigating directly to a nested folder.
+  useEffect(() => {
+    if (scope.kind !== 'folder' || folders.length === 0) return;
+    const ancestors: string[] = [];
+    let cur = folders.find((f) => f.id === scope.id)?.parentId ?? null;
+    while (cur && !ancestors.includes(cur)) {
+      ancestors.push(cur);
+      cur = folders.find((f) => f.id === cur)?.parentId ?? null;
+    }
+    if (ancestors.length > 0) expandFolders(ancestors);
+  }, [scope, folders, expandFolders]);
+
+  // Keep the spring-gliding active pill synced to the current nav row.
+  const measurePill = useCallback(() => {
+    const wrap = navWrapRef.current;
+    if (!wrap) return;
+    const active = wrap.querySelector<HTMLElement>('.shell-nav-item[aria-current="page"]');
+    if (!active || active.closest('.is-collapsed')) {
+      setPill(null);
+      return;
+    }
+    const wr = wrap.getBoundingClientRect();
+    const ar = active.getBoundingClientRect();
+    if (ar.height <= 0) {
+      setPill(null);
+      return;
+    }
+    const top = Math.round(ar.top - wr.top);
+    const height = Math.round(ar.height);
+    setPill((prev) => (prev && prev.top === top && prev.height === height ? prev : { top, height }));
+  }, []);
+
+  useLayoutEffect(() => {
+    measurePill();
+    // Re-measure after folder accordion animation settles so the pill tracks cleanly.
+    const t = setTimeout(measurePill, 240);
+    return () => clearTimeout(t);
+  }, [measurePill, current, collapsedFolders, folders.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId]);
+
+  useEffect(() => {
+    const wrap = navWrapRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measurePill);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [measurePill]);
+
   // Roving tab stop: Tab enters at the current scope (Library until it is on screen), arrows move.
   const shown = new Set(['library', 'inbox', 'starred', 'recent', 'trash',
     ...folders.map((f) => `folder:${f.id}`), ...people.map((p) => `person:${p.id}`), ...(data?.savedViews ?? []).map((v) => `savedView:${v.id}`)]);
@@ -102,6 +156,7 @@ export function Sidebar() {
         label: 'New subfolder',
         icon: 'folderPlus',
         onSelect: () => {
+          expandFolders([folder.id]);
           setNaming(null);
           setSubfolderOf(folder.id);
         },
@@ -162,19 +217,19 @@ export function Sidebar() {
     return items;
   };
 
-  const nav = (target: Scope, label: string, lead: ReactNode, badge?: number, alert = false, indent = 0) => (
+  const nav = (target: Scope, label: string, lead: ReactNode, badge?: number, alert = false, paddingLeft?: number) => (
     <button
       key={scopeKey(target)}
       type="button"
       className="shell-nav-item"
-      style={indent ? { paddingLeft: 9 + indent * 14 } : undefined}
+      style={paddingLeft !== undefined ? { paddingLeft } : undefined}
       tabIndex={scopeKey(target) === stop ? 0 : -1}
       aria-current={current === scopeKey(target) ? 'page' : undefined}
       onClick={() => setScope(target)}
     >
       {lead}
       <span className="trunc grow">{label}</span>
-      {!!badge && <span className={`shell-badge mono${alert ? ' is-alert' : ''}`}>{badge}</span>}
+      <CountBadge value={badge} alert={alert} />
     </button>
   );
 
@@ -182,7 +237,7 @@ export function Sidebar() {
    * A folder, person or saved view row, with "Manage…" (rename, merge, delete) beside it:
    * Right arrow from the row reaches it, Left comes back; the context-menu key opens it directly.
    */
-  const managed = (kind: CatalogKind, target: Scope & { id: string }, label: string, lead: ReactNode, badge?: number, indent = 0) => (
+  const managed = (kind: CatalogKind, target: Scope & { id: string }, label: string, lead: ReactNode, badge?: number) => (
     <div
       key={scopeKey(target)}
       className="shell-nav-row"
@@ -193,15 +248,21 @@ export function Sidebar() {
         }
       }}
     >
-      {nav(target, label, lead, badge, false, indent)}
+      {nav(target, label, lead, badge, false)}
       <IconButton icon="more" label={`Manage ${label}…`} size={14} tabIndex={-1} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
     </div>
   );
 
-  const folderRow = (f: Folder, depth: number): ReactNode => {
+  const branchHasActive = (folderId: string): boolean => {
+    if (current === `folder:${folderId}`) return true;
+    return folders.some((c) => c.parentId === folderId && branchHasActive(c.id));
+  };
+
+  const folderRow = (f: Folder, depth: number, hasChildren: boolean, collapsed: boolean): ReactNode => {
+    const padLeft = (hasHierarchy ? 26 : 13) + depth * 14;
     if (renamingFolderId === f.id) {
       return (
-        <div key={`rename:${f.id}`} style={depth ? { paddingLeft: depth * 14 } : undefined}>
+        <div key={`rename:${f.id}`} style={{ paddingLeft: Math.max(0, padLeft - 10) }}>
           <NameInput
             className="shell-name-input"
             label={`Rename ${f.name}`}
@@ -215,6 +276,7 @@ export function Sidebar() {
       );
     }
     const target: Scope & { id: string } = { kind: 'folder', id: f.id };
+    const isActive = current === scopeKey(target);
     return (
       <div
         key={scopeKey(target)}
@@ -230,7 +292,23 @@ export function Sidebar() {
           }
         }}
       >
-        {nav(target, f.name, <Icon name="folder" size={15} />, f.documentCount, false, depth)}
+        {hasChildren && (
+          <button
+            type="button"
+            className="shell-folder-chev"
+            style={{ left: 7 + depth * 14 }}
+            tabIndex={-1}
+            aria-expanded={!collapsed}
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${f.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleFolderCollapsed(f.id);
+            }}
+          >
+            <Icon name="right" size={11} />
+          </button>
+        )}
+        {nav(target, f.name, <FolderIcon size={16} active={isActive} />, f.documentCount, false, padLeft)}
         <IconButton
           icon="more"
           label={`Folder actions for ${f.name}`}
@@ -246,58 +324,93 @@ export function Sidebar() {
   const tree = (parentId: string | null, depth: number): ReactNode[] =>
     folders
       .filter((f) => f.parentId === parentId)
-      .flatMap((f) => [
-        folderRow(f, depth),
-        ...(subfolderOf === f.id
-          ? [
-              <div key={`new-sub:${f.id}`} style={{ paddingLeft: (depth + 1) * 14 }}>
-                <NewFolder parent={f} onDone={() => setSubfolderOf(null)} />
-              </div>,
-            ]
-          : []),
-        ...tree(f.id, depth + 1),
-      ]);
+      .map((f) => {
+        const children = folders.filter((c) => c.parentId === f.id);
+        const hasChildren = children.length > 0;
+        const collapsed = hasChildren && collapsedFolders.includes(f.id);
+        const addingSub = subfolderOf === f.id;
+        const guideX = 14 + depth * 14;
+        return (
+          <div key={`branch:${f.id}`} className={`shell-tree-branch${hasChildren && branchHasActive(f.id) ? ' has-active' : ''}`}>
+            {folderRow(f, depth, hasChildren, collapsed)}
+            {(hasChildren || addingSub) && (
+              <div className={`shell-tree-children${collapsed && !addingSub ? ' is-collapsed' : ''}`}>
+                <div className="shell-tree-inner" style={{ '--tree-guide-x': `${guideX}px` } as CSSProperties}>
+                  {addingSub && (
+                    <div style={{ paddingLeft: (hasHierarchy ? 15 : 0) + (depth + 1) * 14 }}>
+                      <NewFolder parent={f} onDone={() => setSubfolderOf(null)} />
+                    </div>
+                  )}
+                  {tree(f.id, depth + 1)}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      });
 
   return (
     <div className="shell-sidebar" onKeyDown={arrowNav}>
       <div className="shell-brand">
-        <Logo />
+        <Logo size={18} />
         <span className="shell-brand-word">Folio</span>
       </div>
-      {nav({ kind: 'library' }, 'Library', <Icon name="lib" />, data?.status.documentCount)}
-      {nav({ kind: 'inbox' }, 'Inbox', <Icon name="inbox" />, data?.inboxCount, true)}
-      {nav({ kind: 'starred' }, 'Starred', <Icon name="star" />)}
-      {nav({ kind: 'recent' }, 'Recent', <Icon name="clock" />)}
-      {nav({ kind: 'trash' }, 'Trash', <Icon name="trash" />, data?.trashCount)}
+      <div ref={navWrapRef} className="shell-nav-wrap" data-pill-ready={pill ? 'true' : undefined}>
+        <div
+          className="shell-active-pill"
+          aria-hidden="true"
+          style={pill ? { transform: `translateY(${pill.top}px)`, height: pill.height, opacity: 1 } : { opacity: 0 }}
+        />
+        {nav({ kind: 'library' }, 'Library', <NavIcon name="library" active={current === 'library'} />, data?.status.documentCount)}
+        {nav({ kind: 'inbox' }, 'Inbox', <NavIcon name="inbox" active={current === 'inbox' || (data?.inboxCount ?? 0) > 0} />, data?.inboxCount, true)}
+        {nav({ kind: 'starred' }, 'Starred', <NavIcon name="starred" active={current === 'starred'} />)}
+        {nav({ kind: 'recent' }, 'Recent', <NavIcon name="recent" active={current === 'recent'} />)}
 
-      <Section
-        title="Folders"
-        addLabel={scope.kind === 'folder' ? 'New folder inside this one' : 'New folder'}
-        onAdd={() => {
-          setSubfolderOf(null);
-          setNaming('folder');
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          openFolderMenuAt(null, e.clientX, e.clientY);
-        }}
-      />
-      {naming === 'folder' && <NewFolder parent={scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined} onDone={() => setNaming(null)} />}
-      {tree(null, 0)}
+        <div className="shell-divider" aria-hidden="true" />
+        <Section
+          title="Folders"
+          addLabel={scope.kind === 'folder' ? 'New folder inside this one' : 'New folder'}
+          onAdd={() => {
+            setSubfolderOf(null);
+            setNaming('folder');
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            openFolderMenuAt(null, e.clientX, e.clientY);
+          }}
+        />
+        {naming === 'folder' && <NewFolder parent={scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined} onDone={() => setNaming(null)} />}
+        {tree(null, 0)}
 
-      <Section title="People" addLabel="New person" onAdd={() => setNaming('person')} />
-      {naming === 'person' && <NewPerson onDone={() => setNaming(null)} />}
-      {/* Same-name people carry their note (or aliases, or count) so the rows differ. */}
-      {people.map((p) =>
-        managed('person', { kind: 'person', id: p.id }, personLabel(p, people), <span aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
-      )}
+        <div className="shell-divider" aria-hidden="true" />
+        <Section title="People" addLabel="New person" onAdd={() => setNaming('person')} />
+        {naming === 'person' && <NewPerson onDone={() => setNaming(null)} />}
+        {/* Same-name people carry their note (or aliases, or count) so the rows differ. */}
+        {people.map((p) =>
+          managed('person', { kind: 'person', id: p.id }, personLabel(p, people), <span aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
+        )}
 
-      <Section title="Saved views" addLabel="Save current filters as a view" addDisabled={!viewable} onAdd={() => setNaming('view')} />
-      {naming === 'view' && <NewView onDone={() => setNaming(null)} />}
-      {data?.savedViews.map((v) => managed('savedView', { kind: 'savedView', id: v.id }, v.name, <Icon name="view" size={15} />))}
+        <div className="shell-divider" aria-hidden="true" />
+        <Section title="Saved views" addLabel="Save current filters as a view" addDisabled={!viewable} onAdd={() => setNaming('view')} />
+        {naming === 'view' && <NewView onDone={() => setNaming(null)} />}
+        {data?.savedViews.map((v) => managed('savedView', { kind: 'savedView', id: v.id }, v.name, <Icon name="view" size={15} />))}
+      </div>
 
       <div className="shell-spacer" />
-      <LibraryStatus />
+      <div className="shell-footer">
+        <LibraryStatus />
+        <button
+          type="button"
+          className="shell-nav-item shell-trash-btn"
+          tabIndex={'trash' === stop ? 0 : -1}
+          aria-current={current === 'trash' ? 'page' : undefined}
+          onClick={() => setScope({ kind: 'trash' })}
+        >
+          <NavIcon name="trash" active={current === 'trash'} size={14} />
+          <span>Trash</span>
+          <CountBadge value={data?.trashCount} />
+        </button>
+      </div>
       {menu && (
         <ContextMenu
           label={menu.folder ? `${menu.folder.name} folder actions` : 'Folder actions'}
@@ -315,6 +428,23 @@ export function Sidebar() {
         />
       )}
     </div>
+  );
+}
+
+function CountBadge({ value, alert }: { value?: number; alert?: boolean }) {
+  const prev = useRef(value);
+  const [roll, setRoll] = useState(0);
+  useEffect(() => {
+    if (prev.current !== undefined && value !== undefined && prev.current !== value) {
+      setRoll((r) => r + 1);
+    }
+    prev.current = value;
+  }, [value]);
+  if (!value) return null;
+  return (
+    <span key={roll > 0 ? `r-${roll}` : 'r-0'} className={`shell-badge mono${alert ? ' is-alert' : ''}${roll > 0 ? ' is-bumped' : ''}`}>
+      <span className={`shell-badge-num${roll > 0 ? ' is-rolling' : ''}`}>{value}</span>
+    </span>
   );
 }
 
@@ -402,12 +532,12 @@ function LibraryStatus() {
   const { data: job } = useQuery<JobProgress | null>({ queryKey: queryKeys.jobProgress, queryFn: () => null, enabled: false });
   const s = data?.status;
   let tone = 'ok';
-  let text = 'Local library · Indexed';
-  if (s?.lowDiskSpace) [tone, text] = ['warn', 'Low disk space · Imports paused'];
-  else if (s?.failedJobs) [tone, text] = ['warn', `${s.failedJobs} ${s.failedJobs === 1 ? 'item needs' : 'items need'} attention`];
+  let text = 'Indexed';
+  if (s?.lowDiskSpace) [tone, text] = ['warn', 'Low disk space'];
+  else if (s?.failedJobs) [tone, text] = ['warn', `${s.failedJobs} need attention`];
   else if (s?.pendingJobs) {
     tone = 'busy';
-    text = job && job.done < job.total ? `Indexing · ${job.done} of ${job.total}` : `Indexing · ${s.pendingJobs} left`;
+    text = job && job.done < job.total ? `Indexing ${job.done}/${job.total}` : `Indexing · ${s.pendingJobs}`;
   }
   // Not a live region: it would read every progress tick. The import progress row announces phases.
   return (
@@ -431,7 +561,7 @@ function arrowNav(e: KeyboardEvent<HTMLElement>) {
     return row.querySelector<HTMLElement>('.shell-nav-item')?.focus();
   }
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('.shell-nav-item')];
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('.shell-nav-item')].filter((el) => !el.closest('.is-collapsed'));
   const from = t.matches('.shell-nav-manage') && row ? row.querySelector<HTMLElement>('.shell-nav-item')! : t;
   const i = items.indexOf(from);
   if (i < 0) return;

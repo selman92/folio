@@ -81,6 +81,11 @@ function EventBridge({ client }: { client: DocumentClient }) {
         case 'jobProgress':
           qc.setQueryData(queryKeys.jobProgress, e);
           break;
+        case 'mailProgress':
+          // Newer than a first getMailProgress still on its way: that one must not overwrite it.
+          void qc.cancelQueries({ queryKey: queryKeys.mailProgress });
+          qc.setQueryData(queryKeys.mailProgress, e);
+          break;
         case 'libraryStatus':
           sidebar();
           break;

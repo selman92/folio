@@ -61,7 +61,7 @@ import type {
   UpdateOutcome,
   WatchFolderStatus,
 } from './generated';
-import type { ConnectMailRequest, MailOptions, MailSource, MailStatus, PhoneCaptureSession } from './generated';
+import type { ConnectMailRequest, MailOptions, MailProgress, MailSource, MailStatus, PastMailRequest, PastMailResult, PhoneCaptureSession } from './generated';
 
 /** What the import pickers choose: files, one folder, images for a scan, or receipt images/PDFs. */
 export type PickKind = 'files' | 'folder' | 'images' | 'receipt';
@@ -186,14 +186,21 @@ export interface DocumentClient {
   /** Returns the unsubscribe function. */
   onFileDrop(listener: (event: FileDropEvent) => void): () => void;
 
-  // Mail intake (Gmail). Only `connectMail`, behind the host's own confirmation and Google's
-  // consent page, turns it on; the webview never sees a token or talks to Google.
+  // Mail intake (an app password over IMAP, or Gmail's API). Only `connectMail`, behind the
+  // host's own confirmation (and Google's consent page on that route), turns it on; the webview
+  // never sees a stored password or token, or talks to a mail server.
   getMailStatus(): Promise<MailStatus>;
-  /** Resolves once the browser answered; `conflict` when declined there or in the host's dialog. */
+  /** Resolves once connected; `conflict` when declined in the host's dialog or on Google's page. */
   connectMail(req: ConnectMailRequest): Promise<MailStatus>;
   disconnectMail(): Promise<MailStatus>;
   setMailOptions(options: MailOptions): Promise<MailStatus>;
   checkMailNow(): Promise<MailStatus>;
+  /** Attachments from mail already in the mailbox, newest first, up to `cap` documents. */
+  importPastMail(req: PastMailRequest): Promise<PastMailResult>;
+  /** The running mail import, or the last one since Folio started; `mailProgress` events follow it. */
+  getMailProgress(): Promise<MailProgress | null>;
+  /** Stops a running past-mail import before its next message; nothing otherwise. */
+  stopMailImport(): Promise<void>;
   /** The message a document arrived in, or null when it did not come by mail. */
   getMailSource(documentId: string): Promise<MailSource | null>;
 

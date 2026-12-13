@@ -583,7 +583,7 @@ fn backups_from_before_notes_still_restore() {
     let target = out.0.join("restored");
     assert_eq!(restore(&old, &target, PASSPHRASE).unwrap().documents, 1);
     let lib = Library::open(&target).unwrap();
-    assert_eq!(count(&lib, "PRAGMA user_version"), 15);
+    assert!(count(&lib, "PRAGMA user_version") >= 15); // notes (015) applied; later migrations move it on
     assert_eq!(count(&lib, "SELECT count(*) FROM document_note"), 0);
     assert_eq!(catalog::get_document(&lib, "d_old").unwrap().note_count, 0);
     let note = AddNoteRequest { document_id: "d_old".into(), body: "Deposit wired to Halden".into(), mutation_id: new_id("m") };

@@ -966,6 +966,8 @@ contract! {
         DocumentStage(DocumentStageEvent),
         LibraryStatus(LibraryStatus),
         ReceiptProgress(ReceiptProgress),
+        /// A mail import's progress: a few per second at most, and once at its start and end.
+        MailProgress(MailProgress),
     }
 
     pub struct JobProgress {
@@ -996,7 +998,7 @@ contract! {
 }
 
 // ---------------------------------------------------------------------------
-// Mail intake (Gmail)
+// Mail intake (an app password over IMAP, or Gmail's API)
 // ---------------------------------------------------------------------------
 
 contract! {
@@ -1016,12 +1018,26 @@ contract! {
         pub duplicates: u32,
         pub failed: u32,
         pub options: MailOptions,
+        /// How the mailbox is connected; `None` while off.
+        pub method: Option<MailMethod>,
+        /// The mail server of an app-password connection (`imap.gmail.com`).
+        pub server: Option<String>,
+    }
+
+    /// `password`: the address and an app password, over IMAP with TLS (the default).
+    /// `google`: Gmail's API with the user's own OAuth client, read-only by Google's scope.
+    #[derive(Copy, Default)]
+    pub enum MailMethod {
+        Password,
+        #[default]
+        Google,
     }
 
     pub enum MailState {
         Off,
         Connected,
-        /// Google no longer accepts the connection (revoked, expired, client deleted).
+        /// The connection is no longer accepted (app password revoked or wrong; Google token
+        /// revoked or expired, client deleted).
         NeedsReconnect,
     }
 
@@ -1047,12 +1063,79 @@ contract! {
         pub received_at: Option<i64>,
         pub message_id: String,
     }
+
+    /// `importPastMail`: imports attachments from mail already in the connected mailbox (the
+    /// watched folder, or Gmail with its label filter), newest first, by the current options.
+    /// Only while connected; it cannot change the account, server, folder or credentials, and
+    /// it leaves the cursor for new mail alone.
+    pub struct PastMailRequest {
+        /// Mail received in the last this many days (1 to 3650); `None` for all of it.
+        pub days: Option<u32>,
+        /// At most this many documents imported by this run (1 to 5000). Attachments already
+        /// imported or already in the library do not count.
+        pub cap: u32,
+    }
+
+    pub struct PastMailResult {
+        /// Attachments imported as new documents, found already in the library, and failed,
+        /// by this run.
+        pub imported: u32,
+        pub duplicates: u32,
+        pub failed: u32,
+        /// Messages looked at by this run, and messages passed over because Folio had already
+        /// handled them (earlier runs or new-mail checks).
+        pub messages: u32,
+        pub earlier: u32,
+        pub stopped: PastMailStop,
+        pub status: MailStatus,
+    }
+
+    #[derive(Copy)]
+    pub enum PastMailStop {
+        /// Imported `cap` documents; older mail may hold more.
+        Cap,
+        /// Looked at all mail in the period.
+        End,
+        /// Looked at as many messages as one run may; running again continues further back.
+        Bound,
+        /// The mail server or Google failed or refused; `status.lastError` says why.
+        Interrupted,
+        /// Stopped with `stopMailImport`; running again continues from there.
+        Stopped,
+    }
+
+    /// `getMailProgress` and `mailProgress` events: the running mail import, or the last one
+    /// since Folio started. A past-mail run always reports; a new-mail check only once it
+    /// downloads an attachment.
+    pub struct MailProgress {
+        /// When the run started (ms since the epoch): tells runs apart.
+        pub started_at: i64,
+        /// "Import from past mail" (`true`), or a new-mail check (`false`).
+        pub past: bool,
+        pub running: bool,
+        /// Attachments so far: imported, already in the library, failed.
+        pub imported: u32,
+        pub duplicates: u32,
+        pub failed: u32,
+        /// Past mail: the most documents this run imports.
+        pub cap: Option<u32>,
+        /// Emails looked at so far, and the most this run looks at (`None` until the mailbox
+        /// has been listed); emails passed over because Folio had handled them before.
+        pub messages: u32,
+        pub total: Option<u32>,
+        pub earlier: u32,
+        /// Once a past-mail run has ended: why.
+        pub stopped: Option<PastMailStop>,
+        /// Once ended: why it ended early, if it did.
+        pub error: Option<String>,
+    }
 }
 
 /// `connectMail`: the only way to turn the intake on. The host asks for confirmation in a
-/// native dialog, then opens Google's consent page in the default browser and waits for its
-/// answer on a loopback port. Declining either fails with `conflict`.
-#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+/// native dialog, naming the address and mail server for `password`; for `google` it then
+/// opens Google's consent page in the default browser and waits for its answer on a loopback
+/// port. Declining either fails with `conflict`.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ConnectMailRequest {
@@ -1062,6 +1145,19 @@ pub struct ConnectMailRequest {
     pub client_secret: String,
     /// Also import attachments received in the last this many days (0 to 90; 0 = only new mail).
     pub backfill_days: u32,
+    /// `google` (the fields above) when absent.
+    #[serde(default)]
+    pub method: MailMethod,
+    /// `password`: the mailbox address to sign in with.
+    #[serde(default)]
+    pub address: String,
+    /// `password`: the app password (spaces are ignored); kept in the OS credential store only.
+    #[serde(default)]
+    pub password: String,
+    /// `password`: the mail server for a provider Folio does not know (`imap.example.com`,
+    /// port 993); empty otherwise.
+    #[serde(default)]
+    pub server: String,
 }
 
 impl std::fmt::Debug for ConnectMailRequest {
@@ -1070,6 +1166,10 @@ impl std::fmt::Debug for ConnectMailRequest {
             .field("client_id", &self.client_id)
             .field("client_secret", &"<redacted>")
             .field("backfill_days", &self.backfill_days)
+            .field("method", &self.method)
+            .field("address", &self.address)
+            .field("password", &"<redacted>")
+            .field("server", &self.server)
             .finish()
     }
 }

@@ -323,7 +323,7 @@ fn browser(fake: &Fake, url: &str, how: Browser) {
 }
 
 fn connect_with(t: &T, days: u32, how: Browser) -> R<MailStatus> {
-    let req = ConnectMailRequest { client_id: CLIENT_ID.into(), client_secret: CLIENT_SECRET.into(), backfill_days: days };
+    let req = ConnectMailRequest { client_id: CLIENT_ID.into(), client_secret: CLIENT_SECRET.into(), backfill_days: days, ..Default::default() };
     t.mail.connect(&t.lib, req, |url| {
         browser(&t.fake, url, how);
         Ok(())
@@ -450,7 +450,7 @@ fn consent_answers_that_do_not_match_are_refused() {
 
     // Bad client details never reach the browser.
     let bad = |id: &str, secret: &str, days: u32| {
-        let req = ConnectMailRequest { client_id: id.into(), client_secret: secret.into(), backfill_days: days };
+        let req = ConnectMailRequest { client_id: id.into(), client_secret: secret.into(), backfill_days: days, ..Default::default() };
         t.mail.connect(&t.lib, req, |_| panic!("opened the browser")).unwrap_err().class()
     };
     assert_eq!(bad("evil.example.com", "", 0), "invalid");
@@ -739,3 +739,48 @@ fn helpers() {
     assert!(!wanted(&["INBOX".into()], Some("Label_1")));
     assert_eq!(clean("a\u{0}b\u{202e}c\r\n", 10), "abc");
 }
+
+#[test]
+fn past_gmail_mail_comes_newest_first_up_to_the_cap_and_once() {
+    let t = setup();
+    connect(&t);
+    let send = |n: u32, files: &[(&str, &str)]| {
+        let parts = files.iter().enumerate().map(|(i, (name, att))| pdf(&(i + 1).to_string(), name, att, &fixture(name))).collect();
+        let bytes: Vec<(&str, Vec<u8>)> = files.iter().map(|(name, att)| (*att, fixture(name))).collect();
+        t.fake.deliver(message(&format!("m{n}"), "a@x.example", "Doc", &["INBOX"], parts), &bytes);
+    };
+    send(1, &[(PDF_A, "a")]);
+    send(2, &[(PDF_B, "b")]);
+    send(3, &[(PDF_C, "c"), (PDF_D, "d")]);
+    let past = |cap| t.mail.import_past(&t.lib, PastMailRequest { days: Some(30), cap }).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    t.lib.set_event_sink(move |e| {
+        if let FolioEvent::MailProgress(p) = e {
+            lock(&sink).push(p.clone());
+        }
+    });
+    // The cap is reached inside the newest message: its second attachment waits.
+    let r = past(1);
+    assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (1, 1, 0, PastMailStop::Cap));
+    // Shown before the listing (no total yet), then with the total once listed, then its end.
+    let events: Vec<MailProgress> = lock(&seen).clone();
+    assert_eq!((events[0].running, events[0].total), (true, None));
+    assert_eq!((events[1].running, events[1].total), (true, Some(3)));
+    assert_eq!(events.last(), t.mail.progress().as_ref());
+    assert_eq!((events.last().unwrap().imported, events.last().unwrap().stopped), (1, Some(PastMailStop::Cap)));
+    assert_eq!(t.fake.count("/attachments/d"), 0, "not downloaded");
+    let r = past(2);
+    assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (2, 2, 0, PastMailStop::Cap));
+    let r = past(2);
+    assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (1, 1, 2, PastMailStop::End));
+    assert_eq!(names(&t.lib), [PDF_C, PDF_D, PDF_B, PDF_A]);
+    // New-mail checks see the same messages and know them: nothing downloaded again.
+    let status = t.mail.check_now(&t.lib).unwrap();
+    assert_eq!((status.imported, docs(&t.lib).len()), (4, 4));
+    assert_eq!(t.fake.count("/attachments/"), 4);
+}
+
+/// The app-password route, against a fake IMAP server, with the helpers above.
+#[path = "imap_tests.rs"]
+mod imap_tests;

@@ -28,7 +28,8 @@ import type {
   Tag,
   WatchFolderStatus,
 } from './generated';
-import type { MailSource, MailStatus } from './generated';
+import type { FolioEvent as MailEvent, MailProgress, MailSource, MailStatus } from './generated';
+import { isMailServerName, isMicrosoftMail, knownMailServer, mailDomain } from './mailProviders';
 
 /**
  * In-memory library seeded from the mockup (Design studies/Folio-Refined.html). Implements
@@ -1272,40 +1273,71 @@ export function createMockClient(): DocumentClient {
       const id = newDoc(name, 1, null, 'application/pdf');
       docsChanged([id]);
       return id;
-    }),
+    }, emit),
   };
 }
 
 // ---------------------------------------------------------------------------
-// Mail intake (Gmail): a pretend mailbox. Connecting succeeds at once for a Google-shaped
-// client ID; each "Check now" brings one new PDF into the Inbox.
+// Mail intake: a pretend mailbox. Connecting succeeds at once for a well-formed address with
+// any app password (or a Google-shaped client ID); each "Check now" brings one new PDF into the
+// Inbox, and the past holds a few PDFs per period for "Import from past mail", one in every
+// few emails, taken over a few seconds with progress events like the core's.
 // ---------------------------------------------------------------------------
 
-type MailOps = Pick<DocumentClient, 'getMailStatus' | 'connectMail' | 'disconnectMail' | 'setMailOptions' | 'checkMailNow' | 'getMailSource'>;
+type MailOps = Pick<
+  DocumentClient,
+  'getMailStatus' | 'connectMail' | 'disconnectMail' | 'setMailOptions' | 'checkMailNow' | 'getMailSource' | 'importPastMail' | 'getMailProgress' | 'stopMailImport'
+>;
 
-function mockMail(addPdf: (name: string) => string): MailOps {
+/** Past mail in the mock: emails per PDF, and the pause per email and for listing them. */
+const EMAILS_PER_PDF = 4;
+const EMAIL_MS = 60;
+const LISTING_MS = 300;
+
+function mockMail(addPdf: (name: string) => string, emit: (e: MailEvent) => void): MailOps {
   let status: MailStatus = {
     state: 'off', address: null, clientId: null, lastCheckAt: null, lastError: null,
-    imported: 0, duplicates: 0, failed: 0, options: { includeImages: false, senders: [], label: '' },
+    imported: 0, duplicates: 0, failed: 0, options: { includeImages: false, senders: [], label: '' }, method: null, server: null,
   };
   const sources = new Map<string, MailSource>();
   const SENDERS = ['"Northwind Energy" <billing@northwind.example>', '"City Clinic" <no-reply@clinic.example>', '"Harbor Bank" <statements@harbor.example>'];
   const now = () => clone(status);
+  // Past mail: PDFs in the pretend mailbox by age (newest first), and how many are imported.
+  const pastDays = [2, 5, 9, 16, 24, 41, 60, 77, 130, 200, 290, 340, 500, 800, 1200];
+  let pastTaken = 0;
+  let progress: MailProgress | null = null;
+  let stop = false;
+  const tell = (p: MailProgress) => {
+    progress = p;
+    emit({ type: 'mailProgress', ...p });
+  };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   return {
     async getMailStatus() {
       return now();
     },
     async connectMail(req) {
+      if (req.backfillDays > 90) throw fail('invalid', 'import at most the last 90 days');
+      if (req.method === 'password') {
+        const domain = mailDomain(req.address);
+        if (!domain) throw fail('invalid', 'that is not an email address');
+        const server = req.server.trim() ? req.server.trim().toLowerCase() : knownMailServer(domain);
+        if (!server && isMicrosoftMail(domain)) throw fail('invalid', 'Outlook.com and Hotmail no longer let apps sign in with a password, so Folio cannot connect to this mailbox');
+        if (!server) throw fail('invalid', "enter your provider's mail (IMAP) server, such as imap.example.com");
+        if (!isMailServerName(server)) throw fail('invalid', 'that is not a mail server name (such as imap.example.com, without a port)');
+        if (!req.password.replace(/ /g, '').trim()) throw fail('invalid', 'enter the app password (letters, digits and symbols, spaces are ignored)');
+        status = { ...status, state: 'connected', method: 'password', address: req.address.trim(), server, clientId: null, lastCheckAt: Date.now(), lastError: null };
+        return now();
+      }
       const id = req.clientId.trim();
       if (!/^[A-Za-z0-9._-]{1,200}$/.test(id) || !id.endsWith('.apps.googleusercontent.com')) {
         throw fail('invalid', 'that is not a Google OAuth client ID (it ends in .apps.googleusercontent.com)');
       }
-      if (req.backfillDays > 90) throw fail('invalid', 'import at most the last 90 days');
-      status = { ...status, state: 'connected', address: 'you@example.com', clientId: id, lastCheckAt: Date.now(), lastError: null };
+      status = { ...status, state: 'connected', method: 'google', address: 'you@example.com', server: null, clientId: id, lastCheckAt: Date.now(), lastError: null };
       return now();
     },
     async disconnectMail() {
-      status = { ...status, state: 'off', address: null, clientId: null, lastCheckAt: null, lastError: null };
+      status = { ...status, state: 'off', method: null, address: null, server: null, clientId: null, lastCheckAt: null, lastError: null };
       return now();
     },
     async setMailOptions(options) {
@@ -1329,7 +1361,57 @@ function mockMail(addPdf: (name: string) => string): MailOps {
       const id = addPdf(`Statement_${2026_12_01 + n}.pdf`);
       sources.set(id, { sender, subject: `Your document ${n + 1}`, receivedAt: Date.now(), messageId: rid('m') });
       status = { ...status, imported: n + 1, lastCheckAt: Date.now() };
+      // Shown like the core's: only a check that imports, once going and once done.
+      const p: MailProgress = {
+        startedAt: Date.now(), past: false, running: true, imported: 1, duplicates: 0, failed: 0, cap: null,
+        messages: 1, total: 1, earlier: 0, stopped: null, error: null,
+      };
+      tell(p);
+      tell({ ...p, running: false });
       return now();
+    },
+    async importPastMail(req) {
+      if (!Number.isInteger(req.cap) || req.cap < 1 || req.cap > 5000) throw fail('invalid', 'import between 1 and 5000 documents at a time');
+      if (req.days !== null && (req.days < 1 || req.days > 3650)) throw fail('invalid', 'choose a period of 1 day to 10 years, or all mail');
+      if (status.state === 'off') throw fail('conflict', 'connect a mailbox first');
+      if (status.state !== 'connected') throw fail('conflict', 'reconnect the mailbox first');
+      if (progress?.running) throw fail('conflict', 'mail is being imported already');
+      const inPeriod = pastDays.filter((d) => req.days === null || d <= req.days).length;
+      const earlier = Math.min(pastTaken, inPeriod);
+      const p: MailProgress = {
+        startedAt: Date.now(), past: true, running: true, imported: 0, duplicates: 0, failed: 0, cap: req.cap,
+        messages: 0, total: null, earlier: earlier * EMAILS_PER_PDF, stopped: null, error: null,
+      };
+      tell({ ...p });
+      await sleep(LISTING_MS); // listing the mailbox: no total yet
+      p.total = (inPeriod - earlier) * EMAILS_PER_PDF;
+      tell({ ...p });
+      while (!p.stopped) {
+        if (p.messages >= p.total) p.stopped = 'end';
+        else if (stop) p.stopped = 'stopped';
+        else if (p.imported >= req.cap) p.stopped = 'cap';
+        if (p.stopped) break;
+        await sleep(EMAIL_MS);
+        p.messages++;
+        if (p.messages % EMAILS_PER_PDF === 0) {
+          const n = pastTaken++;
+          const id = addPdf(`Invoice_2026_${String(n + 1).padStart(3, '0')}.pdf`);
+          sources.set(id, { sender: SENDERS[n % SENDERS.length], subject: `Invoice ${n + 1}`, receivedAt: Date.now() - pastDays[n] * 86_400_000, messageId: rid('m') });
+          p.imported++;
+          status = { ...status, imported: status.imported + 1 };
+        }
+        tell({ ...p });
+      }
+      stop = false;
+      tell({ ...p, running: false });
+      const { imported, duplicates, failed, messages, stopped } = p;
+      return { imported, duplicates, failed, messages, earlier: p.earlier, stopped: stopped!, status: now() };
+    },
+    async getMailProgress() {
+      return clone(progress);
+    },
+    async stopMailImport() {
+      if (progress?.running && progress.past) stop = true;
     },
     async getMailSource(documentId) {
       return clone(sources.get(documentId) ?? null);

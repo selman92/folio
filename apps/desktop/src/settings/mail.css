@@ -1,9 +1,15 @@
 /* Settings, Mail: theme colours come from the shared variables, so Vellum and Slate both work. */
+.mail-advanced { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mail-advanced summary { cursor: pointer; }
+.mail-advanced summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mail-advanced[open] summary { margin-bottom: 10px; }
 .mail-setup { display: flex; flex-direction: column; gap: 8px; }
-.mail-setup summary { cursor: pointer; }
-.mail-setup[open] summary { margin-bottom: 8px; }
+/* The app-password page's address: one click selects all of it for copying. */
+.mail-url { user-select: all; color: var(--ink); }
 .mail-steps { margin: 6px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 0.7813rem; line-height: 1.5; color: var(--ink-2); }
 .mail-steps b { font-weight: 550; color: var(--ink); }
+.mail-past-fields { display: flex; flex-direction: column; gap: 8px; }
+.mail-cap { max-width: 120px; }
 .mail-senders { height: auto; padding: 8px 10px; resize: vertical; }
 
 /* Inspector: where a mailed document came from. Untrusted text, so it wraps rather than overflows. */

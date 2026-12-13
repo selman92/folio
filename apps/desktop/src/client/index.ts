@@ -5,6 +5,7 @@ import { createTauriClient } from './tauriClient';
 export * from './DocumentClient';
 export * from './ClientProvider';
 export * from './queries';
+export * from './mailProviders';
 export type * from './generated';
 export { createMockClient } from './mockClient';
 

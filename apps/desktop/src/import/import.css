@@ -126,6 +126,29 @@
 }
 .imp-dot.is-working { animation: imp-pulse 1.4s ease-in-out infinite; }
 .imp-dot.is-paused { --tone: var(--ink-3); }
+.imp-dot.is-done { --tone: var(--status-ok); }
+
+/* Mail import row, above the files row when both run. The text opens Settings > Mail. */
+.imp-mail + .imp-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.imp-mail-open {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 2px 4px;
+  margin: -2px 0 -2px -4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+.imp-mail-open > span { max-width: 100%; }
+.imp-mail-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn.imp-mail-stop { height: 26px; padding: 0 9px; font-size: 0.75rem; flex: none; }
 @keyframes imp-pulse { 50% { opacity: .35; } }
 
 .imp-bar { display: block; width: 100%; height: 3px; margin-top: 6px; border: 0; border-radius: 2px; appearance: none; background: var(--bg-active); overflow: hidden; }

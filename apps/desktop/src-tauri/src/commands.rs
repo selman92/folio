@@ -41,6 +41,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         list_notes, add_note, update_note, delete_note,
         // Mail intake
         get_mail_status, connect_mail, disconnect_mail, set_mail_options, check_mail_now, get_mail_source,
+        import_past_mail, get_mail_progress, stop_mail_import,
     ]
 }
 
@@ -495,7 +496,7 @@ pub fn render_pool() -> &'static RenderPool {
     })
 }
 
-// Mail intake (Gmail) ---------------------------------------------------------------------
+// Mail intake --------------------------------------------------------------------------------
 
 #[tauri::command]
 async fn get_mail_status(h: H<'_>) -> R<MailStatus> {
@@ -503,22 +504,29 @@ async fn get_mail_status(h: H<'_>) -> R<MailStatus> {
 }
 
 /// Host only: the confirmation is a native dialog drawn by this process (the webview can
-/// neither draw nor click it) saying what leaves the computer; only then does Google's consent
-/// page open in the default browser. Resolves once the browser answers, or fails with
-/// `conflict` when declined either here or on Google's page.
+/// neither draw nor click it) saying what leaves the computer. With an app password it names
+/// the address and the mail server (validated by the core first) before anything connects;
+/// with Google, only then does the consent page open in the default browser. Resolves once
+/// connected, or fails with `conflict` when declined here or on Google's page.
 #[tauri::command]
 async fn connect_mail(h: H<'_>, app: AppHandle, window: WebviewWindow, req: ConnectMailRequest) -> R<MailStatus> {
     run(&h, move |h| {
+        let (title, text, ok, cancelled) = match folio_core::mail::password_target(&req)? {
+            Some((address, server)) => {
+                ("Connect this mailbox?", password_disclosure(&address, &server), "Connect", "connecting the mailbox was cancelled")
+            }
+            None => ("Connect Gmail?", MAIL_DISCLOSURE.to_owned(), "Continue in browser", "connecting Gmail was cancelled"),
+        };
         let yes = window
             .dialog()
-            .message(MAIL_DISCLOSURE)
-            .title("Connect Gmail?")
+            .message(text)
+            .title(title)
             .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom("Continue in browser".into(), "Cancel".into()))
+            .buttons(MessageDialogButtons::OkCancelCustom(ok.into(), "Cancel".into()))
             .parent(&window)
             .blocking_show();
         if !yes {
-            return Err(FolioError::Conflict("connecting Gmail was cancelled".into()));
+            return Err(FolioError::Conflict(cancelled.into()));
         }
         h.connect_mail(req, |url| {
             app.opener().open_url(url, None::<&str>).map_err(|e| FolioError::Io(format!("could not open the browser: {e}")))
@@ -535,6 +543,19 @@ Nothing is uploaded, sent, changed or deleted in your mailbox, and message text 
 The sign-in is kept in this computer's credential store, never in your library or its backups. \
 Disconnect any time in Settings, Mail.";
 
+/// The app-password route's confirmation: who, where, and what an app password allows.
+fn password_disclosure(address: &str, server: &str) -> String {
+    format!(
+        "Folio will sign in to {server} as {address} with the app password you entered, over an encrypted connection.\n\n\
+         An app password gives full access to this mailbox. Folio only reads: it opens folders read-only and never sends, \
+         changes, moves or deletes mail.\n\n\
+         While Folio is running, it checks every few minutes for new messages, reads their sender, subject and date, and \
+         downloads PDF attachments (and images, if you turned that on) into your Inbox. Message text is never imported.\n\n\
+         The app password is kept in this computer's credential store, never in your library or its backups. Disconnect any \
+         time in Settings, Mail; you can also revoke the app password in your account's security settings."
+    )
+}
+
 #[tauri::command]
 async fn disconnect_mail(h: H<'_>) -> R<MailStatus> {
     run(&h, |h| h.disconnect_mail()).await
@@ -548,6 +569,24 @@ async fn set_mail_options(h: H<'_>, options: MailOptions) -> R<MailStatus> {
 #[tauri::command]
 async fn check_mail_now(h: H<'_>) -> R<MailStatus> {
     run(&h, |h| h.check_mail_now()).await
+}
+
+/// On a blocking worker like "Check now"; it runs to its end even if Settings is closed.
+#[tauri::command]
+async fn import_past_mail(h: H<'_>, req: PastMailRequest) -> R<PastMailResult> {
+    run(&h, move |h| h.import_past_mail(req)).await
+}
+
+/// The running mail import, or the last one since Folio started (`mailProgress` events after).
+#[tauri::command]
+fn get_mail_progress(h: H<'_>) -> Option<MailProgress> {
+    h.mail_progress()
+}
+
+/// Stops a running past-mail import before its next message; nothing otherwise.
+#[tauri::command]
+fn stop_mail_import(h: H<'_>) {
+    h.stop_mail_import();
 }
 
 #[tauri::command]

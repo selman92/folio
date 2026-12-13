@@ -5,6 +5,7 @@ import { queryKeys, useCatalog, useClient, useSidebar, type JobFailure, type Job
 import { Button, Icon, IconButton } from '../ui';
 import { bindClient, errorText, previewDropped, toast, useImport } from './actions';
 import { PreviewDialog } from './ImportDialog';
+import { MailRow, mailAnnouncement, useMailIndicator } from './MailProgress';
 import { PasswordDialog } from './PasswordDialog';
 import { PhoneCaptureDialog } from './PhoneCaptureDialog';
 import { QUICK_IMPORT_LIMIT, setDraggingPaths, setShiftHeld, useQuickImport } from './quickImport';
@@ -99,7 +100,8 @@ const needs = (n: number) => `${n} ${n === 1 ? 'item needs' : 'items need'} atte
 
 /**
  * One row docked over the sidebar's status footer, so it never covers documents. It appears only
- * while there is work, failures or no space, and expands upward into details.
+ * while there is work, failures or no space, and expands upward into details. A mail import adds
+ * its own row above it.
  */
 function Progress() {
   const client = useClient();
@@ -116,7 +118,9 @@ function Progress() {
   const working = running || pending > 0;
   const paused = !!status?.processingPaused;
   const noSpace = !!status?.lowDiskSpace;
-  const visible = working || failed > 0 || noSpace;
+  const mail = useMailIndicator();
+  const files = working || failed > 0 || noSpace;
+  const visible = files || !!mail.progress;
   const batchId = (running && job?.batchId) || lastBatch;
 
   const phase = noSpace ? 'space' : working ? (paused ? 'paused' : 'working') : failed ? 'failed' : 'idle';
@@ -157,6 +161,7 @@ function Progress() {
   return (
     <>
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
+      <p className="sr-only" aria-live="polite">{mailAnnouncement(mail.progress)}</p>
       {visible && (
         <section
           ref={section}
@@ -202,6 +207,8 @@ function Progress() {
               )}
             </div>
           )}
+          {mail.progress && <MailRow progress={mail.progress} dismiss={mail.dismiss} />}
+          {files && (
           <div className="imp-row">
             <span className={`imp-dot is-${phase}`} aria-hidden="true" />
             <div className="grow">
@@ -234,6 +241,7 @@ function Progress() {
               onClick={() => setOpen(!open)}
             />
           </div>
+          )}
         </section>
       )}
     </>

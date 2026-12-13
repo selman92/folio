@@ -1152,6 +1152,15 @@ export function createMockClient(): DocumentClient {
       docsChanged([req.documentId]);
     },
 
+    async stageClipboardImage(req) {
+      if (!req.dataBase64.trim()) throw fail('invalid', 'clipboard image is empty');
+      if (!req.mediaType.toLowerCase().startsWith('image/')) throw fail('invalid', `unsupported clipboard image type ${req.mediaType}`);
+      const ext = req.mediaType.includes('jpeg') || req.mediaType.includes('jpg') ? 'jpg' : req.mediaType.includes('webp') ? 'webp' : 'png';
+      const stem = req.filename?.replace(/\.[^.]+$/, '').trim();
+      const name = stem && !/^(image|blob|clipboard)$/i.test(stem) ? `${stem}.${ext}` : `Pasted image ${++seq}.${ext}`;
+      return `C:\\Temp\\folio-clipboard\\${name}`;
+    },
+
     // No phone ever connects to the mock: a fake link and a placeholder code.
     async startPhoneCapture() {
       return { url: 'https://192.168.1.23:49213/c/3f9a6c0e8b7d4e21a5c9f0b1d2e3a4b5/', qrSvg: MOCK_QR };

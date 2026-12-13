@@ -46,6 +46,7 @@ export const ICONS = {
   calendar: 'M4 6.5a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2zM8 2.5v3M16 2.5v3M4 9.5h16',
   mail: 'M3.5 6.5A1.5 1.5 0 015 5h14a1.5 1.5 0 011.5 1.5v11A1.5 1.5 0 0119 19H5a1.5 1.5 0 01-1.5-1.5zM4.2 6.5L12 12.5l7.8-6',
   sliders: 'M4 6.5h4m4 0h8M10 4v5M4 12h2m4 0h10M8 9.5v5M4 17.5h10m4 0h2M16 15v5',
+  clipboard: 'M9 4h6a1 1 0 011 1v1H8V5a1 1 0 011-1zM8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2V7a2 2 0 00-2-2h-2',
 } as const;
 
 export type IconName = keyof typeof ICONS;

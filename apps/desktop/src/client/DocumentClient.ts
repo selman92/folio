@@ -144,6 +144,8 @@ export interface DocumentClient {
   listPendingReceiptRenders(): Promise<PendingReceiptRender[]>;
   /** Promotes a rendered receipt PNG to Revision 2, keeping original photo(s) as predecessor. */
   finalizeReceiptRender(req: FinalizeReceiptRenderRequest): Promise<void>;
+  /** Stages a pasted clipboard image into a temporary file granted for immediate import. */
+  stageClipboardImage(req: { dataBase64: string; mediaType: string; filename?: string }): Promise<string>;
   /**
    * Starts an upload-only HTTPS link on this computer's network for a phone to send photos
    * into the Inbox; starting again replaces the running one (new link).

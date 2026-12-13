@@ -50,6 +50,12 @@ export function createTauriClient(): DocumentClient {
     importReceipt: (req) => call('import_receipt', { req }),
     listPendingReceiptRenders: () => call('list_pending_receipt_renders'),
     finalizeReceiptRender: (req) => call('finalize_receipt_render', { req }),
+    stageClipboardImage: (req) =>
+      call('stage_clipboard_image', {
+        dataBase64: req.dataBase64,
+        mediaType: req.mediaType,
+        filename: req.filename ?? null,
+      }),
     startPhoneCapture: () => call('start_phone_capture'),
     stopPhoneCapture: () => call('stop_phone_capture'),
     phoneCaptureStatus: () => call('phone_capture_status'),

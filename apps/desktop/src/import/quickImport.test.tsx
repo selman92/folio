@@ -265,4 +265,76 @@ describe('Live DocumentStage pipeline & auto-collapse', () => {
       expect(useApp.getState().selectedId).toBe('d_lease');
     });
   });
+
+  it('pastes clipboard images in Inbox on Ctrl+V paste event and ignores paste inside inputs', async () => {
+    act(() => useApp.setState({ view: 'library', scope: { kind: 'inbox' } }));
+    const { client } = setup((c) => {
+      c.previewImport = async ({ paths }) => ({
+        candidates: paths.map((path) => ({ path, relativeFolder: null, sizeBytes: 420, format: 'PNG' })),
+        skipped: [],
+        duplicates: [],
+        requiredBytes: 420,
+        availableBytes: 5e9,
+      });
+    });
+    const stageSpy = vi.spyOn(client, 'stageClipboardImage');
+    const batchSpy = vi.spyOn(client, 'importBatch');
+
+    const imgFile = new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' });
+    const makePaste = (target: EventTarget = window) => {
+      const ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(ev, 'clipboardData', {
+        value: {
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => imgFile }],
+          files: [imgFile],
+        },
+      });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    // Pasting while focused in an input does NOT hijack the paste event.
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    const ignored = makePaste(input);
+    expect(ignored.defaultPrevented).toBe(false);
+    expect(stageSpy).not.toHaveBeenCalled();
+    input.remove();
+
+    // Pasting directly in Inbox stages the image and quick-imports it into Inbox immediately.
+    const pasted = makePaste(window);
+    expect(pasted.defaultPrevented).toBe(true);
+    await waitFor(() => expect(stageSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(batchSpy.mock.calls[0][0]).toMatchObject({
+      keepSubfolders: false,
+      targetFolderId: undefined,
+      onDuplicate: 'skip',
+    });
+    expect(batchSpy.mock.calls[0][0].paths[0]).toContain('Pasted image');
+  });
+
+  it('imports clipboard images when clicking the Inbox Paste button', async () => {
+    act(() => useApp.setState({ view: 'library', scope: { kind: 'inbox' } }));
+    const { client } = setup((c) => {
+      c.previewImport = async ({ paths }) => ({
+        candidates: paths.map((path) => ({ path, relativeFolder: null, sizeBytes: 512, format: 'PNG' })),
+        skipped: [],
+        duplicates: [],
+        requiredBytes: 512,
+        availableBytes: 5e9,
+      });
+    });
+    const imgBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    Object.assign(navigator, {
+      clipboard: {
+        read: vi.fn().mockResolvedValue([{ types: ['image/png'], getType: async () => imgBlob }]),
+      },
+    });
+    const batchSpy = vi.spyOn(client, 'importBatch');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paste image from clipboard' }));
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(batchSpy.mock.calls[0][0].paths[0]).toContain('Pasted image');
+  });
 });

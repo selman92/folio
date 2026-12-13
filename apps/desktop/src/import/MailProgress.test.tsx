@@ -19,6 +19,9 @@ const RUN: MailProgress = {
   messages: 340, total: 1200, earlier: 0, stopped: null, error: null,
 };
 
+/** Lets a fetch resolve and React Query tell its readers (on a timer). */
+const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
 /** The dock with a mock client whose events the test sends. */
 function setup() {
   const listeners = new Set<(e: FolioEvent) => void>();
@@ -50,7 +53,7 @@ const said = () => document.querySelector('p.sr-only[aria-live]:not([role])')!.t
 describe('Mail import indicator', () => {
   it('is not there when idle, then shows a run with its counts and a labelled bar', async () => {
     const { send } = setup();
-    await act(async () => {}); // the first getMailProgress (null)
+    await settle(); // the first getMailProgress (null)
     expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
     expect(bar()).toBeNull();
 
@@ -93,8 +96,10 @@ describe('Mail import indicator', () => {
   it('a finished run it never saw going is not shown, a failed one is', async () => {
     const client = createMockClient();
     client.getMailProgress = async () => ({ ...RUN, running: false, stopped: 'end' });
+    const fetched = vi.spyOn(client, 'getMailProgress');
     render(<ClientProvider client={client}><ImportHost /></ClientProvider>);
-    await act(async () => {});
+    await settle();
+    expect(fetched).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
     cleanup();
     client.getMailProgress = async () => ({ ...RUN, running: false, failed: 2, stopped: 'end' });

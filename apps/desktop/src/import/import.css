@@ -144,10 +144,9 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  white-space: normal;
 }
 .imp-mail-open > span { max-width: 100%; }
-.imp-mail-open:hover { background: var(--bg-hover, var(--bg-active)); }
 .imp-mail-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .btn.imp-mail-stop { height: 26px; padding: 0 9px; font-size: 0.75rem; flex: none; }
 @keyframes imp-pulse { 50% { opacity: .35; } }

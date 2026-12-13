@@ -94,7 +94,7 @@ export function MailRow({ progress: p, dismiss }: { progress: MailProgress; dism
         <span className={`imp-dot ${p.running ? 'is-working' : troubled(p) ? '' : 'is-done'}`} aria-hidden="true" />
         <button type="button" className="imp-mail-open grow" onClick={() => useApp.getState().openSettings('mail')}>
           <span className="imp-row-title trunc">{isStopping ? 'Stopping…' : title}</span>
-          <span className={`imp-row-sub${p.running ? ' trunc' : ''}`}>{detail}</span>
+          <span className="imp-row-sub">{detail}</span>
         </button>
         {p.running && p.past && (
           <Button className="imp-mail-stop" disabled={isStopping} onClick={stop} aria-label="Stop importing from mail">

@@ -1196,6 +1196,10 @@ fn past_mail_follows_the_options_and_stops_on_failures_like_a_check() {
     let r = past(&t, None, 10).unwrap();
     assert_eq!(r.stopped, PastMailStop::Interrupted);
     assert!(r.status.last_error.is_some());
+    // The indicator says the same, and why.
+    let p = t.mail.progress().unwrap();
+    assert_eq!((p.running, p.stopped), (false, Some(PastMailStop::Interrupted)));
+    assert_eq!(p.error, r.status.last_error);
     assert!(t.lib.read(|c| account(c, t.lib.id())).unwrap().unwrap().retry_at.is_some());
     // A refused password: needs reconnecting, like a check.
     t.imap.st().password = "revoked".into();
@@ -1334,4 +1338,26 @@ fn a_new_mail_check_shows_progress_only_when_it_imports() {
     let sent = lock(&seen).len();
     t.mail.check_now(&t.lib).unwrap();
     assert_eq!(lock(&seen).len(), sent);
+}
+
+#[test]
+fn stop_between_messages_ends_the_run_before_the_next_one() {
+    let t = setup();
+    t.imap.deliver("INBOX", old_mail(1, 3));
+    let mut plain = mail("m2@x.example", "billing@shop.example", "No attachment", vec![text_part()]);
+    plain.date = now_ms() / 1000 - 2 * DAY;
+    t.imap.deliver("INBOX", plain);
+    t.imap.deliver("INBOX", old_mail(3, 1));
+    connect(&t);
+    let go = t.imap.pause_at(2); // the plain message: nothing to download, so only the loop sees Stop
+    let r = std::thread::scope(|s| {
+        let run = s.spawn(|| past(&t, None, 100));
+        progress_when(&t, |p| p.imported == 1);
+        t.mail.stop_import();
+        go.send(()).unwrap();
+        run.join().unwrap().unwrap()
+    });
+    assert_eq!(tally(&r), (1, 0, 0, 2, 0, PastMailStop::Stopped));
+    assert_eq!(t.imap.count("UID FETCH 1 "), 0);
+    assert_eq!(tally(&past(&t, None, 100).unwrap()), (1, 0, 0, 1, 2, PastMailStop::End));
 }

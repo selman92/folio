@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import {
   isFolioError, mutationId, useCatalog, useClient, useDocument, useSettings, useSuggestion,
@@ -10,6 +11,8 @@ import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, forma
 import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions } from './names';
 import { NotesSection } from './NotesSection';
 import { Review } from './Review';
+import { clearSuggestJob, isSuggestActive, startSuggestion, useSuggestProgress } from './suggestProgress';
+import { SuggestSpinner, SuggestStatus, suggestButtonLabel } from './SuggestStatus';
 import { useUpdateDocument } from './useUpdateDocument';
 import './inspector.css';
 import { MailSourceLine } from '../settings/MailSection';
@@ -50,23 +53,27 @@ function InspectorHead({ doc, editable }: { doc: DocumentRecord; editable?: (tit
 
 function DocumentInspector({ doc }: { doc: DocumentRecord }) {
   const client = useClient();
+  const qc = useQueryClient();
   const catalog = useCatalog();
   const update = useUpdateDocument();
-  const aiOff = useSettings().data?.ai.provider === 'off';
-  const [suggesting, setSuggesting] = useState(false);
+  const ai = useSettings().data?.ai;
+  const aiOff = ai?.provider === 'off';
+  const suggestJob = useSuggestProgress((s) => s.jobs[doc.id]);
+  const suggesting = isSuggestActive(suggestJob);
   const save = (changes: DocumentChange[], message: string) => void update(doc, changes, message);
   const fail = (e: unknown) => useApp.getState().showToast(isFolioError(e) ? `Could not save: ${e.message}` : 'Could not save the change');
 
-  const requestAi = async () => {
-    setSuggesting(true);
-    try {
-      await client.requestSuggestion(doc.id);
-    } catch (e) {
-      fail(e);
-    } finally {
-      setSuggesting(false);
+  const prevDocRef = useRef<{ id: string; version: number } | null>(null);
+  useEffect(() => {
+    const prev = prevDocRef.current;
+    prevDocRef.current = { id: doc.id, version: doc.version };
+    if (prev && prev.id === doc.id && prev.version !== doc.version) {
+      const cur = useSuggestProgress.getState().jobs[doc.id];
+      if (cur && !isSuggestActive(cur)) clearSuggestJob(doc.id);
     }
-  };
+  }, [doc.id, doc.version]);
+
+  const requestAi = () => void startSuggestion(client, qc, doc.id);
 
   const folder = doc.folderId ? folderPath(catalog, doc.folderId) : null;
   const category = doc.categoryId ? catalog.categories.get(doc.categoryId) : undefined;
@@ -100,9 +107,19 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
               Suggestions are off. Settings → AI suggestions
             </button>
           ) : (
-            <Button icon="spark" disabled={suggesting} onClick={() => void requestAi()}>
-              {suggesting ? 'Analyzing…' : 'Suggest with AI'}
-            </Button>
+            <>
+              <Button
+                icon={suggesting ? undefined : 'spark'}
+                className={suggesting ? 'insp-ai-btn is-running' : 'insp-ai-btn'}
+                disabled={suggesting}
+                aria-busy={suggesting || undefined}
+                onClick={requestAi}
+              >
+                {suggesting && <SuggestSpinner />}
+                {suggestButtonLabel(suggestJob, 'Suggest with AI')}
+              </Button>
+              <SuggestStatus documentId={doc.id} job={suggestJob} ai={ai} />
+            </>
           )}
           <Button
             variant="accent"

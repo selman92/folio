@@ -141,3 +141,36 @@ fn request_suggestion_runs_through_the_job_queue() {
     suggest::request_suggestion(lib, &doc).unwrap();
     assert!(!jobs::run_next(lib).unwrap(), "same version: nothing to redo");
 }
+
+#[test]
+fn empty_text_emits_diagnostic_detail_and_allows_retry() {
+    use std::sync::{Arc, Mutex};
+
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    taxonomy(lib);
+    rules(lib);
+    let doc = seed_doc(lib, "Blank scan", &[""]);
+
+    let events: Arc<Mutex<Vec<DocumentStageEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    lib.set_event_sink(move |e| {
+        if let FolioEvent::DocumentStage(ev) = e {
+            sink.lock().unwrap().push(ev.clone());
+        }
+    });
+
+    suggest::request_suggestion(lib, &doc).unwrap();
+    assert!(jobs::run_next(lib).unwrap());
+    assert!(catalog::get_suggestion(lib, &doc).unwrap().is_none());
+
+    {
+        let evs = events.lock().unwrap();
+        let done = evs.iter().find(|e| e.stage == JobStage::Suggest && e.state == DocumentStageState::Done).unwrap();
+        assert!(done.detail.as_deref().is_some_and(|d| d.contains("No readable text")), "{:?}", done.detail);
+    }
+
+    // Because no pending suggestion exists, clicking Suggest again re-queues the job.
+    suggest::request_suggestion(lib, &doc).unwrap();
+    assert!(jobs::run_next(lib).unwrap(), "manual retry re-runs when no pending suggestion exists");
+}

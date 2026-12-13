@@ -89,6 +89,28 @@ pub fn enqueue(
     Ok(())
 }
 
+/// Re-queues a manual `Suggest` request even if an earlier job for the same revision and
+/// settings finished (`done`), boosting its priority above background queue items.
+pub(crate) fn requeue_suggest(tx: &Connection, revision_id: &str, engine_version: &str) -> Result<(), FolioError> {
+    let now = now_ms();
+    let priority = base_priority(&JobStage::Suggest, 0) + VISIBLE_BOOST;
+    let inserted = tx.execute(
+        "INSERT INTO job (library_id, stage, revision_id, ordinal, engine_version, batch_id, priority, created_at, updated_at)
+         SELECT library_id, ?2, id, 0, ?3, import_batch_id, ?4, ?5, ?5 FROM revision WHERE id = ?1
+         ON CONFLICT (revision_id, stage, ordinal, engine_version) DO UPDATE SET
+           state = 'queued', attempt = 0, not_before = 0, lease_expires_at = NULL,
+           error_class = NULL, error_message = NULL, priority = excluded.priority, updated_at = excluded.updated_at
+         WHERE job.state IN ('failed', 'cancelled', 'done')",
+        (revision_id, enum_to_sql(&JobStage::Suggest)?, engine_version, priority, now),
+    )?;
+    if inserted == 0 {
+        tx.query_row("SELECT 1 FROM revision WHERE id = ?1", [revision_id], |_| Ok(()))
+            .optional()?
+            .ok_or_else(|| FolioError::NotFound(format!("revision {revision_id}")))?;
+    }
+    Ok(())
+}
+
 /// Moves queued work for the page the user opened (and whole-revision work) ahead of
 /// everything else. Returns how many jobs moved.
 pub fn prioritize(lib: &Library, revision_id: &str, page: u32) -> Result<u32, FolioError> {
@@ -112,6 +134,7 @@ pub fn prioritize(lib: &Library, revision_id: &str, page: u32) -> Result<u32, Fo
 // ever cost the UI frames.
 pub fn run_next(lib: &Library) -> Result<bool, FolioError> {
     let mut claimed: Option<(i64, Option<String>, JobStage, Option<String>, Instant)> = None;
+    let mut stage_detail: Option<String> = None;
     let ran = run_next_with(lib, |lib, job| {
         let doc_id: Option<String> = job.revision_id.as_deref().and_then(|rev| {
             lib.read(|c| Ok(c.query_row("SELECT document_id FROM revision WHERE id = ?1", [rev], |r| r.get(0)).optional()?))
@@ -136,7 +159,8 @@ pub fn run_next(lib: &Library) -> Result<bool, FolioError> {
             }));
         }
         claimed = Some((job.id, job.revision_id.clone(), job.stage.clone(), doc_id, Instant::now()));
-        dispatch(lib, job)
+        stage_detail = dispatch(lib, job)?;
+        Ok(())
     })?;
     let Some((job_id, revision, stage, doc_id, started)) = claimed else { return Ok(ran) };
     let elapsed_ms = started.elapsed().as_millis() as u64;
@@ -188,7 +212,7 @@ pub fn run_next(lib: &Library) -> Result<bool, FolioError> {
     })?;
     if let Some(doc) = doc {
         if let Some((state, detail)) = match job_state.as_deref() {
-            Some("done") => Some((DocumentStageState::Done, extract_detail)),
+            Some("done") => Some((DocumentStageState::Done, stage_detail.or(extract_detail))),
             Some("failed") => Some((DocumentStageState::Failed, error_msg)),
             _ => None,
         } {
@@ -469,8 +493,8 @@ pub fn emit_progress(lib: &Library, progress: JobProgress, force: bool) {
     lib.emit(FolioEvent::JobProgress(progress));
 }
 
-/// Production handlers, one per stage.
-fn dispatch(lib: &Library, job: &Job) -> Result<(), FolioError> {
+/// Production handlers, one per stage. Returns optional user-facing stage detail on success.
+fn dispatch(lib: &Library, job: &Job) -> Result<Option<String>, FolioError> {
     let revision = job.revision_id.as_deref().ok_or_else(|| FolioError::Invalid("job without a revision".into()))?;
     match job.stage {
         // ponytail: extract_revision OCRs pages without usable text itself; dispatch OCR
@@ -481,22 +505,25 @@ fn dispatch(lib: &Library, job: &Job) -> Result<(), FolioError> {
             if settings::get(lib)?.ai.provider != AiProvider::Off {
                 lib.write(|tx| enqueue(tx, JobStage::Suggest, revision, 0, extract::ENGINE_VERSION))?;
             }
-            Ok(())
+            Ok(None)
         }
         // A locked or unreadable file gets no cover; extraction shows why as a document flag,
         // so this is not a failed job (which would also pin `NeedsPassword` after an unlock).
         JobStage::Thumbnail => match extract::render_page(lib, revision, 1, ScaleBucket::Thumb) {
-            Ok(_) | Err(FolioError::NeedsPassword(_) | FolioError::Unsupported(_)) => Ok(()),
+            Ok(_) | Err(FolioError::NeedsPassword(_) | FolioError::Unsupported(_)) => Ok(None),
             Err(e) => Err(e),
         },
-        JobStage::Index => lib.write(|tx| {
-            let doc: String = tx.query_row("SELECT document_id FROM revision WHERE id = ?1", [revision], |r| r.get(0))?;
-            search::index_metadata(tx, &[doc])
-        }),
+        JobStage::Index => {
+            lib.write(|tx| {
+                let doc: String = tx.query_row("SELECT document_id FROM revision WHERE id = ?1", [revision], |r| r.get(0))?;
+                search::index_metadata(tx, &[doc])
+            })?;
+            Ok(None)
+        }
         JobStage::Suggest => {
             let doc: String =
                 lib.read(|c| Ok(c.query_row("SELECT document_id FROM revision WHERE id = ?1", [revision], |r| r.get(0))?))?;
-            suggest::generate(lib, &doc)
+            suggest::generate_with_detail(lib, &doc)
         }
         JobStage::Import => Err(FolioError::Unsupported("no handler for import jobs".into())),
     }

@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
-import { ClientProvider, createMockClient, type DocumentClient } from '../client';
+import { ClientProvider, createMockClient, type DocumentClient, type FolioEvent, type Suggestion } from '../client';
 import { useReader } from '../reader/readerState';
 import { Inspector } from './Inspector';
+import { resetSuggestProgress } from './suggestProgress';
 
 const initial = useApp.getState();
 
@@ -11,6 +12,7 @@ afterEach(() => {
   cleanup();
   useApp.setState(initial, true);
   useReader.setState({ views: {}, evidence: null });
+  resetSuggestProgress();
 });
 
 function setup(id: string, patch?: (c: DocumentClient) => void) {
@@ -283,5 +285,226 @@ describe('Inspector edits', () => {
     const update = vi.spyOn(client, 'updateDocument');
     fireEvent.click(await screen.findByRole('button', { name: 'Mark as reviewed' }));
     await waitFor(() => expect(update.mock.calls[0]?.[0].changes).toEqual([{ op: 'setReviewState', reviewState: 'reviewed' }]));
+  });
+});
+
+describe('AI suggestion progress', () => {
+  function setupAsyncSuggest(
+    id: string,
+    opts: {
+      provider?: 'rules' | 'cli';
+      initialSuggestion?: Suggestion | null;
+      nextSuggestion?: Suggestion | null;
+    } = {},
+  ) {
+    let listener: ((e: FolioEvent) => void) | null = null;
+    let currentSuggestion: Suggestion | null = opts.initialSuggestion ?? null;
+    const client = setup(id, (c) => {
+      const origGetSettings = c.getSettings.bind(c);
+      c.getSettings = async () => {
+        const s = await origGetSettings();
+        return {
+          ...s,
+          ai: {
+            ...s.ai,
+            provider: opts.provider ?? 'cli',
+            cliPreset: 'claude',
+            disclosureAcceptedAt: 1,
+          },
+        };
+      };
+      c.getSuggestion = async (docId) => (docId === id ? currentSuggestion : null);
+      c.requestSuggestion = async () => {};
+      const origStatus = c.getLibraryStatus.bind(c);
+      c.getLibraryStatus = async () => ({ ...(await origStatus()), pendingJobs: 1 });
+      const origSub = c.subscribe.bind(c);
+      c.subscribe = (fn) => {
+        const off = origSub(fn);
+        listener = fn;
+        return off;
+      };
+    });
+    const emit = (e: FolioEvent) => {
+      act(() => {
+        listener?.(e);
+      });
+    };
+    const setNextSuggestion = (s: Suggestion | null) => {
+      currentSuggestion = s;
+    };
+    if (opts.nextSuggestion !== undefined) {
+      setNextSuggestion(opts.nextSuggestion);
+    }
+    return { client, emit, setNextSuggestion };
+  }
+
+  it('tracks queued, analyzing, and done states via DocumentStage events', async () => {
+    const mock = createMockClient();
+    const realSuggestion = await mock.getSuggestion('d_img4821');
+    const { emit, setNextSuggestion } = setupAsyncSuggest('d_img4821', { provider: 'cli', initialSuggestion: null });
+
+    const btn = await screen.findByRole('button', { name: 'Suggest with AI' });
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      const busyBtn = screen.getByRole<HTMLButtonElement>('button', { name: /Queued/ });
+      expect(busyBtn.disabled).toBe(true);
+      expect(busyBtn.getAttribute('aria-busy')).toBe('true');
+      expect(screen.getByText('Queued for Claude Code…')).toBeTruthy();
+    });
+
+    emit({ type: 'documentStage', documentId: 'd_img4821', stage: 'suggest', state: 'started', remainingJobs: 1 });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Analyzing/ })).toBeTruthy();
+      expect(screen.getByText('Analyzing with Claude Code…')).toBeTruthy();
+    });
+
+    setNextSuggestion(realSuggestion);
+    emit({ type: 'documentStage', documentId: 'd_img4821', stage: 'suggest', state: 'done', remainingJobs: 0 });
+    await screen.findByText('Suggested filing');
+  });
+
+  it('re-enables Suggest with AI and shows a notice when done produces no new suggestions', async () => {
+    const { emit } = setupAsyncSuggest('d_img4821', { provider: 'cli', initialSuggestion: null });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest with AI' }));
+    await waitFor(() => expect(screen.getByText('Queued for Claude Code…')).toBeTruthy());
+
+    emit({ type: 'documentStage', documentId: 'd_img4821', stage: 'suggest', state: 'done', remainingJobs: 0 });
+    await waitFor(() => {
+      const btn = screen.getByRole<HTMLButtonElement>('button', { name: 'Suggest with AI' });
+      expect(btn.disabled).toBe(false);
+      expect(screen.getByText('No new filing suggestions for this document.')).toBeTruthy();
+    });
+  });
+
+  it('shows failure detail and re-enables Suggest with AI when the job fails', async () => {
+    const { emit } = setupAsyncSuggest('d_img4821', { provider: 'cli', initialSuggestion: null });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest with AI' }));
+    await waitFor(() => expect(screen.getByText('Queued for Claude Code…')).toBeTruthy());
+
+    emit({
+      type: 'documentStage',
+      documentId: 'd_img4821',
+      stage: 'suggest',
+      state: 'failed',
+      detail: 'CLI timed out',
+      remainingJobs: 0,
+    });
+    await waitFor(() => {
+      const btn = screen.getByRole<HTMLButtonElement>('button', { name: 'Suggest with AI' });
+      expect(btn.disabled).toBe(false);
+      expect(screen.getByText('CLI timed out')).toBeTruthy();
+    });
+  });
+
+  it('persists progress per document across selection switches', async () => {
+    const { emit } = setupAsyncSuggest('d_img4821', { provider: 'cli', initialSuggestion: null });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest with AI' }));
+    emit({ type: 'documentStage', documentId: 'd_img4821', stage: 'suggest', state: 'started', remainingJobs: 1 });
+    await waitFor(() => expect(screen.getByText('Analyzing with Claude Code…')).toBeTruthy());
+
+    act(() => useApp.setState({ selectedId: 'd_lease' }));
+    await waitFor(() => expect(screen.queryByText('Analyzing with Claude Code…')).toBeNull());
+
+    act(() => useApp.setState({ selectedId: 'd_img4821' }));
+    await waitFor(() => {
+      expect(screen.getByText('Analyzing with Claude Code…')).toBeTruthy();
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: /Analyzing/ }).disabled).toBe(true);
+    });
+  });
+
+  it('tracks Re-analyze with AI in Review until the upgraded suggestion arrives', async () => {
+    const mock = createMockClient();
+    const rulesSuggestion = await mock.getSuggestion('d_img4821');
+    if (!rulesSuggestion) throw new Error('expected mock suggestion');
+    const aiSuggestion: Suggestion = {
+      ...rulesSuggestion,
+      id: 's_ai_upgraded',
+      provider: 'cli:claude',
+    };
+    const { emit, setNextSuggestion } = setupAsyncSuggest('d_img4821', {
+      provider: 'cli',
+      initialSuggestion: { ...rulesSuggestion, provider: 'rules' },
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-analyze with AI' }));
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: /Queued/ }).disabled).toBe(true);
+      expect(screen.getByText('Queued for Claude Code…')).toBeTruthy();
+    });
+
+    emit({ type: 'documentStage', documentId: 'd_img4821', stage: 'suggest', state: 'started', remainingJobs: 1 });
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: /Analyzing with AI/ }).disabled).toBe(true);
+      expect(screen.getByText('Analyzing with Claude Code…')).toBeTruthy();
+    });
+
+    setNextSuggestion(aiSuggestion);
+    emit({ type: 'documentStage', documentId: 'd_img4821', stage: 'suggest', state: 'done', remainingJobs: 0 });
+    await waitFor(() => {
+      expect(screen.getByText('Claude Code')).toBeTruthy();
+      expect(screen.queryByText('Analyzing with Claude Code…')).toBeNull();
+    });
+  });
+
+  it('shows backend diagnostic reason, opens AI settings, and supports dismissing', async () => {
+    const { emit } = setupAsyncSuggest('d_img4821', { provider: 'cli', initialSuggestion: null });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest with AI' }));
+    await waitFor(() => expect(screen.getByText('Queued for Claude Code…')).toBeTruthy());
+
+    emit({
+      type: 'documentStage',
+      documentId: 'd_img4821',
+      stage: 'suggest',
+      state: 'done',
+      detail: 'Claude Code command changed since you enabled it. Confirm it again in Settings → AI suggestions.',
+      remainingJobs: 0,
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Claude Code command changed since you enabled it. Confirm it again in Settings → AI suggestions.'),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open AI settings →' }));
+    expect(useApp.getState().settings).toBe('ai');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss status' }));
+    expect(
+      screen.queryByText('Claude Code command changed since you enabled it. Confirm it again in Settings → AI suggestions.'),
+    ).toBeNull();
+  });
+
+  it('preserves fallback warning banner in Review when CLI fails and falls back to rules', async () => {
+    const mock = createMockClient();
+    const realSuggestion = await mock.getSuggestion('d_img4821');
+    if (!realSuggestion) throw new Error('expected mock suggestion');
+    const rulesFallback: Suggestion = {
+      ...realSuggestion,
+      id: 's_rules_fallback',
+      provider: 'rules',
+    };
+    const { emit, setNextSuggestion } = setupAsyncSuggest('d_img4821', { provider: 'cli', initialSuggestion: null });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest with AI' }));
+    await waitFor(() => expect(screen.getByText('Queued for Claude Code…')).toBeTruthy());
+
+    setNextSuggestion(rulesFallback);
+    emit({
+      type: 'documentStage',
+      documentId: 'd_img4821',
+      stage: 'suggest',
+      state: 'done',
+      detail: 'Claude Code failed (timed out) — fell back to basic rules.',
+      remainingJobs: 0,
+    });
+
+    await screen.findByText('Suggested filing');
+    expect(screen.getByText('Claude Code failed (timed out) — fell back to basic rules.')).toBeTruthy();
   });
 });

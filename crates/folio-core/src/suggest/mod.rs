@@ -74,6 +74,9 @@ const MAX_TITLE_CHARS: usize = 80;
 const MAX_TITLE_WORDS: usize = 9;
 
 /// `requestSuggestion`: queues a `Suggest` job for the document's current revision.
+/// If no matching pending suggestion exists yet (e.g. a prior run abstained, failed, or fell
+/// back to rules while a CLI agent is enabled), an existing completed/failed job is re-queued
+/// with elevated priority so manual retries run immediately.
 pub fn request_suggestion(lib: &Library, document_id: &str) -> Result<(), FolioError> {
     let doc = catalog::get_document(lib, document_id)?;
     if doc.trashed_at.is_some() {
@@ -81,8 +84,28 @@ pub fn request_suggestion(lib: &Library, document_id: &str) -> Result<(), FolioE
     }
     let ai = settings::get(lib)?.ai;
     let tag = settings_tag(&ai);
+    let engine = format!("suggest-v{}-{tag}", doc.version);
     // Keyed by document version and active AI settings so edits or language/provider changes run again.
-    lib.write(|tx| jobs::enqueue(tx, JobStage::Suggest, &doc.revision_id, 0, &format!("suggest-v{}-{tag}", doc.version)))
+    lib.write(|tx| {
+        let has_matching_pending: bool = match ai.provider {
+            AiProvider::Cli => tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM suggestion WHERE document_id = ?1 AND state = 'pending' AND provider LIKE 'cli:%')",
+                [document_id],
+                |r| r.get(0),
+            )?,
+            AiProvider::Rules => tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM suggestion WHERE document_id = ?1 AND state = 'pending')",
+                [document_id],
+                |r| r.get(0),
+            )?,
+            AiProvider::Off => false,
+        };
+        if has_matching_pending {
+            jobs::enqueue(tx, JobStage::Suggest, &doc.revision_id, 0, &engine)
+        } else {
+            jobs::requeue_suggest(tx, &doc.revision_id, &engine)
+        }
+    })
 }
 
 fn settings_tag(ai: &AiSettings) -> String {
@@ -90,47 +113,153 @@ fn settings_tag(ai: &AiSettings) -> String {
     Sha256::digest(raw.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
+fn preset_label(ai: &AiSettings) -> String {
+    match ai.cli_preset {
+        CliPreset::Claude => "Claude Code".into(),
+        CliPreset::Codex => "Codex".into(),
+        CliPreset::Custom => ai
+            .cli_command
+            .split_whitespace()
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("AI agent")
+            .to_owned(),
+    }
+}
+
+fn hash_input(config: &str, version: u32, payload: &str) -> String {
+    Sha256::digest(format!("{config}\n{version}\n{payload}"))
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn seen_hash(lib: &Library, document_id: &str, hash: &str) -> Result<bool, FolioError> {
+    lib.read(|c| {
+        Ok(c.query_row(
+            "SELECT 1 FROM suggestion WHERE document_id = ?1 AND input_hash = ?2",
+            (document_id, hash),
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+    })
+}
+
+fn summarize_cli_error(err: &str) -> String {
+    let collapsed: String = err.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = collapsed.chars().take(140).collect();
+    if collapsed.chars().count() > 140 {
+        out.push('…');
+    }
+    out
+}
+
 /// Job handler for `JobStage::Suggest` (dispatched by `jobs`): computes and stores a pending
 /// suggestion for the document, honouring the AI settings and exclusions.
 pub fn generate(lib: &Library, document_id: &str) -> Result<(), FolioError> {
+    generate_with_detail(lib, document_id).map(|_| ())
+}
+
+/// Same as `generate`, returning an optional user-facing diagnostic detail for `DocumentStageEvent`.
+pub(crate) fn generate_with_detail(lib: &Library, document_id: &str) -> Result<Option<String>, FolioError> {
     let ai = settings::get(lib)?.ai;
     if ai.provider == AiProvider::Off {
-        return Ok(());
+        return Ok(Some("AI suggestions are turned off. Enable them in Settings → AI suggestions.".into()));
     }
-    let Some(ctx) = load(lib, document_id, &ai)? else { return Ok(()) };
-    let payload = payload(&ctx, &ai);
-    // Never spawned unless enabled, disclosed and not excluded (`cli_allowed`), and the user
-    // confirmed exactly this program and these arguments (`enable_cli_provider`).
-    let consent = settings::cli_consent(lib)?;
-    let call = if cli_allowed(&ai, &ctx) { cli::call(&ai) } else { None }.filter(|c| {
-        consent.as_deref() == Some(settings::consent_hash(&ai.cli_preset, &ai.cli_command, &c.argv).as_str())
-    });
-    let config = call.as_ref().map_or_else(|| "rules".to_owned(), |c| c.config.clone());
-    let hash: String =
-        Sha256::digest(format!("{config}\n{}\n{payload}", ctx.doc.version)).iter().map(|b| format!("{b:02x}")).collect();
-    let seen = lib.read(|c| {
-        Ok(c.query_row("SELECT 1 FROM suggestion WHERE document_id = ?1 AND input_hash = ?2", (document_id, &hash), |_| Ok(()))
-            .optional()?
-            .is_some())
-    })?;
-    if seen {
-        return Ok(()); // same input already proposed (pending, decided or superseded)
+    let Some(ctx) = load(lib, document_id, &ai)? else { return Ok(None) };
+    if ctx.blocks.is_empty() {
+        let extracting: bool = lib.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM job WHERE revision_id = ?1 AND stage IN ('extract', 'ocr') AND state IN ('queued', 'running'))",
+                [&ctx.doc.revision_id],
+                |r| r.get(0),
+            )?)
+        })?;
+        return if extracting {
+            Ok(Some("Text is still being extracted — try again in a moment.".into()))
+        } else {
+            Ok(Some("No readable text found on this document yet.".into()))
+        };
     }
 
-    let from_cli = call.map(|c| {
-        let out = cli::run(&c.argv, c.env, payload.as_bytes(), cli::timeout(), cli::MAX_OUTPUT)
+    let payload = payload(&ctx, &ai);
+    let rules_hash = hash_input("rules", ctx.doc.version, &payload);
+
+    let mut cli_skip_reason: Option<String> = None;
+    let mut call = None;
+    if ai.provider == AiProvider::Cli {
+        if ctx.local_only {
+            cli_skip_reason = Some("Kept local — folder or category is excluded from AI. Used basic rules.".into());
+        } else if ai.disclosure_accepted_at.is_none() {
+            cli_skip_reason = Some(format!(
+                "{} is not confirmed yet. Enable it in Settings → AI suggestions.",
+                preset_label(&ai)
+            ));
+        } else {
+            match cli::call(&ai) {
+                None => {
+                    cli_skip_reason = Some(format!(
+                        "{} was not found on this computer. Check Settings → AI suggestions.",
+                        preset_label(&ai)
+                    ));
+                }
+                Some(c) => {
+                    let consent = settings::cli_consent(lib)?;
+                    if consent.as_deref() != Some(settings::consent_hash(&ai.cli_preset, &ai.cli_command, &c.argv).as_str()) {
+                        cli_skip_reason = Some(format!(
+                            "{} command changed since you enabled it. Confirm it again in Settings → AI suggestions.",
+                            preset_label(&ai)
+                        ));
+                    } else {
+                        call = Some(c);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(c) = call {
+        let cli_hash = hash_input(&c.config, ctx.doc.version, &payload);
+        if seen_hash(lib, document_id, &cli_hash)? {
+            return Ok(Some("Already analyzed for the current document — no new suggestions.".into()));
+        }
+        let cli_res = cli::run(&c.argv, c.env, payload.as_bytes(), cli::timeout(), cli::MAX_OUTPUT)
             .and_then(|out| cli::parse(&out))
             .and_then(|p| validate(p, &ctx));
-        (c.provider, out)
-    });
-    let (provider, proposal) = match from_cli {
-        Some((provider, Ok(p))) => (provider, p),
-        // ponytail: the CLI failure reason is dropped; record it for the UI once there is a
-        // place in the contract to show it.
-        // Unavailable, timed out or invalid: fall back to the local rules (stays on device).
-        Some((_, Err(_))) | None => ("rules".to_owned(), validate(rules::propose(lib, &ctx, &ai.title_language)?, &ctx).unwrap_or_default()),
-    };
-    store(lib, &ctx, &ai, &provider, &hash, proposal)
+        return match cli_res {
+            Ok(proposal) => match store(lib, &ctx, &ai, &c.provider, &cli_hash, proposal)? {
+                StoreOutcome::Stored | StoreOutcome::VersionChanged => Ok(None),
+                StoreOutcome::Empty => Ok(Some("AI reviewed this document and found no changes to suggest.".into())),
+                StoreOutcome::AlreadyDecided => Ok(Some("AI suggested changes you already applied or skipped.".into())),
+            },
+            Err(err) => {
+                // Store fallback under `rules_hash` (not `cli_hash`) so retrying the CLI is never blocked.
+                let proposal = validate(rules::propose(lib, &ctx, &ai.title_language)?, &ctx).unwrap_or_default();
+                let fallback = store(lib, &ctx, &ai, "rules", &rules_hash, proposal)?;
+                let label = preset_label(&ai);
+                let short = summarize_cli_error(&err);
+                Ok(Some(match fallback {
+                    StoreOutcome::Stored => format!("{label} failed ({short}) — fell back to basic rules."),
+                    _ => format!("{label} failed ({short}) and basic rules found nothing to suggest."),
+                }))
+            }
+        };
+    }
+
+    if seen_hash(lib, document_id, &rules_hash)? {
+        return Ok(cli_skip_reason.or_else(|| Some("Already analyzed — no new filing suggestions.".into())));
+    }
+    let proposal = validate(rules::propose(lib, &ctx, &ai.title_language)?, &ctx).unwrap_or_default();
+    let outcome = store(lib, &ctx, &ai, "rules", &rules_hash, proposal)?;
+    if cli_skip_reason.is_some() {
+        return Ok(cli_skip_reason);
+    }
+    Ok(match outcome {
+        StoreOutcome::Stored | StoreOutcome::VersionChanged => None,
+        StoreOutcome::Empty => Some("No new filing suggestions for this document.".into()),
+        StoreOutcome::AlreadyDecided => Some("Suggested changes were already applied or skipped.".into()),
+    })
 }
 
 /// What the host's confirmation dialog shows before the CLI provider is enabled.
@@ -354,10 +483,6 @@ fn prefix(text: &str, max: usize) -> &str {
         Some(nl) if nl >= end / 2 => &text[..nl],
         _ => &text[..end],
     }
-}
-
-fn cli_allowed(ai: &AiSettings, ctx: &Ctx) -> bool {
-    ai.provider == AiProvider::Cli && ai.disclosure_accepted_at.is_some() && !ctx.local_only
 }
 
 const INSTRUCTIONS: &str = "You suggest filing metadata for one document in a private document library.
@@ -679,7 +804,14 @@ fn path_like(s: &str) -> bool {
 // Storage
 // ---------------------------------------------------------------------------
 
-fn store(lib: &Library, ctx: &Ctx, ai: &AiSettings, provider: &str, hash: &str, p: Proposal) -> Result<(), FolioError> {
+enum StoreOutcome {
+    Stored,
+    Empty,
+    AlreadyDecided,
+    VersionChanged,
+}
+
+fn store(lib: &Library, ctx: &Ctx, ai: &AiSettings, provider: &str, hash: &str, p: Proposal) -> Result<StoreOutcome, FolioError> {
     let doc = &ctx.doc;
     let sensitive = |key: &FieldKey, id: &Option<String>| {
         ctx.local_only
@@ -731,7 +863,7 @@ fn store(lib: &Library, ctx: &Ctx, ai: &AiSettings, provider: &str, hash: &str, 
     lib.write(|tx| {
         let version: u32 = tx.query_row("SELECT version FROM document WHERE id = ?1", [&doc.id], |r| r.get(0))?;
         if version != doc.version {
-            return Ok(()); // edited while the provider ran; the next run sees the new version
+            return Ok(StoreOutcome::VersionChanged); // edited while the provider ran; the next run sees the new version
         }
         // Any earlier pending proposal was computed from other input: superseded.
         tx.execute(
@@ -739,7 +871,7 @@ fn store(lib: &Library, ctx: &Ctx, ai: &AiSettings, provider: &str, hash: &str, 
             (&doc.id, hash),
         )?;
         if fields.is_empty() {
-            return Ok(());
+            return Ok(StoreOutcome::Empty);
         }
         let decided: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM suggestion WHERE document_id = ?1 AND fields_json = ?2
@@ -748,15 +880,15 @@ fn store(lib: &Library, ctx: &Ctx, ai: &AiSettings, provider: &str, hash: &str, 
             |r| r.get(0),
         )?;
         if decided {
-            return Ok(()); // the same proposal was already decided: it does not come back
+            return Ok(StoreOutcome::AlreadyDecided); // the same proposal was already decided: it does not come back
         }
-        tx.execute(
+        let inserted = tx.execute(
             "INSERT OR IGNORE INTO suggestion
                (id, library_id, document_id, source_version, provider, input_hash, fields_json, evidence_json, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             (new_id("s"), lib.id(), &doc.id, doc.version, provider, hash, &fields_json, &evidence_json, now_ms()),
         )?;
-        Ok(())
+        Ok(if inserted > 0 { StoreOutcome::Stored } else { StoreOutcome::AlreadyDecided })
     })
 }
 

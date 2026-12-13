@@ -486,3 +486,46 @@ fn ai_can_propose_new_category_folder_and_tags_created_only_on_accept() {
     let _ = std::fs::remove_file(&record);
     let _ = std::fs::remove_file(stdin_file(&record));
 }
+
+#[test]
+fn cli_failure_fallback_emits_detail_and_allows_retry() {
+    use std::sync::{Arc, Mutex};
+
+    suggest::CLI_TIMEOUT_MS.store(TIMEOUT_MS, Ordering::Relaxed);
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    taxonomy(lib);
+    let record = record_path();
+    fake_cli(lib, &record, "exit1");
+    let doc = seed_doc(lib, "IMG_4821", &[RECEIPT]);
+
+    let events: Arc<Mutex<Vec<DocumentStageEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    lib.set_event_sink(move |e| {
+        if let FolioEvent::DocumentStage(ev) = e {
+            sink.lock().unwrap().push(ev.clone());
+        }
+    });
+
+    suggest::request_suggestion(lib, &doc).unwrap();
+    assert!(folio_core::jobs::run_next(lib).unwrap());
+    assert_eq!(rows(lib, &doc).len(), 1);
+    assert_eq!(rows(lib, &doc)[0].0, "rules", "falls back to rules on exit1");
+
+    {
+        let evs = events.lock().unwrap();
+        let done = evs.iter().find(|e| e.stage == JobStage::Suggest && e.state == DocumentStageState::Done).unwrap();
+        let detail = done.detail.as_deref().unwrap_or("");
+        assert!(detail.contains("failed") && detail.contains("fell back to basic rules"), "{detail}");
+    }
+
+    // Re-enabling a working command and retrying upgrades the rules fallback without being blocked
+    // by the prior job or poisoned by a CLI hash.
+    fake_cli(lib, &record, "valid");
+    suggest::request_suggestion(lib, &doc).unwrap();
+    assert!(folio_core::jobs::run_next(lib).unwrap());
+    assert_eq!(pending(lib, &doc).provider, "cli:custom");
+
+    let _ = std::fs::remove_file(&record);
+    let _ = std::fs::remove_file(stdin_file(&record));
+}

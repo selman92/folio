@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { handleDocumentsChanged, handleDocumentStageEvent } from '../import/quickImport';
+import { handleSuggestLibraryStatus, handleSuggestStageEvent } from '../inspector/suggestProgress';
 import type { DocumentClient } from './DocumentClient';
 import { queryKeys } from './queries';
 import { createTauriClient, isTauri } from './tauriClient';
@@ -77,6 +78,7 @@ function EventBridge({ client }: { client: DocumentClient }) {
           break;
         case 'documentStage':
           handleDocumentStageEvent(e);
+          handleSuggestStageEvent(e, client, qc);
           break;
         case 'jobProgress':
           qc.setQueryData(queryKeys.jobProgress, e);
@@ -87,6 +89,7 @@ function EventBridge({ client }: { client: DocumentClient }) {
           qc.setQueryData(queryKeys.mailProgress, e);
           break;
         case 'libraryStatus':
+          handleSuggestLibraryStatus(e, client, qc);
           sidebar();
           break;
       }

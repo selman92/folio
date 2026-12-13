@@ -20,6 +20,7 @@ use crate::db::new_id;
 pub static CLI_TIMEOUT_MS: AtomicU64 = AtomicU64::new(90_000);
 /// Larger stdout is rejected unread.
 pub(super) const MAX_OUTPUT: usize = 64 * 1024;
+const MAX_STDERR: usize = 4096;
 const MAX_ITEMS: usize = 50;
 
 pub(super) fn timeout() -> Duration {
@@ -209,7 +210,7 @@ fn run_in(
     max_out: usize,
 ) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new(program);
-    cmd.args(args).current_dir(dir).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.args(args).current_dir(dir).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for k in BASE_ENV.iter().chain(env) {
         if let Some(v) = std::env::var_os(k) {
             cmd.env(k, v);
@@ -232,11 +233,28 @@ fn run_in(
         let r = stdout.take(max_out as u64 + 1).read_to_end(&mut buf);
         let _ = tx.send(r.map(|_| buf));
     });
+    let stderr = child.stderr.take();
+    let (err_tx, err_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(s) = stderr {
+            let _ = s.take(MAX_STDERR as u64).read_to_end(&mut buf);
+        }
+        let _ = err_tx.send(buf);
+    });
 
     let result = match rx.recv_timeout(timeout) {
         Ok(Ok(buf)) if buf.len() > max_out => Err(format!("output larger than {max_out} bytes")),
         Ok(Ok(buf)) => wait_until(&mut child, deadline).and_then(|status| {
-            if status.success() { Ok(buf) } else { Err(format!("exited with {status}")) }
+            if status.success() {
+                Ok(buf)
+            } else {
+                let err_bytes = err_rx.recv_timeout(Duration::from_millis(100)).unwrap_or_default();
+                match stderr_snippet(&err_bytes) {
+                    Some(snippet) => Err(format!("exited with {status}: {snippet}")),
+                    None => Err(format!("exited with {status}")),
+                }
+            }
         }),
         Ok(Err(e)) => Err(format!("reading output: {e}")),
         Err(_) => Err("timed out".into()),
@@ -246,6 +264,42 @@ fn run_in(
     }
     let _ = child.wait();
     result
+}
+
+/// Extracts a concise single-line snippet from bounded stderr output, stripping ANSI CSI escapes.
+fn stderr_snippet(bytes: &[u8]) -> Option<String> {
+    let raw = String::from_utf8_lossy(bytes);
+    let cleaned = strip_ansi(&raw);
+    for line in cleaned.lines() {
+        let collapsed: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if collapsed.is_empty() {
+            continue;
+        }
+        let mut out: String = collapsed.chars().take(140).collect();
+        if collapsed.chars().count() > 140 {
+            out.push('…');
+        }
+        return Some(out);
+    }
+    None
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('\u{0040}'..='\u{007E}').contains(&next) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn wait_until(child: &mut Child, deadline: Instant) -> Result<ExitStatus, String> {

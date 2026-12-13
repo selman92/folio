@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { renderReceiptPngBase64 } from '../import/receiptArt';
 import { handleDocumentsChanged, handleDocumentStageEvent } from '../import/quickImport';
 import { handleSuggestLibraryStatus, handleSuggestStageEvent } from '../inspector/suggestProgress';
 import type { DocumentClient } from './DocumentClient';
+import type { PendingReceiptRender } from './generated';
 import { queryKeys } from './queries';
 import { createTauriClient, isTauri } from './tauriClient';
 
@@ -67,6 +69,30 @@ function EventBridge({ client }: { client: DocumentClient }) {
     // ponytail: refetch everything active; narrow by key if it ever costs frames.
     const all = throttle(() => void qc.invalidateQueries(), 500);
     const sidebar = throttle(() => void qc.invalidateQueries({ queryKey: queryKeys.sidebar }), 500);
+    let disposed = false;
+    const rendering = new Set<string>();
+    const renderReceipt = async (item: PendingReceiptRender) => {
+      if (disposed || rendering.has(item.documentId)) return;
+      rendering.add(item.documentId);
+      try {
+        const renderedPngBase64 = await renderReceiptPngBase64(item.receipt);
+        if (!disposed) {
+          await client.finalizeReceiptRender({ documentId: item.documentId, renderedPngBase64 });
+        }
+      } catch {
+        // Leave pending so a subsequent launch or manual action can retry.
+      } finally {
+        rendering.delete(item.documentId);
+      }
+    };
+
+    void client.listPendingReceiptRenders?.().then(
+      (items) => {
+        for (const item of items) void renderReceipt(item);
+      },
+      () => {},
+    );
+
     const off = client.subscribe((e) => {
       switch (e.type) {
         case 'documentsChanged':
@@ -92,9 +118,13 @@ function EventBridge({ client }: { client: DocumentClient }) {
           handleSuggestLibraryStatus(e, client, qc);
           sidebar();
           break;
+        case 'receiptNeedsRender':
+          void renderReceipt(e);
+          break;
       }
     });
     return () => {
+      disposed = true;
       off();
       all.cancel();
       sidebar.cancel();

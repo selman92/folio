@@ -3,9 +3,10 @@ import type { DocumentStageEvent } from "./DocumentStageEvent";
 import type { JobProgress } from "./JobProgress";
 import type { LibraryStatus } from "./LibraryStatus";
 import type { MailProgress } from "./MailProgress";
+import type { PendingReceiptRender } from "./PendingReceiptRender";
 import type { ReceiptProgress } from "./ReceiptProgress";
 
 /**
  * Pushed from core to UI. `seq` comes from the change log; a gap means "refetch".
  */
-export type FolioEvent = { "type": "documentsChanged", seq: number, documentIds: Array<string>, } | { "type": "catalogChanged", seq: number, } | { "type": "jobProgress" } & JobProgress | { "type": "documentStage" } & DocumentStageEvent | { "type": "libraryStatus" } & LibraryStatus | { "type": "receiptProgress" } & ReceiptProgress | { "type": "mailProgress" } & MailProgress;
+export type FolioEvent = { "type": "documentsChanged", seq: number, documentIds: Array<string>, } | { "type": "catalogChanged", seq: number, } | { "type": "jobProgress" } & JobProgress | { "type": "documentStage" } & DocumentStageEvent | { "type": "libraryStatus" } & LibraryStatus | { "type": "receiptProgress" } & ReceiptProgress | { "type": "mailProgress" } & MailProgress | { "type": "receiptNeedsRender" } & PendingReceiptRender;

@@ -53,6 +53,8 @@ pub struct Host {
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The Gmail intake; its token lives in the OS credential store.
     mail: folio_core::mail::Mail,
+    /// The Telegram bot intake; its token lives in the OS credential store.
+    telegram: folio_core::telegram::Telegram,
     /// The phone capture listener, only while its dialog is open.
     capture: Mutex<Option<capture::Session>>,
 }
@@ -87,6 +89,7 @@ impl Host {
             stop: AtomicBool::new(false),
             threads: Mutex::default(),
             mail: folio_core::mail::Mail::new(Default::default(), folio_core::mail::CREDENTIAL_SERVICE),
+            telegram: folio_core::telegram::Telegram::new(Default::default(), folio_core::telegram::CREDENTIAL_SERVICE),
             capture: Mutex::default(),
         })
     }
@@ -383,6 +386,8 @@ impl Host {
         threads.push(spawn("folio-watch", move || host.watch_loop()));
         let host = Arc::clone(self);
         threads.push(spawn("folio-mail", move || host.mail_loop()));
+        let host = Arc::clone(self);
+        threads.push(spawn("folio-telegram", move || host.telegram_loop()));
         // Off the startup path: an unplugged network destination can take a while to fail.
         let host = Arc::clone(self);
         threads.push(spawn("folio-partials", move || {
@@ -642,6 +647,54 @@ impl Host {
                     Err(_) => eprintln!("folio: mail: panicked"),
                 }
                 next = Instant::now() + MAIL_TICK;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Telegram intake
+// ---------------------------------------------------------------------------------------
+
+use folio_core::contract::{ConnectTelegramRequest, TelegramOptions, TelegramStatus};
+use folio_core::telegram;
+
+const TELEGRAM_TICK: Duration = Duration::from_secs(5);
+
+impl Host {
+    pub fn telegram_status(&self) -> R<TelegramStatus> {
+        telegram::status(&self.lib())
+    }
+
+    pub fn connect_telegram(&self, req: ConnectTelegramRequest) -> R<TelegramStatus> {
+        self.telegram.connect(&self.lib(), req)
+    }
+
+    pub fn disconnect_telegram(&self) -> R<TelegramStatus> {
+        self.telegram.disconnect(&self.lib())
+    }
+
+    pub fn set_telegram_options(&self, options: TelegramOptions) -> R<TelegramStatus> {
+        telegram::set_options(&self.lib(), options)
+    }
+
+    pub fn check_telegram_now(&self) -> R<TelegramStatus> {
+        self.telegram.check_now(&self.lib())
+    }
+
+    fn telegram_loop(&self) {
+        let mut next = Instant::now() + Duration::from_secs(5);
+        while !self.stop.load(Ordering::SeqCst) {
+            if Instant::now() >= next {
+                let lib = self.lib();
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.telegram.check_if_due(&lib)));
+                match ran {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => eprintln!("folio: telegram: {}", e.class()),
+                    Err(_) => eprintln!("folio: telegram: panicked"),
+                }
+                next = Instant::now() + TELEGRAM_TICK;
             }
             std::thread::sleep(Duration::from_millis(250));
         }
@@ -927,5 +980,29 @@ mod tests {
         h.stop_mail_import();
         assert!(h.mail_progress().is_none());
         assert_eq!(h.disconnect_mail().unwrap().state, MailState::Off);
+    }
+
+    #[test]
+    fn telegram_is_off_until_connected_and_options_turn_nothing_on() {
+        use folio_core::contract::{TelegramReceiptMode, TelegramState};
+        let (h, _tmp) = host();
+        assert_eq!(h.telegram_status().unwrap().state, TelegramState::Off);
+        assert_eq!(h.check_telegram_now().unwrap().state, TelegramState::Off);
+        let s = h
+            .set_telegram_options(TelegramOptions {
+                receipt_mode: TelegramReceiptMode::Always,
+                reply_confirmations: false,
+                translate_receipts_to: "en".into(),
+            })
+            .unwrap();
+        assert_eq!(s.state, TelegramState::Off);
+        assert_eq!(s.options.receipt_mode, TelegramReceiptMode::Always);
+        assert!(!s.options.reply_confirmations);
+        assert_eq!(s.options.translate_receipts_to, "en");
+        assert_eq!(
+            h.connect_telegram(ConnectTelegramRequest { bot_token: "bad".into() }).unwrap_err().class(),
+            "invalid"
+        );
+        assert_eq!(h.disconnect_telegram().unwrap().state, TelegramState::Off);
     }
 }

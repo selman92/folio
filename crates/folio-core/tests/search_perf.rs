@@ -428,6 +428,7 @@ fn bulk_import(lib: &Library, qs: &[String], failures: &mut Vec<String>) {
             FolioEvent::JobProgress(_) => "jobProgress",
             FolioEvent::LibraryStatus(_) => "libraryStatus",
             FolioEvent::ReceiptProgress(_) => "receiptProgress",
+            FolioEvent::ReceiptNeedsRender(_) => "receiptNeedsRender",
             FolioEvent::DocumentStage(_) => "documentStage",
             FolioEvent::MailProgress(_) => "mailProgress",
         };

@@ -61,7 +61,22 @@ import type {
   UpdateOutcome,
   WatchFolderStatus,
 } from './generated';
-import type { ConnectMailRequest, MailOptions, MailProgress, MailSource, MailStatus, PastMailRequest, PastMailResult, PhoneCaptureSession } from './generated';
+import type {
+  ConnectMailRequest,
+  ConnectTelegramRequest,
+  FinalizeReceiptRenderRequest,
+  MailOptions,
+  MailProgress,
+  MailSource,
+  MailStatus,
+  PastMailRequest,
+  PastMailResult,
+  PendingReceiptRender,
+  PhoneCaptureSession,
+  TelegramOptions,
+  TelegramSource,
+  TelegramStatus,
+} from './generated';
 
 /** What the import pickers choose: files, one folder, images for a scan, or receipt images/PDFs. */
 export type PickKind = 'files' | 'folder' | 'images' | 'receipt';
@@ -119,6 +134,10 @@ export interface DocumentClient {
   parseReceipt(req: ParseReceiptRequest): Promise<ParsedReceipt>;
   /** Saves a generated receipt PNG as the document and preserves original photo(s) as source. */
   importReceipt(req: ImportReceiptRequest): Promise<ImportBatchReceipt>;
+  /** Lists headlessly imported receipts waiting for the desktop UI to render their PNG. */
+  listPendingReceiptRenders(): Promise<PendingReceiptRender[]>;
+  /** Promotes a rendered receipt PNG to Revision 2, keeping original photo(s) as predecessor. */
+  finalizeReceiptRender(req: FinalizeReceiptRenderRequest): Promise<void>;
   /**
    * Starts an upload-only HTTPS link on this computer's network for a phone to send photos
    * into the Inbox; starting again replaces the running one (new link).
@@ -203,6 +222,15 @@ export interface DocumentClient {
   stopMailImport(): Promise<void>;
   /** The message a document arrived in, or null when it did not come by mail. */
   getMailSource(documentId: string): Promise<MailSource | null>;
+
+  // Telegram intake. Only `connectTelegram` + pairing `/start <code>` enables polling.
+  getTelegramStatus(): Promise<TelegramStatus>;
+  connectTelegram(req: ConnectTelegramRequest): Promise<TelegramStatus>;
+  disconnectTelegram(): Promise<TelegramStatus>;
+  setTelegramOptions(options: TelegramOptions): Promise<TelegramStatus>;
+  checkTelegramNow(): Promise<TelegramStatus>;
+  /** Provenance for a document imported via Telegram, or null. */
+  getTelegramSource(documentId: string): Promise<TelegramSource | null>;
 
   /** Pushes core events; returns the unsubscribe function. */
   subscribe(listener: (event: FolioEvent) => void): () => void;

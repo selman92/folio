@@ -45,6 +45,8 @@ export function createTauriClient(): DocumentClient {
     importScan: (req) => call('import_scan', { req }),
     parseReceipt: (req) => call('parse_receipt', { req }),
     importReceipt: (req) => call('import_receipt', { req }),
+    listPendingReceiptRenders: () => call('list_pending_receipt_renders'),
+    finalizeReceiptRender: (req) => call('finalize_receipt_render', { req }),
     startPhoneCapture: () => call('start_phone_capture'),
     stopPhoneCapture: () => call('stop_phone_capture'),
     phoneCaptureStatus: () => call('phone_capture_status'),
@@ -90,6 +92,13 @@ export function createTauriClient(): DocumentClient {
     getMailProgress: () => call('get_mail_progress'),
     stopMailImport: () => call('stop_mail_import'),
     getMailSource: (documentId) => call('get_mail_source', { documentId }),
+    // Telegram intake
+    getTelegramStatus: () => call('get_telegram_status'),
+    connectTelegram: (req) => call('connect_telegram', { req }),
+    disconnectTelegram: () => call('disconnect_telegram'),
+    setTelegramOptions: (options) => call('set_telegram_options', { options }),
+    checkTelegramNow: () => call('check_telegram_now'),
+    getTelegramSource: (documentId) => call('get_telegram_source', { documentId }),
   };
 }
 

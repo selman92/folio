@@ -12,8 +12,9 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
 use crate::contract::{
-    DatePrecision, DateSource, FolioEvent, ImportBatchReceipt, ImportReceiptRequest, JobStage, ParseReceiptRequest,
-    ParsedReceipt, ReceiptItem, ReceiptProgress, ReceiptStage,
+    AiProvider, DatePrecision, DateSource, DuplicateItem, FinalizeReceiptRenderRequest, FolioEvent,
+    ImportBatchReceipt, ImportReceiptRequest, JobStage, ParseReceiptRequest, ParsedReceipt, PendingReceiptRender,
+    ReceiptItem, ReceiptProgress, ReceiptStage,
 };
 use crate::db::{Library, enum_to_sql, new_id, now_ms};
 use crate::error::FolioError;
@@ -59,6 +60,338 @@ pub fn parse_receipt(lib: &Library, req: ParseReceiptRequest) -> Result<ParsedRe
     parsed.source_language = source.map(|(code, _)| code.to_owned());
     parsed.ai_error = ai_error;
     Ok(parsed)
+}
+
+/// Heuristic check for whether OCR text came from a store/restaurant receipt rather than a
+/// contract, statement, letter, or photo without receipt structure.
+pub fn looks_like_receipt(raw_text: &str) -> bool {
+    let lines: Vec<&str> = raw_text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() || lines.len() > 250 {
+        return false;
+    }
+    let folded_full = fold_tr(raw_text);
+    const PHRASES: &[&str] = &[
+        "ara top", "genel top", "para üst", "para ust", "credit card", "kredi kart", "e-arşiv", "e-arsiv",
+        "fiş no", "fis no",
+    ];
+    const WORDS: &[&str] = &[
+        "fiş", "fis", "kdv", "topkdv", "toplam", "kasiyer", "receipt", "subtotal", "total", "vat", "tax",
+        "change", "cashier", "nakit", "pos", "благодарим", "общо", "ддс", "бон", "касов", "summe", "mwst",
+        "gesamt", "tva",
+    ];
+    let has_keyword = PHRASES.iter().any(|p| folded_full.contains(p))
+        || folded_full
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| !w.is_empty() && WORDS.contains(&w));
+    let avg_chars = lines.iter().map(|l| l.chars().count()).sum::<usize>() / lines.len();
+    if avg_chars > 75 && !has_keyword {
+        return false;
+    }
+    let has_total_line = lines.iter().any(|l| {
+        extract_trailing_price(l).is_some_and(|(left, _)| {
+            let f = fold_tr(left);
+            f.contains("toplam") || f.contains("total") || f.contains("общо") || f.contains("summe") || f.contains("gesamt")
+        })
+    });
+    let standalone_prices = lines
+        .iter()
+        .filter(|l| {
+            let s = l.trim().trim_start_matches(|c: char| matches!(c, '*' | '₺' | '$' | '€' | '£' | ' '));
+            let s = s.strip_suffix("TL").or_else(|| s.strip_suffix("TRY")).unwrap_or(s);
+            let s = s.trim_end_matches(|c: char| matches!(c, '₺' | '$' | '€' | '£' | ' '));
+            parse_price_token(s).is_some()
+        })
+        .count();
+    let parsed = parse_locally(raw_text, "");
+    (parsed.items.len() >= 2 && has_keyword)
+        || parsed.items.len() >= 3
+        || (parsed.items.len() >= 1 && has_total_line && has_keyword)
+        || (has_keyword && standalone_prices >= 2)
+}
+
+/// Headless OCR + structured receipt parsing for automated intake (such as Telegram).
+/// When `force` is false, returns `Ok(None)` if the extracted text does not look like a
+/// receipt (avoiding AI CLI calls on non-receipt photos) or yields zero line items.
+pub fn parse_receipt_auto(
+    lib: &Library,
+    paths: &[String],
+    force: bool,
+    translate_to: Option<&str>,
+) -> Result<Option<ParsedReceipt>, FolioError> {
+    let translate = translate_target(translate_to)?;
+    let progress = Progress { lib, id: None, photos: paths.len() as u32 };
+    let sources = inspect_sources(lib, paths)?;
+    let parts: Vec<String> = read_photos(lib, &sources, extract::OCR_AUTO, &progress)?
+        .into_iter()
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    let raw_text = drop_overlaps(&parts).join("\n\n");
+    let ai = settings::get(lib)?.ai;
+
+    if raw_text.trim().is_empty() {
+        return Ok(force.then(|| parse_locally(&raw_text, &ai.title_language)));
+    }
+    if !force && !looks_like_receipt(&raw_text) {
+        return Ok(None);
+    }
+
+    let parsed = match parse_with_cli(lib, &parts, &raw_text, &ai.title_language, translate, None, &progress)? {
+        Ok(parsed) => parsed,
+        Err(_) => parse_locally(&raw_text, &ai.title_language),
+    };
+    if !force && parsed.items.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(parsed))
+}
+
+/// Imports a parsed receipt straight into the **Inbox** using the original photo(s)/PDF as
+/// the visible revision while storing `searchable_text(parsed)` into `page` (`engine_version =
+/// 'receipt-v1'`) so FTS5 item search and the Reader's structured **Items** view work right away.
+pub fn import_receipt_to_inbox(
+    lib: &Library,
+    source_paths: &[String],
+    parsed: &ParsedReceipt,
+    idempotency_key: &str,
+    original_source: &str,
+) -> Result<ImportBatchReceipt, FolioError> {
+    if let Some(receipt) = lib.read(|c| super::stored_receipt(c, lib.id(), idempotency_key))? {
+        return Ok(receipt);
+    }
+    let sources = inspect_sources(lib, source_paths)?;
+
+    if sources.len() == 1 {
+        let (sha, _) = store::hash_file(&sources[0].path)?;
+        let existing: Option<String> = lib.read(|c| {
+            Ok(c.query_row(
+                "SELECT d.id FROM blob b
+                 JOIN revision r ON r.blob_id = b.id
+                 JOIN document d ON d.id = r.document_id
+                 WHERE b.library_id = ?1 AND b.sha256 = ?2 AND d.trashed_at IS NULL
+                 ORDER BY d.added_at, d.id LIMIT 1",
+                (lib.id(), &sha),
+                |r| r.get(0),
+            )
+            .optional()?)
+        })?;
+        if let Some(existing_document_id) = existing {
+            let path = sources[0].path.to_string_lossy().into_owned();
+            return lib.write(|tx| {
+                if let Some(receipt) = super::stored_receipt(tx, lib.id(), idempotency_key)? {
+                    return Ok(receipt);
+                }
+                let batch_id = new_id("ib");
+                let receipt = ImportBatchReceipt {
+                    batch_id: batch_id.clone(),
+                    document_ids: Vec::new(),
+                    duplicates: vec![DuplicateItem { path, existing_document_id }],
+                    skipped: Vec::new(),
+                };
+                tx.execute(
+                    "INSERT INTO import_batch (id, library_id, idempotency_key, keep_subfolders, target_folder_id, on_duplicate, state, created_at, receipt_json)
+                     VALUES (?1, ?2, ?3, 0, NULL, 'skip', 'done', ?4, ?5)",
+                    (&batch_id, lib.id(), idempotency_key, now_ms(), serde_json::to_string(&receipt)?),
+                )?;
+                Ok(receipt)
+            });
+        }
+    }
+
+    let source_bytes: u64 = sources.iter().map(|s| s.size).sum();
+    let needed = source_bytes * 2 + store::SAFETY_MARGIN_BYTES;
+    if let Some(free) = store::available_space(lib.root()).filter(|&free| free < needed) {
+        return Err(FolioError::OutOfSpace(format!("{free} bytes free, {needed} needed for the receipt")));
+    }
+
+    let (src_staged, src_media, src_filename) = stage_source(lib, &sources)?;
+    let page_dims: Vec<Option<(f64, f64)>> = sources
+        .iter()
+        .map(|s| {
+            if s.media_type == "application/pdf" {
+                None
+            } else {
+                image::image_dimensions(&s.path).ok().map(|(w, h)| (w as f64, h as f64))
+            }
+        })
+        .collect();
+    let (src_sha, src_size) = (src_staged.sha256.clone(), src_staged.size);
+
+    let ai_enabled = settings::get(lib)?.ai.provider != AiProvider::Off;
+
+    let lock = store::blob_lock();
+    store::place(lib, src_staged)?;
+    let out = lib.write(|tx| {
+        commit_inbox_receipt(
+            tx,
+            lib.id(),
+            parsed,
+            idempotency_key,
+            original_source,
+            &sources,
+            &page_dims,
+            (&src_sha, src_size, src_media, &src_filename),
+            ai_enabled,
+        )
+    })?;
+    drop(lock);
+    let (receipt, seq) = out;
+    if let Some(seq) = seq {
+        let doc_ids = receipt.document_ids.clone();
+        lib.emit(FolioEvent::DocumentsChanged { seq, document_ids: doc_ids.clone() });
+        if let Some(doc_id) = doc_ids.first() {
+            lib.emit(FolioEvent::ReceiptNeedsRender(PendingReceiptRender {
+                document_id: doc_id.clone(),
+                receipt: parsed.clone(),
+            }));
+        }
+    }
+    Ok(receipt)
+}
+
+/// `listPendingReceiptRenders`: returns headlessly imported receipts waiting for the desktop
+/// UI to render their archival digital receipt PNG.
+pub fn list_pending_receipt_renders(lib: &Library) -> Result<Vec<PendingReceiptRender>, FolioError> {
+    lib.read(|c| {
+        let mut q = c.prepare(
+            "SELECT p.document_id, p.parsed_json
+             FROM pending_receipt_render p
+             JOIN document d ON d.id = p.document_id
+             WHERE p.library_id = ?1 AND d.trashed_at IS NULL
+             ORDER BY p.created_at",
+        )?;
+        let rows = q
+            .query_map([lib.id()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut out = Vec::new();
+        for (document_id, parsed_json) in rows {
+            if let Ok(receipt) = serde_json::from_str::<ParsedReceipt>(&parsed_json) {
+                out.push(PendingReceiptRender { document_id, receipt });
+            }
+        }
+        Ok(out)
+    })
+}
+
+/// `finalizeReceiptRender`: promotes a UI-rendered archival receipt PNG to Revision 2 of a
+/// pending receipt while keeping the original photo(s) as the hidden predecessor revision
+/// (`hasSourceScan = true`) and preserving `document.version`.
+pub fn finalize_receipt_render(lib: &Library, req: FinalizeReceiptRenderRequest) -> Result<(), FolioError> {
+    let png = decode_base64(&req.rendered_png_base64)
+        .ok_or_else(|| FolioError::Invalid("rendered receipt image is not valid base64".into()))?;
+    if png.is_empty() || png.len() > MAX_RENDERED_PNG_BYTES {
+        return Err(FolioError::Invalid("rendered receipt image size is out of bounds".into()));
+    }
+    let (png_w, png_h) = extract::png_size(&png)
+        .filter(|&(w, h)| w >= 64 && h >= 64 && w <= 8192 && h <= 32_768)
+        .ok_or_else(|| FolioError::Invalid("rendered receipt is not a valid PNG image".into()))?;
+
+    let needed = (png.len() as u64) * 2 + store::SAFETY_MARGIN_BYTES;
+    if let Some(free) = store::available_space(lib.root()).filter(|&free| free < needed) {
+        return Err(FolioError::OutOfSpace(format!("{free} bytes free, {needed} needed for the receipt")));
+    }
+
+    let mut staging = Staging::create(lib)?;
+    staging.write(&png)?;
+    let staged = staging.finish()?;
+    let (gen_sha, gen_size) = (staged.sha256.clone(), staged.size);
+
+    let ai_enabled = settings::get(lib)?.ai.provider != AiProvider::Off;
+
+    let lock = store::blob_lock();
+    store::place(lib, staged)?;
+    let seq = lib.write(|tx| {
+        let pending: Option<String> = tx
+            .query_row(
+                "SELECT parsed_json FROM pending_receipt_render WHERE document_id = ?1 AND library_id = ?2",
+                (&req.document_id, lib.id()),
+                |r| r.get(0),
+            )
+            .optional()?;
+        if pending.is_none() {
+            return Ok(None);
+        }
+
+        let row: Option<(String, String, Option<String>, Option<String>)> = tx
+            .query_row(
+                "SELECT d.current_revision_id, d.title, r.import_batch_id, r.predecessor_id
+                 FROM document d
+                 JOIN revision r ON r.id = d.current_revision_id
+                 WHERE d.id = ?1 AND d.library_id = ?2",
+                (&req.document_id, lib.id()),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((cur_rev, title, batch_id, predecessor_id)) = row else {
+            tx.execute("DELETE FROM pending_receipt_render WHERE document_id = ?1", [&req.document_id])?;
+            return Ok(None);
+        };
+        if predecessor_id.is_some() {
+            tx.execute("DELETE FROM pending_receipt_render WHERE document_id = ?1", [&req.document_id])?;
+            return Ok(None);
+        }
+
+        let now = now_ms();
+        let blob_gen = ensure_blob(tx, lib.id(), &gen_sha, gen_size, "image/png", now)?;
+        let rev_gen = new_id("r");
+        let safe_file: String = title
+            .chars()
+            .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '-' } else { c })
+            .collect();
+        tx.execute(
+            "INSERT INTO revision (id, library_id, document_id, blob_id, predecessor_id, original_filename, capture_source, import_batch_id, page_count, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'scan', ?7, 1, ?8)",
+            (&rev_gen, lib.id(), &req.document_id, &blob_gen, &cur_rev, format!("{safe_file}.png"), &batch_id, now),
+        )?;
+        // Intentionally leave `document.version` untouched so pending AI filing suggestions remain valid.
+        tx.execute(
+            "UPDATE document SET current_revision_id = ?2 WHERE id = ?1",
+            (&req.document_id, &rev_gen),
+        )?;
+
+        let searchable: String = tx
+            .query_row(
+                "SELECT text FROM page WHERE revision_id = ?1 AND ordinal = 1",
+                [&cur_rev],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default();
+        tx.execute(
+            "INSERT INTO page (revision_id, ordinal, width_pt, height_pt, text_origin, text, engine_version)
+             VALUES (?1, 1, ?2, ?3, 'native', ?4, 'receipt-v1')",
+            (&rev_gen, png_w as f64, png_h as f64, &searchable),
+        )?;
+        tx.execute("DELETE FROM page WHERE revision_id = ?1", [&cur_rev])?;
+
+        tx.execute(
+            "INSERT INTO job (library_id, stage, revision_id, ordinal, engine_version, batch_id, state, priority, created_at, updated_at)
+             VALUES (?1, 'extract', ?2, 0, ?3, ?4, 'done', 40, ?5, ?5)",
+            (lib.id(), &rev_gen, extract::ENGINE_VERSION, &batch_id, now),
+        )?;
+        jobs::enqueue(tx, JobStage::Thumbnail, &rev_gen, 1, "")?;
+        if ai_enabled {
+            let has_pending: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM suggestion WHERE document_id = ?1 AND state = 'pending')",
+                [&req.document_id],
+                |r| r.get(0),
+            )?;
+            if !has_pending {
+                jobs::enqueue(tx, JobStage::Suggest, &rev_gen, 0, extract::ENGINE_VERSION)?;
+            }
+        }
+        tx.execute("DELETE FROM pending_receipt_render WHERE document_id = ?1", [&req.document_id])?;
+        tx.execute(
+            "INSERT INTO change (library_id, group_id, mutation_id, entity_kind, entity_id, new_json, created_at)
+             VALUES (?1, ?2, ?3, 'document', ?4, '{\"op\":\"receiptRender\"}', ?5)",
+            (lib.id(), &batch_id, new_id("rr"), &req.document_id, now),
+        )?;
+        Ok(Some(tx.last_insert_rowid() as u64))
+    })?;
+    drop(lock);
+    if let Some(seq) = seq {
+        lib.emit(FolioEvent::DocumentsChanged { seq, document_ids: vec![req.document_id] });
+    }
+    Ok(())
 }
 
 /// OCRs the photos in order. The first one settles the script when it has to be detected:
@@ -416,6 +749,120 @@ fn commit_receipt(
         "INSERT INTO change (library_id, group_id, mutation_id, entity_kind, entity_id, new_json, created_at)
          VALUES (?1, ?2, ?3, 'document', ?4, '{\"op\":\"receipt\"}', ?5)",
         (lib_id, &batch, &req.idempotency_key, &doc, now),
+    )?;
+    Ok((receipt, Some(tx.last_insert_rowid() as u64)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_inbox_receipt(
+    tx: &Transaction,
+    lib_id: &str,
+    parsed: &ParsedReceipt,
+    idempotency_key: &str,
+    original_source: &str,
+    sources: &[SourceFile],
+    page_dims: &[Option<(f64, f64)>],
+    src_info: (&str, u64, &str, &str),
+    ai_enabled: bool,
+) -> Result<(ImportBatchReceipt, Option<u64>), FolioError> {
+    if let Some(receipt) = super::stored_receipt(tx, lib_id, idempotency_key)? {
+        return Ok((receipt, None));
+    }
+    let now = now_ms();
+    let (batch, doc, rev) = (new_id("ib"), new_id("d"), new_id("r"));
+    let receipt = ImportBatchReceipt {
+        batch_id: batch.clone(),
+        document_ids: vec![doc.clone()],
+        duplicates: Vec::new(),
+        skipped: Vec::new(),
+    };
+    tx.execute(
+        "INSERT INTO import_batch (id, library_id, idempotency_key, keep_subfolders, target_folder_id, on_duplicate, state, created_at, receipt_json)
+         VALUES (?1, ?2, ?3, 0, NULL, 'skip', 'done', ?4, ?5)",
+        (&batch, lib_id, idempotency_key, now, serde_json::to_string(&receipt)?),
+    )?;
+
+    let blob_id = ensure_blob(tx, lib_id, src_info.0, src_info.1, src_info.2, now)?;
+    let title = clean_one_line(&parsed.title, 80);
+    let title = if title.is_empty() {
+        let m = clean_one_line(&parsed.merchant, 60);
+        if m.is_empty() { "Receipt".to_owned() } else { format!("{m} Receipt") }
+    } else {
+        title
+    };
+    let doc_date = parsed.date.as_deref().filter(|d| is_iso_date(d)).map(str::to_owned);
+    let (doc_date_precision, doc_date_source) = match &doc_date {
+        Some(_) => (Some(enum_to_sql(&DatePrecision::Day)?), Some(enum_to_sql(&DateSource::Document)?)),
+        None => (None, None),
+    };
+    let category_id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM category WHERE library_id = ?1 AND name_key IN ('receipt', 'receipts', 'fis', 'fiş', 'makbuz') LIMIT 1",
+            [lib_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+
+    tx.execute(
+        "INSERT INTO document (id, library_id, title, doc_date, doc_date_precision, doc_date_source, added_at, folder_id, category_id, review_state, current_revision_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, 'inbox', ?9)",
+        (&doc, lib_id, &title, &doc_date, &doc_date_precision, &doc_date_source, now, &category_id, &rev),
+    )?;
+    tx.execute(
+        "INSERT INTO revision (id, library_id, document_id, blob_id, predecessor_id, original_filename, capture_source, import_batch_id, page_count, created_at)
+         VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'scan', ?6, ?7, ?8)",
+        (&rev, lib_id, &doc, &blob_id, src_info.3, &batch, sources.len() as i64, now),
+    )?;
+    for s in sources {
+        tx.execute(
+            "INSERT INTO import_source (id, library_id, revision_id, batch_id, original_filename, original_path, source_modified_at, imported_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            (new_id("s"), lib_id, &rev, &batch, &s.name, original_source, s.modified_ms, now),
+        )?;
+    }
+
+    let searchable = searchable_text(parsed);
+    for (idx, dims) in page_dims.iter().enumerate() {
+        let ordinal = (idx + 1) as i64;
+        let (w, h) = match dims {
+            Some((w, h)) => (Some(*w), Some(*h)),
+            None => (None, None),
+        };
+        let text = if idx == 0 { searchable.as_str() } else { "" };
+        tx.execute(
+            "INSERT INTO page (revision_id, ordinal, width_pt, height_pt, text_origin, text, engine_version)
+             VALUES (?1, ?2, ?3, ?4, 'ocr', ?5, 'receipt-v1')",
+            (&rev, ordinal, w, h, text),
+        )?;
+    }
+
+    // Mark extract as already done so background workers and backup restores never overwrite
+    // the structured receipt text with raw unparsed OCR.
+    tx.execute(
+        "INSERT INTO job (library_id, stage, revision_id, ordinal, engine_version, batch_id, state, priority, created_at, updated_at)
+         VALUES (?1, 'extract', ?2, 0, ?3, ?4, 'done', 40, ?5, ?5)",
+        (lib_id, &rev, extract::ENGINE_VERSION, &batch, now),
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO pending_receipt_render (document_id, library_id, parsed_json, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        (&doc, lib_id, serde_json::to_string(parsed)?, now),
+    )?;
+    jobs::enqueue(tx, JobStage::Thumbnail, &rev, 1, "")?;
+    if ai_enabled {
+        jobs::enqueue(tx, JobStage::Suggest, &rev, 0, extract::ENGINE_VERSION)?;
+        // Defer briefly so the desktop UI can finalize the archival receipt PNG (Rev 2) first,
+        // avoiding a duplicate/cancelled AI run while still acting as a headless fallback.
+        tx.execute(
+            "UPDATE job SET not_before = ?1 WHERE revision_id = ?2 AND stage = 'suggest' AND state = 'queued'",
+            (now + 3_000, &rev),
+        )?;
+    }
+    search::index_metadata(tx, std::slice::from_ref(&doc))?;
+    tx.execute(
+        "INSERT INTO change (library_id, group_id, mutation_id, entity_kind, entity_id, new_json, created_at)
+         VALUES (?1, ?2, ?3, 'document', ?4, '{\"op\":\"receipt\"}', ?5)",
+        (lib_id, &batch, idempotency_key, &doc, now),
     )?;
     Ok((receipt, Some(tx.last_insert_rowid() as u64)))
 }
@@ -1057,5 +1504,272 @@ mod tests {
     fn decodes_standard_base64_and_data_url() {
         assert_eq!(decode_base64("SGVsbG8=").unwrap(), b"Hello");
         assert_eq!(decode_base64("data:image/png;base64,SGVsbG8=").unwrap(), b"Hello");
+    }
+
+    #[test]
+    fn detects_receipt_text_vs_other_documents() {
+        let tr = "MİGROS TİCARET A.Ş.\nKADIKÖY ŞUBESİ\nTARİH: 12.12.2026\nTAM YAĞLI SÜT 1L %1 *45,90\nDOMATES KG %1 *64,50\nTOPKDV *1,22\nTOPLAM *110,40\n";
+        assert!(looks_like_receipt(tr));
+
+        let en = "TRADER JOE'S\n12/12/2026 14:22\nBANANAS  1.99\nOAT MILK  3.49\nSUBTOTAL  5.48\nTOTAL  5.48\n";
+        assert!(looks_like_receipt(en));
+
+        let bg = "ФАНТАСТИКО\nгр. София\nХляб  1,89\nМляко  2,79\nОБЩО  4,68\nБЛАГОДАРИМ ВИ\n";
+        assert!(looks_like_receipt(bg));
+
+        let lease = "RESIDENTIAL LEASE AGREEMENT\nThis lease is entered into between Selman Kaya and Landlord LLC for 24 Garden Street.\nThe monthly rent shall be paid on the first of each month.\n";
+        assert!(!looks_like_receipt(lease));
+
+        let letter = "Dear Selman,\nPlease find attached your annual insurance policy summary.\nBest regards,\nCustomer Service\n";
+        assert!(!looks_like_receipt(letter));
+
+        let bank = "Signal Bank Statement\nAccount Summary\n01/12/2026 Balance Forward  1250.00\nDirect Deposit Employer  4500.00\n";
+        assert!(!looks_like_receipt(bank));
+
+        // Multi-line PaddleOCR layout where product names and prices appear on separate lines.
+        let multiline = "MERKEZ BEBEK GEREÇLERİ\nTARİH: 12.12.2026\nORGANİK POGY YELEK\n*419,99\nSHELBY ŞAPKALI TRİKO\n*1969,99\nTOPLAM\n*2326,98\nKDV\n*211,54\n";
+        assert!(looks_like_receipt(multiline));
+    }
+
+    #[test]
+    fn import_receipt_to_inbox_indexes_items_and_skips_duplicates() {
+        let dir = std::env::temp_dir().join(new_id("folio-inbox-receipt-test"));
+        let src_dir = std::env::temp_dir().join(new_id("folio-inbox-receipt-src"));
+        fs::create_dir_all(&src_dir).unwrap();
+        let lib = Library::open(&dir).unwrap();
+        let src = src_dir.join("receipt.jpg");
+        fs::write(&src, fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/IMG_4821.jpg")).unwrap()).unwrap();
+        let parsed = ParsedReceipt {
+            title: "2026-12-12 Migros Fişi".into(),
+            merchant: "Migros".into(),
+            subtitle: None,
+            date: Some("2026-12-12".into()),
+            time: Some("16:42".into()),
+            receipt_number: None,
+            currency: "₺".into(),
+            items: vec![
+                ReceiptItem { name: "Süt 1L".into(), quantity: None, price: "45.90".into(), translation: None },
+                ReceiptItem { name: "Ekmek".into(), quantity: None, price: "12.50".into(), translation: None },
+            ],
+            subtotal: None,
+            tax: Some("1.22".into()),
+            discount: None,
+            total: "58.40".into(),
+            payment_method: Some("KREDİ KARTI".into()),
+            notes: None,
+            raw_text: String::new(),
+            parser: "rules".into(),
+            translated_to: None,
+            source_language: None,
+            ai_error: None,
+        };
+        let path_str = src.to_string_lossy().into_owned();
+        let res = import_receipt_to_inbox(&lib, &[path_str.clone()], &parsed, "tg:1:1", "telegram:1").unwrap();
+        assert_eq!(res.document_ids.len(), 1);
+        let doc_id = &res.document_ids[0];
+        let doc = crate::catalog::get_document(&lib, doc_id).unwrap();
+        assert_eq!(doc.review_state, crate::contract::ReviewState::Inbox);
+        assert_eq!(doc.title, "2026-12-12 Migros Fişi");
+        assert_eq!(doc.date.as_ref().map(|d| d.value.as_str()), Some("2026-12-12"));
+
+        // Structured receipt text is in page 1 and extract job is already marked done.
+        let (text, engine, extract_state): (String, String, String) = lib
+            .read(|c| {
+                let (t, e): (String, String) = c.query_row(
+                    "SELECT text, engine_version FROM page WHERE revision_id = ?1 AND ordinal = 1",
+                    [&doc.revision_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                let st: String = c.query_row(
+                    "SELECT state FROM job WHERE revision_id = ?1 AND stage = 'extract'",
+                    [&doc.revision_id],
+                    |r| r.get(0),
+                )?;
+                Ok((t, e, st))
+            })
+            .unwrap();
+        assert_eq!(engine, "receipt-v1");
+        assert_eq!(extract_state, "done");
+        assert!(text.contains("Süt 1L  ₺45.90"));
+        assert!(text.contains("TOTAL: ₺58.40"));
+
+        // FTS5 search finds a product inside the receipt.
+        let hits = search::search(
+            &lib,
+            crate::contract::SearchRequest {
+                request_id: "r1".into(),
+                text: "Ekmek".into(),
+                scope: crate::contract::Scope::Inbox,
+                filters: crate::contract::Filters::default(),
+                sort: crate::contract::SortOrder::Relevance,
+                cursor: None,
+                limit: 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(hits.hits.len(), 1);
+
+        // Same bytes with a new idempotency key report a duplicate.
+        let dup = import_receipt_to_inbox(&lib, &[path_str], &parsed, "tg:2:2", "telegram:2").unwrap();
+        assert!(dup.document_ids.is_empty());
+        assert_eq!(dup.duplicates.len(), 1);
+        assert_eq!(dup.duplicates[0].existing_document_id, *doc_id);
+
+        // Pending render was queued and finalizes cleanly without changing version.
+        let pending = list_pending_receipt_renders(&lib).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].document_id, *doc_id);
+        let version_before = doc.version;
+        let orig_rev = doc.revision_id.clone();
+
+        let mut png_bytes = Vec::new();
+        image::RgbaImage::new(128, 256)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .unwrap();
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+        finalize_receipt_render(&lib, FinalizeReceiptRenderRequest { document_id: doc_id.clone(), rendered_png_base64: b64.clone() }).unwrap();
+
+        let after = crate::catalog::get_document(&lib, doc_id).unwrap();
+        assert!(after.has_source_scan);
+        assert_eq!(after.review_state, crate::contract::ReviewState::Inbox);
+        assert_eq!(after.version, version_before);
+        assert_ne!(after.revision_id, orig_rev);
+        assert!(list_pending_receipt_renders(&lib).unwrap().is_empty());
+
+        let (rev2_text, rev1_pages): (String, i64) = lib
+            .read(|c| {
+                let t: String = c.query_row("SELECT text FROM page WHERE revision_id = ?1 AND ordinal = 1", [&after.revision_id], |r| r.get(0))?;
+                let p: i64 = c.query_row("SELECT count(*) FROM page WHERE revision_id = ?1", [&orig_rev], |r| r.get(0))?;
+                Ok((t, p))
+            })
+            .unwrap();
+        assert!(rev2_text.contains("TOTAL: ₺58.40"));
+        assert_eq!(rev1_pages, 0);
+
+        // Idempotent second call succeeds and changes nothing.
+        finalize_receipt_render(&lib, FinalizeReceiptRenderRequest { document_id: doc_id.clone(), rendered_png_base64: b64 }).unwrap();
+
+        drop(lib);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&src_dir);
+    }
+
+    #[test]
+    fn finalize_receipt_render_queues_auto_suggestion() {
+        let dir = std::env::temp_dir().join(new_id("folio-receipt-autosuggest-test"));
+        let src_dir = std::env::temp_dir().join(new_id("folio-receipt-autosuggest-src"));
+        fs::create_dir_all(&src_dir).unwrap();
+        let lib = Library::open(&dir).unwrap();
+
+        let src = src_dir.join("receipt.jpg");
+        fs::write(&src, fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/IMG_4821.jpg")).unwrap()).unwrap();
+        let path_str = src.to_string_lossy().into_owned();
+        let parsed = ParsedReceipt {
+            title: "2026-12-12 Migros Fişi".into(),
+            merchant: "Migros".into(),
+            subtitle: None,
+            date: Some("2026-12-12".into()),
+            time: Some("16:42".into()),
+            receipt_number: None,
+            currency: "₺".into(),
+            items: vec![ReceiptItem { name: "Süt 1L".into(), quantity: None, price: "45.90".into(), translation: None }],
+            subtotal: None,
+            tax: None,
+            discount: None,
+            total: "45.90".into(),
+            payment_method: None,
+            notes: None,
+            raw_text: String::new(),
+            parser: "rules".into(),
+            translated_to: None,
+            source_language: None,
+            ai_error: None,
+        };
+        let mut png_bytes = Vec::new();
+        image::RgbaImage::new(128, 256)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .unwrap();
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+
+        // With AiProvider::Off, neither Revision 1 nor Revision 2 enqueues a suggest job.
+        let off_res = import_receipt_to_inbox(&lib, &[path_str.clone()], &parsed, "tg:off:1", "telegram:off").unwrap();
+        let off_doc_id = &off_res.document_ids[0];
+        let off_rev1 = crate::catalog::get_document(&lib, off_doc_id).unwrap().revision_id;
+        let off_r1_count: i64 = lib
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&off_rev1], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(off_r1_count, 0);
+        finalize_receipt_render(&lib, FinalizeReceiptRenderRequest { document_id: off_doc_id.clone(), rendered_png_base64: b64.clone() }).unwrap();
+        let off_rev2 = crate::catalog::get_document(&lib, off_doc_id).unwrap().revision_id;
+        let off_r2_count: i64 = lib
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&off_rev2], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(off_r2_count, 0);
+
+        // Enable local rules AI and create a matching tag candidate so rules::propose yields a suggestion.
+        let mut s = settings::get(&lib).unwrap();
+        s.ai.provider = AiProvider::Rules;
+        settings::update(&lib, s).unwrap();
+        crate::catalog::save_tag(&lib, crate::contract::TagInput { id: None, name: "Migros".into() }).unwrap();
+
+        let src2 = src_dir.join("receipt2.jpg");
+        let mut img_bytes = fs::read(&src).unwrap();
+        img_bytes.push(0); // distinct sha256 from `off` receipt above
+        fs::write(&src2, &img_bytes).unwrap();
+        let path_str2 = src2.to_string_lossy().into_owned();
+
+        let res = import_receipt_to_inbox(&lib, &[path_str2], &parsed, "tg:on:1", "telegram:on").unwrap();
+        let doc_id = &res.document_ids[0];
+        let rev1 = crate::catalog::get_document(&lib, doc_id).unwrap().revision_id;
+        let (r1_state, r1_not_before): (String, i64) = lib
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT state, not_before FROM job WHERE revision_id = ?1 AND stage = 'suggest'",
+                    [&rev1],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(r1_state, "queued");
+        assert!(r1_not_before > 0);
+
+        finalize_receipt_render(&lib, FinalizeReceiptRenderRequest { document_id: doc_id.clone(), rendered_png_base64: b64 }).unwrap();
+        let rev2 = crate::catalog::get_document(&lib, doc_id).unwrap().revision_id;
+        assert_ne!(rev2, rev1);
+
+        let r1_after: String = lib
+            .read(|c| Ok(c.query_row("SELECT state FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&rev1], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(r1_after, "cancelled");
+
+        let (r2_state, r2_not_before): (String, i64) = lib
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT state, not_before FROM job WHERE revision_id = ?1 AND stage = 'suggest'",
+                    [&rev2],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(r2_state, "queued");
+        assert_eq!(r2_not_before, 0);
+
+        for _ in 0..10 {
+            if !jobs::run_next(&lib).unwrap() {
+                break;
+            }
+        }
+        let r2_done: String = lib
+            .read(|c| Ok(c.query_row("SELECT state FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&rev2], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(r2_done, "done");
+        let suggestion = crate::catalog::get_suggestion(&lib, doc_id).unwrap();
+        assert!(suggestion.is_some(), "expected pending Inbox suggestion without calling request_suggestion");
+
+        drop(lib);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&src_dir);
     }
 }

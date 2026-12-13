@@ -16,6 +16,7 @@ import { SuggestSpinner, SuggestStatus, suggestButtonLabel } from './SuggestStat
 import { useUpdateDocument } from './useUpdateDocument';
 import './inspector.css';
 import { MailSourceLine } from '../settings/MailSection';
+import { TelegramSourceLine } from '../settings/TelegramSection';
 
 const NONE = '__none';
 
@@ -240,6 +241,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <span>{integrity(doc.flags, doc.pageCount)}</span>
         </p>
         <MailSourceLine documentId={doc.id} />
+        <TelegramSourceLine documentId={doc.id} />
         {doc.hasSourceScan && (
           <button
             type="button"

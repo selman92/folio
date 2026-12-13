@@ -31,7 +31,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         list_documents, search, get_document, get_page, sidebar, library_status, get_suggestion,
         import_preview, update_document, bulk_update, trash_documents, restore_documents,
         purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
-        parse_receipt, import_receipt, start_phone_capture, stop_phone_capture, phone_capture_status,
+        parse_receipt, import_receipt, list_pending_receipt_renders, finalize_receipt_render, start_phone_capture,
+        stop_phone_capture, phone_capture_status,
         cancel_import, set_processing_paused, retry_failed, list_failures, prioritize,
         get_watch_folder, set_watch_folder, export_documents, backup_now, backup_status,
         restore_backup, get_settings, update_settings, enable_cli_provider, request_suggestion,
@@ -42,6 +43,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         // Mail intake
         get_mail_status, connect_mail, disconnect_mail, set_mail_options, check_mail_now, get_mail_source,
         import_past_mail, get_mail_progress, stop_mail_import,
+        // Telegram intake
+        get_telegram_status, connect_telegram, disconnect_telegram, set_telegram_options, check_telegram_now, get_telegram_source,
     ]
 }
 
@@ -199,6 +202,16 @@ async fn parse_receipt(h: H<'_>, req: ParseReceiptRequest) -> R<ParsedReceipt> {
 #[tauri::command]
 async fn import_receipt(h: H<'_>, req: ImportReceiptRequest) -> R<ImportBatchReceipt> {
     run(&h, move |h| h.import_receipt(req)).await
+}
+
+#[tauri::command]
+async fn list_pending_receipt_renders(h: H<'_>) -> R<Vec<PendingReceiptRender>> {
+    run(&h, |h| folio_core::scan::list_pending_receipt_renders(&h.lib())).await
+}
+
+#[tauri::command]
+async fn finalize_receipt_render(h: H<'_>, req: FinalizeReceiptRenderRequest) -> R<()> {
+    run(&h, move |h| folio_core::scan::finalize_receipt_render(&h.lib(), req)).await
 }
 
 /// Listens for a phone on the LAN until `stop_phone_capture` (or exit); see `folio_core::capture`.
@@ -592,4 +605,60 @@ fn stop_mail_import(h: H<'_>) {
 #[tauri::command]
 async fn get_mail_source(h: H<'_>, document_id: String) -> R<Option<MailSource>> {
     run(&h, move |h| folio_core::mail::source(&h.lib(), &document_id)).await
+}
+
+// Telegram intake -------------------------------------------------------------------------
+
+#[tauri::command]
+async fn get_telegram_status(h: H<'_>) -> R<TelegramStatus> {
+    run(&h, |h| h.telegram_status()).await
+}
+
+/// Host only: native confirmation before Folio starts contacting `api.telegram.org` with the
+/// user's bot token.
+#[tauri::command]
+async fn connect_telegram(h: H<'_>, window: WebviewWindow, req: ConnectTelegramRequest) -> R<TelegramStatus> {
+    run(&h, move |h| {
+        let yes = window
+            .dialog()
+            .message(TELEGRAM_DISCLOSURE)
+            .title("Connect Telegram bot?")
+            .kind(MessageDialogKind::Info)
+            .buttons(MessageDialogButtons::OkCancelCustom("Connect bot".into(), "Cancel".into()))
+            .parent(&window)
+            .blocking_show();
+        if !yes {
+            return Err(FolioError::Conflict("connecting Telegram was cancelled".into()));
+        }
+        h.connect_telegram(req)
+    })
+    .await
+}
+
+const TELEGRAM_DISCLOSURE: &str = "Folio will connect to api.telegram.org using this bot token and wait for \
+your private /start pairing code.\n\n\
+While Folio is running, it checks Telegram every few seconds and downloads documents, photos, and receipts \
+from your paired chat into your Inbox. Files sent to a Telegram bot transit Telegram's servers (not end-to-end \
+encrypted), and unpolled messages expire on Telegram after about 24 hours when Folio is closed.\n\n\
+The bot token is kept in this computer's credential store, never in your library or its backups. \
+Disconnect any time in Settings, Telegram.";
+
+#[tauri::command]
+async fn disconnect_telegram(h: H<'_>) -> R<TelegramStatus> {
+    run(&h, |h| h.disconnect_telegram()).await
+}
+
+#[tauri::command]
+async fn set_telegram_options(h: H<'_>, options: TelegramOptions) -> R<TelegramStatus> {
+    run(&h, move |h| h.set_telegram_options(options)).await
+}
+
+#[tauri::command]
+async fn check_telegram_now(h: H<'_>) -> R<TelegramStatus> {
+    run(&h, |h| h.check_telegram_now()).await
+}
+
+#[tauri::command]
+async fn get_telegram_source(h: H<'_>, document_id: String) -> R<Option<TelegramSource>> {
+    run(&h, move |h| folio_core::telegram::source(&h.lib(), &document_id)).await
 }

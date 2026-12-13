@@ -56,6 +56,7 @@ import type {
   UpdateOutcome,
   WatchFolderStatus,
 } from './generated';
+import type { ConnectMailRequest, MailOptions, MailSource, MailStatus } from './generated';
 
 /** What the import pickers choose: files, one folder, images for a scan, or receipt images/PDFs. */
 export type PickKind = 'files' | 'folder' | 'images' | 'receipt';
@@ -163,6 +164,17 @@ export interface DocumentClient {
   openLibrary(libraryDir: string): Promise<LibraryStatus>;
   /** Returns the unsubscribe function. */
   onFileDrop(listener: (event: FileDropEvent) => void): () => void;
+
+  // Mail intake (Gmail). Only `connectMail`, behind the host's own confirmation and Google's
+  // consent page, turns it on; the webview never sees a token or talks to Google.
+  getMailStatus(): Promise<MailStatus>;
+  /** Resolves once the browser answered; `conflict` when declined there or in the host's dialog. */
+  connectMail(req: ConnectMailRequest): Promise<MailStatus>;
+  disconnectMail(): Promise<MailStatus>;
+  setMailOptions(options: MailOptions): Promise<MailStatus>;
+  checkMailNow(): Promise<MailStatus>;
+  /** The message a document arrived in, or null when it did not come by mail. */
+  getMailSource(documentId: string): Promise<MailSource | null>;
 
   /** Pushes core events; returns the unsubscribe function. */
   subscribe(listener: (event: FolioEvent) => void): () => void;

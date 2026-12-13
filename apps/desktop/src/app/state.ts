@@ -11,7 +11,7 @@ export type ThemePref = 'system' | 'vellum' | 'slate';
 export const NARROW_SPLIT = '(max-width: 820px)';
 
 /** Settings dialog sections (track K may reorder; add here so every opener can target one). */
-export type SettingsSection = 'general' | 'import' | 'ai' | 'backup';
+export type SettingsSection = 'general' | 'import' | 'ai' | 'backup' | 'mail';
 
 /** The catalog entity the manage dialog (rename, merge, delete) is open for. */
 export interface ManageTarget {

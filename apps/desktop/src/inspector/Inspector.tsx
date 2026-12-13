@@ -11,6 +11,7 @@ import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions }
 import { Review } from './Review';
 import { useUpdateDocument } from './useUpdateDocument';
 import './inspector.css';
+import { MailSourceLine } from '../settings/MailSection';
 
 const NONE = '__none';
 
@@ -216,6 +217,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <Icon name="shield" size={14} />
           <span>{integrity(doc.flags)}</span>
         </p>
+        <MailSourceLine documentId={doc.id} />
         {doc.hasSourceScan && (
           <button
             type="button"

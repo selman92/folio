@@ -335,6 +335,6 @@ describe('General and import', () => {
     expect(useApp.getState().settings).toBe('import');
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Import' }));
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    expect(useApp.getState().settings).toBe('backup');
+    expect(useApp.getState().settings).toBe('mail');
   });
 });

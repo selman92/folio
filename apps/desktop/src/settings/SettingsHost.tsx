@@ -4,6 +4,7 @@ import { Button, Dialog, Icon, type IconName } from '../ui';
 import { AiSection } from './AiSection';
 import { BackupSection } from './BackupSection';
 import { GeneralSection, ImportSection } from './sections';
+import { MailSection } from './MailSection';
 import './settings.css';
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
@@ -11,6 +12,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: 'import', label: 'Import', icon: 'folderPlus' },
   { id: 'ai', label: 'AI suggestions', icon: 'spark' },
   { id: 'backup', label: 'Backup and export', icon: 'shield' },
+  { id: 'mail', label: 'Mail', icon: 'inbox' },
 ];
 
 const tabId = (id: SettingsSection) => `set-tab-${id}`;
@@ -70,6 +72,7 @@ export function SettingsHost() {
           {section === 'import' && <ImportSection />}
           {section === 'ai' && <AiSection />}
           {section === 'backup' && <BackupSection />}
+          {section === 'mail' && <MailSection />}
         </div>
       </div>
     </Dialog>

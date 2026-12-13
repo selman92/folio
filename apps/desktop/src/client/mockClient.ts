@@ -26,6 +26,7 @@ import type {
   Tag,
   WatchFolderStatus,
 } from './generated';
+import type { MailSource, MailStatus } from './generated';
 
 /**
  * In-memory library seeded from the mockup (Design studies/Folio-Refined.html). Implements
@@ -1096,6 +1097,74 @@ export function createMockClient(): DocumentClient {
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+
+    // Mail intake
+    ...mockMail((name) => {
+      const id = newDoc(name, 1, null, 'application/pdf');
+      docsChanged([id]);
+      return id;
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Mail intake (Gmail): a pretend mailbox. Connecting succeeds at once for a Google-shaped
+// client ID; each "Check now" brings one new PDF into the Inbox.
+// ---------------------------------------------------------------------------
+
+type MailOps = Pick<DocumentClient, 'getMailStatus' | 'connectMail' | 'disconnectMail' | 'setMailOptions' | 'checkMailNow' | 'getMailSource'>;
+
+function mockMail(addPdf: (name: string) => string): MailOps {
+  let status: MailStatus = {
+    state: 'off', address: null, clientId: null, lastCheckAt: null, lastError: null,
+    imported: 0, duplicates: 0, failed: 0, options: { includeImages: false, senders: [], label: '' },
+  };
+  const sources = new Map<string, MailSource>();
+  const SENDERS = ['"Northwind Energy" <billing@northwind.example>', '"City Clinic" <no-reply@clinic.example>', '"Harbor Bank" <statements@harbor.example>'];
+  const now = () => clone(status);
+  return {
+    async getMailStatus() {
+      return now();
+    },
+    async connectMail(req) {
+      const id = req.clientId.trim();
+      if (!/^[A-Za-z0-9._-]{1,200}$/.test(id) || !id.endsWith('.apps.googleusercontent.com')) {
+        throw fail('invalid', 'that is not a Google OAuth client ID (it ends in .apps.googleusercontent.com)');
+      }
+      if (req.backfillDays > 90) throw fail('invalid', 'import at most the last 90 days');
+      status = { ...status, state: 'connected', address: 'you@example.com', clientId: id, lastCheckAt: Date.now(), lastError: null };
+      return now();
+    },
+    async disconnectMail() {
+      status = { ...status, state: 'off', address: null, clientId: null, lastCheckAt: null, lastError: null };
+      return now();
+    },
+    async setMailOptions(options) {
+      const senders: string[] = [];
+      for (const raw of options.senders) {
+        const s = raw.trim().replace(/^@/, '').toLowerCase();
+        if (!s) continue;
+        if (!s.includes('.') || s.length > 254 || /[\s<>"(),;:[\]\\]/.test(s)) throw fail('invalid', `“${raw}” is not an address or domain`);
+        if (!senders.includes(s)) senders.push(s);
+      }
+      if (senders.length > 50) throw fail('invalid', 'at most 50 senders');
+      const label = options.label.trim();
+      if (label.length > 225) throw fail('invalid', 'that label name is too long');
+      status = { ...status, options: { includeImages: options.includeImages, senders, label } };
+      return now();
+    },
+    async checkMailNow() {
+      if (status.state !== 'connected') return now();
+      const n = status.imported;
+      const sender = SENDERS[n % SENDERS.length];
+      const id = addPdf(`Statement_${2026_12_01 + n}.pdf`);
+      sources.set(id, { sender, subject: `Your document ${n + 1}`, receivedAt: Date.now(), messageId: rid('m') });
+      status = { ...status, imported: n + 1, lastCheckAt: Date.now() };
+      return now();
+    },
+    async getMailSource(documentId) {
+      return clone(sources.get(documentId) ?? null);
     },
   };
 }

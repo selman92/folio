@@ -302,6 +302,8 @@ fn vet_catalog(lib: &Library, m: &Manifest) -> Result<(), FolioError> {
 /// - AI: provider `off`, CLI command, disclosure acceptance and CLI consent cleared (preset,
 ///   exclusions and the other settings kept);
 /// - the watch folder and its ledger;
+/// - the Gmail connection (its token is in the other machine's credential store; filters and
+///   the per-attachment ledger, which is each document's provenance, are kept);
 /// - backup history (destinations are paths on the other machine);
 /// - queued and running jobs (restored job rows could name any work), with extraction and
 ///   thumbnails queued again for current revisions that have no extraction job left.
@@ -309,7 +311,7 @@ fn neutralise(tx: &rusqlite::Transaction) -> Result<(), FolioError> {
     settings::reset_machine_local(tx)?;
     tx.execute_batch(
         "DELETE FROM watch_file; DELETE FROM watch_folder; DELETE FROM backup_run;
-         DELETE FROM job WHERE state IN ('queued', 'running');",
+         DELETE FROM job WHERE state IN ('queued', 'running'); DELETE FROM mail_account;",
     )?;
     let todo: Vec<(String, String)> = {
         let mut q = tx.prepare(

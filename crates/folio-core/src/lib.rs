@@ -27,3 +27,5 @@ pub mod store;
 pub mod suggest;
 /// Watch folder intake. Track M.
 pub mod watch;
+/// Gmail intake: new mail's attachments into the Inbox.
+pub mod mail;

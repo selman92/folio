@@ -20,6 +20,15 @@ unicode-normalization = "0.1"
 age = { version = "0.13", default-features = false }
 tar = { version = "0.4", default-features = false }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+# Gmail intake (`mail/`): blocking HTTPS through the OS TLS stack and its root certificates
+# (SChannel on Windows: no C toolchain, proxies and corporate roots as the system has them),
+# and the refresh token in the OS credential store (Credential Manager, Keychain).
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+keyring = "4"
+# Already in the tree through ureq: base64url for PKCE and Gmail attachment data, and
+# percent-encoding for the consent URL and the loopback answer.
+base64 = "0.23"
+percent-encoding = "2"
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree; job objects for extraction workers, change times for the watch folder.

@@ -879,3 +879,82 @@ contract! {
 
     pub enum JobStage { Import, Extract, Ocr, Thumbnail, Index, Suggest }
 }
+
+// ---------------------------------------------------------------------------
+// Mail intake (Gmail)
+// ---------------------------------------------------------------------------
+
+contract! {
+    /// The Gmail intake: off until the user connects a mailbox with `connectMail`. While
+    /// connected, new mail's PDF (and optionally image) attachments are imported into the Inbox.
+    pub struct MailStatus {
+        pub state: MailState,
+        /// The connected mailbox's address.
+        pub address: Option<String>,
+        /// The OAuth client the mailbox was connected with.
+        pub client_id: Option<String>,
+        pub last_check_at: Option<i64>,
+        /// Why the last check failed or why reconnecting is needed; never token material.
+        pub last_error: Option<String>,
+        /// Attachments imported as new documents, skipped as duplicates, and failed, all time.
+        pub imported: u32,
+        pub duplicates: u32,
+        pub failed: u32,
+        pub options: MailOptions,
+    }
+
+    pub enum MailState {
+        Off,
+        Connected,
+        /// Google no longer accepts the connection (revoked, expired, client deleted).
+        NeedsReconnect,
+    }
+
+    /// Which attachments are imported. `setMailOptions` may change these at any time; none of
+    /// them turns sync on, changes the account or redirects it.
+    #[derive(Default)]
+    #[serde(default)]
+    pub struct MailOptions {
+        /// Also JPEG, PNG and TIFF attachments (inline images and small images never).
+        pub include_images: bool,
+        /// Only mail from these addresses (`billing@example.com`) or domains (`example.com`);
+        /// empty means any sender.
+        pub senders: Vec<String>,
+        /// Only mail carrying the Gmail label with this name; empty means any.
+        pub label: String,
+    }
+
+    /// Where a document imported from mail came from. Sender and subject are the message's
+    /// untrusted text: render escaped.
+    pub struct MailSource {
+        pub sender: String,
+        pub subject: String,
+        pub received_at: Option<i64>,
+        pub message_id: String,
+    }
+}
+
+/// `connectMail`: the only way to turn the intake on. The host asks for confirmation in a
+/// native dialog, then opens Google's consent page in the default browser and waits for its
+/// answer on a loopback port. Declining either fails with `conflict`.
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ConnectMailRequest {
+    /// The user's own Google OAuth client ("Desktop app"), `…apps.googleusercontent.com`.
+    pub client_id: String,
+    /// That client's secret, if Google issued one; kept in the OS credential store only.
+    pub client_secret: String,
+    /// Also import attachments received in the last this many days (0 to 90; 0 = only new mail).
+    pub backfill_days: u32,
+}
+
+impl std::fmt::Debug for ConnectMailRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectMailRequest")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"<redacted>")
+            .field("backfill_days", &self.backfill_days)
+            .finish()
+    }
+}

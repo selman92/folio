@@ -21,6 +21,8 @@ export type { DocumentFlag } from './DocumentFlag';
 export type { DocumentIdsRequest } from './DocumentIdsRequest';
 export type { DocumentPage } from './DocumentPage';
 export type { DocumentRecord } from './DocumentRecord';
+export type { DocumentStageEvent } from './DocumentStageEvent';
+export type { DocumentStageState } from './DocumentStageState';
 export type { DuplicateItem } from './DuplicateItem';
 export type { DuplicatePolicy } from './DuplicatePolicy';
 export type { EnableCliProviderRequest } from './EnableCliProviderRequest';

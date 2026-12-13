@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../app/state';
-import { queryKeys, useClient, useSidebar, type JobFailure, type JobProgress, type JobStage } from '../client';
+import { queryKeys, useCatalog, useClient, useSidebar, type JobFailure, type JobProgress, type JobStage } from '../client';
 import { Button, Icon, IconButton } from '../ui';
 import { bindClient, errorText, previewDropped, toast, useImport } from './actions';
 import { PreviewDialog } from './ImportDialog';
 import { PasswordDialog } from './PasswordDialog';
+import { QUICK_IMPORT_LIMIT, setDraggingPaths, setShiftHeld, useQuickImport } from './quickImport';
 import { ReceiptScanDialog } from './ReceiptScanDialog';
 import { ScanDialog } from './ScanDialog';
 import './import.css';
@@ -16,18 +17,42 @@ import './import.css';
  */
 export function ImportHost() {
   const client = useClient();
+  const catalog = useCatalog();
   const flow = useImport((s) => s.flow);
-  const [dragging, setDragging] = useState(false);
+  const scope = useApp((s) => s.scope);
+  const draggingPaths = useQuickImport((s) => s.draggingPaths);
+  const shiftHeld = useQuickImport((s) => s.shiftHeld);
 
   useEffect(() => bindClient(client), [client]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => setShiftHeld(e.shiftKey);
+    const onBlur = () => setShiftHeld(false);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
   useEffect(
     () =>
       client.onFileDrop((e) => {
-        setDragging(e.type === 'enter');
-        if (e.type === 'drop') previewDropped(e.paths);
+        setDraggingPaths(e.type === 'enter' ? e.paths : null);
+        if (e.type === 'drop') previewDropped(e.paths, { forceDialog: useQuickImport.getState().shiftHeld });
       }),
     [client],
   );
+
+  const dragging = draggingPaths !== null;
+  const count = draggingPaths?.length ?? 0;
+  const quickCapable = !flow && !shiftHeld && count > 0 && count <= QUICK_IMPORT_LIMIT;
+  // In Inbox, the inline Inbox Drop Strip illuminates directly instead of a full-screen curtain.
+  const handledInline = dragging && scope.kind === 'inbox' && quickCapable;
+  const showOverlay = dragging && !handledInline;
+  const folderName = scope.kind === 'folder' ? catalog.folders.get(scope.id)?.name : undefined;
+  const quickInFolder = showOverlay && scope.kind === 'folder' && quickCapable;
 
   return (
     <>
@@ -36,12 +61,22 @@ export function ImportHost() {
       {flow?.step === 'scan' && <ScanDialog key={flow.id} flow={flow} />}
       {flow?.step === 'receipt' && <ReceiptScanDialog key={flow.id} flow={flow} />}
       {flow?.step === 'password' && <PasswordDialog key={flow.id} flow={flow} />}
-      {dragging && (
+      {showOverlay && (
         <div className="imp-drop" aria-hidden="true">
           <div className="imp-drop-card">
-            <Icon name="plus" size={22} />
-            <p className="imp-drop-text">Drop to add to your library</p>
-            <p className="imp-drop-sub">Files and folders are copied. Your originals stay where they are.</p>
+            <Icon name={quickInFolder ? 'upload' : 'plus'} size={22} />
+            <p className="imp-drop-text">
+              {quickInFolder
+                ? `Quick-import ${count === 1 ? '1 file' : `${count} files`} into ${folderName ?? 'folder'}`
+                : shiftHeld
+                  ? 'Drop to open batch import options'
+                  : 'Drop to add to your library'}
+            </p>
+            <p className="imp-drop-sub">
+              {quickInFolder
+                ? 'Imports immediately without a dialog. Drop a folder or hold Shift for batch options.'
+                : 'Files and folders are copied. Your originals stay where they are.'}
+            </p>
           </div>
         </div>
       )}

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useApp } from '../app/state';
 import { useCatalog, useClient, useSidebar, type DocumentRecord, type SearchHit, type SortOrder } from '../client';
+import { InboxIntake } from '../inbox/InboxIntake';
 import { requestImport } from '../import/actions';
+import { useQuickImport } from '../import/quickImport';
 import { AddMenu } from '../shell/Topbar';
 import { Button, Logo } from '../ui';
 import { toggleStar, trashOrRestore } from './actions';
@@ -56,19 +58,29 @@ export function LibraryView() {
   // A new view of the library starts with an empty selection.
   useEffect(() => setSelection([]), [filters, text, setSelection]);
 
+  const inboxProcessing = useQuickImport((s) => s.items.some((it) => it.folderId === null));
+
   // Split always shows a document from the view: the first one (the best hit while searching)
   // whenever the open one is not in it. Not while a refetch runs: a cached view may predate a
   // document just created and opened (scan, receipt), which the refetch brings in. Nor for one
   // opened from elsewhere that may sit on a page not loaded yet; one seen here and gone has left.
+  // In an empty view, clear selectedId so a document from another scope never lingers in the reader.
+  // While quick-importing into Inbox with no document open yet, hold auto-select so the live tray stays wide.
   const seen = useRef<string | null>(null);
   if (selectedId && ids.includes(selectedId)) seen.current = selectedId;
   const unloaded = !!selectedId && selectedId !== seen.current && !!page.hasNextPage;
   const settled = searching ? search.settled : list.isSuccess && !list.isPlaceholderData;
-  const fallback = settled && !page.isFetching && !unloaded && !ids.includes(selectedId ?? '') ? (hits?.[0] ?? { document: docs[0], page: 1 }) : undefined;
+  const holdInboxAutoSelect = scope.kind === 'inbox' && selectedId === null && inboxProcessing;
+  const fallback =
+    settled && !page.isFetching && !unloaded && !holdInboxAutoSelect && !ids.includes(selectedId ?? '')
+      ? (hits?.[0] ?? { document: docs[0], page: 1 })
+      : undefined;
   // Selects without opening: at narrow widths that would pop the overlay unasked.
   useEffect(() => {
-    if (layout === 'split' && fallback?.document) useApp.setState({ selectedId: fallback.document.id, page: fallback.page ?? 1 });
-  }, [layout, fallback?.document?.id, fallback?.page]);
+    if (layout !== 'split' || !settled || page.isFetching || unloaded) return;
+    if (fallback?.document) useApp.setState({ selectedId: fallback.document.id, page: fallback.page ?? 1 });
+    else if (ids.length === 0 && selectedId !== null) useApp.setState({ selectedId: null, page: 1 });
+  }, [layout, settled, page.isFetching, unloaded, fallback?.document?.id, fallback?.page, ids.length, selectedId]);
 
   const openDoc = (index: number) => open(ids[index], hits?.[index]?.page ?? 1);
 
@@ -141,9 +153,13 @@ export function LibraryView() {
     onFocusMove,
   };
 
+  const showInboxEmptyHero = !searching && !hasFilters(filters) && scope.kind === 'inbox' && settled && total === 0;
+
   let body;
   if (!searching && !hasFilters(filters) && scope.kind === 'library' && sidebar?.status.documentCount === 0) {
     body = <FirstRun />;
+  } else if (showInboxEmptyHero) {
+    body = null;
   } else if (settled && total === 0) {
     body = searching ? (
       <NoResults text={text} outside={first && 'matchesOutsideScope' in first ? first.matchesOutsideScope : 0} pending={first && 'pendingPages' in first ? first.pendingPages : 0} />
@@ -177,6 +193,7 @@ export function LibraryView() {
         onSort={searching ? setSearchSort : setSort}
       />
       {searchMeta && total !== 0 && <SearchNotes outside={searchMeta.matchesOutsideScope} pending={searchMeta.pendingPages} />}
+      {!searching && !hasFilters(filters) && <InboxIntake emptyInbox={showInboxEmptyHero} />}
       {body}
       <p className="sr-only" role="status" aria-live="polite">{announce}</p>
       {selection.length > 0 && <BatchBar docs={docs.filter((d) => selection.includes(d.id))} inTrash={inTrash} />}

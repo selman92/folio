@@ -17,6 +17,7 @@
 .set-group + .set-group { padding-top: 20px; border-top: 1px solid var(--line-subtle); }
 .set-group h3 { font-size: 0.8438rem; font-weight: 600; color: var(--ink); }
 .set-group h4 { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--ink); }
+.set-group > p { margin: 0; font-size: 0.7813rem; line-height: 1.45; color: var(--ink-2); }
 
 .set-strong { display: block; font-weight: 550; color: var(--ink); }
 .set-hint { display: block; font-size: 0.75rem; line-height: 1.45; color: var(--ink-3); }

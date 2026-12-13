@@ -51,11 +51,7 @@ export function TelegramSection() {
     <>
       <section className="set-group" aria-labelledby="set-h-telegram">
         <h3 id="set-h-telegram">Telegram bot</h3>
-        <p>
-          Send PDFs, photos, or receipts to your own Telegram bot and Folio imports them into your Inbox while running.
-          Files sent to a Telegram bot transit Telegram’s servers (not end-to-end encrypted), and unpolled messages
-          expire on Telegram after about 24 hours if Folio is closed.
-        </p>
+        <p>Send PDFs, photos, or receipts to your bot to import into Inbox (messages expire on Telegram after ~24h if closed).</p>
         {tg.isPending ? (
           <p className="subtle">Checking…</p>
         ) : tg.isError ? (
@@ -125,7 +121,7 @@ function TelegramStateCard({ status: s }: { status: TelegramStatus }) {
         ? ['cloud', `Waiting to pair: ${bot}`, 'Send the one-time /start command below from your Telegram account to bind this bot to you.']
         : s.state === 'needsReconnect'
           ? ['cloud', `Needs reconnecting: ${bot}`, 'Telegram no longer accepts this bot token. Enter a new token below.']
-          : ['off', 'Off', 'No Telegram bot is connected and Folio does not contact Telegram.'];
+          : ['off', 'Off', 'No bot connected.'];
   return (
     <div className="set-state" data-tone={tone}>
       <span className="set-dot" aria-hidden="true" />
@@ -161,13 +157,12 @@ function ConnectForm({
 
   return (
     <div className="set-form">
-      <details className="mail-setup" open={status.state === 'off'}>
-        <summary className="set-strong">Create your private Telegram bot (once, about 1 minute)</summary>
+      <details className="mail-setup">
+        <summary className="set-strong">How to create a bot with @BotFather</summary>
         <ol className="mail-steps">
           <li>Open <b>@BotFather</b> in Telegram and send <span className="mono">/newbot</span>.</li>
           <li>Give your bot a name and a username ending in <span className="mono">bot</span>.</li>
-          <li>Copy the HTTP API token @BotFather gives you and paste it below.</li>
-          <li>After connecting, send the one-time <span className="mono">/start</span> code to your bot so only you can send files to Folio.</li>
+          <li>Paste the HTTP API token below, then send the one-time <span className="mono">/start</span> code to pair.</li>
         </ol>
       </details>
       <label className="set-label-block">
@@ -182,7 +177,7 @@ function ConnectForm({
           aria-invalid={trimmed !== '' && !ok}
           onChange={(e) => setToken(e.target.value)}
         />
-        <span className="set-hint">Kept in this computer’s credential store, never in your library or its backups.</span>
+        <span className="set-hint">Stored in OS keychain.</span>
       </label>
       <div className="set-row">
         <Button variant="primary" disabled={!ok || busy} onClick={() => void submit()}>
@@ -283,11 +278,14 @@ function OptionsSection({ status, saved }: { status: TelegramStatus; saved: (s: 
           <span className="set-hint">Replies with the saved title, item count, and total for receipts.</span>
         </Checkbox>
       </div>
-      <ul className="tg-tips">
-        <li>Caption any photo or PDF with <span className="mono">/receipt</span> to force line-item parsing, or <span className="mono">/doc</span> to skip it.</li>
-        <li>Any other caption is saved as a searchable note on the imported document.</li>
-        <li>Send multiple receipt or scan photos as a single album to combine them into one document.</li>
-      </ul>
+      <details className="mail-setup">
+        <summary className="set-hint">Caption commands (/receipt, /doc, albums)</summary>
+        <ul className="tg-tips">
+          <li>Caption with <span className="mono">/receipt</span> to parse line items, or <span className="mono">/doc</span> to skip.</li>
+          <li>Other captions are saved as a searchable note on the document.</li>
+          <li>Send multiple photos as an album to combine into one document.</li>
+        </ul>
+      </details>
       <div className="set-row">
         <Button onClick={() => void save()}>Save options</Button>
         <SaveNote note={note} at="options" />

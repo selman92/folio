@@ -36,7 +36,7 @@ describe('Mail settings', () => {
     setup(client);
 
     expect(await screen.findByText('Off')).toBeTruthy();
-    expect(screen.getByText(/does not contact any mail server/)).toBeTruthy();
+    expect(screen.getByText(/No mailbox connected\./)).toBeTruthy();
     // The help line names the page and the 2-Step Verification requirement.
     expect(screen.getByText('myaccount.google.com/apppasswords')).toBeTruthy();
     expect(screen.getByText(/requires 2-Step Verification/)).toBeTruthy();
@@ -130,7 +130,7 @@ describe('Mail settings', () => {
     const client = createMockClient();
     const connect = vi.spyOn(client, 'connectMail');
     setup(client);
-    const summary = await screen.findByText('Advanced: read-only access with your own Google sign-in');
+    const summary = await screen.findByText('Advanced: Google OAuth (read-only)');
     const details = summary.closest('details')!;
     expect(details.open).toBe(false);
     fireEvent.click(summary);
@@ -182,7 +182,7 @@ describe('Mail settings', () => {
     expect(button('Reconnect').disabled).toBe(false);
     expect(button('Disconnect')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
-    expect(screen.getByText('Advanced: read-only access with your own Google sign-in').closest('details')!.open).toBe(false);
+    expect(screen.getByText('Advanced: Google OAuth (read-only)').closest('details')!.open).toBe(false);
   });
 
   it('shows needs-reconnecting for Google with the stored client, Advanced open', async () => {
@@ -194,7 +194,7 @@ describe('Mail settings', () => {
     client.getMailStatus = async () => stale;
     setup(client);
     expect(await screen.findByText('Needs reconnecting: you@example.com')).toBeTruthy();
-    expect(screen.getByText('Advanced: read-only access with your own Google sign-in').closest('details')!.open).toBe(true);
+    expect(screen.getByText('Advanced: Google OAuth (read-only)').closest('details')!.open).toBe(true);
     expect(field(/Client ID/).value).toBe(CLIENT_ID);
     expect(button('Reconnect Gmail…').disabled).toBe(false);
   });

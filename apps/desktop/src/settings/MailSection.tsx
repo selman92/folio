@@ -118,10 +118,7 @@ export function MailSection() {
     <>
       <section className="set-group" aria-labelledby="set-h-mail">
         <h3 id="set-h-mail">Email</h3>
-        <p>
-          Connect a mailbox and Folio imports the PDFs attached to new mail into your Inbox while it is running. It checks every few
-          minutes, only reads, and never sends, changes or deletes mail. Message text is never imported.
-        </p>
+        <p>Auto-import PDF attachments from a mailbox (read-only).</p>
         {mail.isPending ? (
           <p className="subtle">Checking…</p>
         ) : mail.isError ? (
@@ -167,7 +164,7 @@ function MailState({ status: s }: { status: MailStatus }) {
       ? ['local', `Connected: ${who}`, s.lastCheckAt ? `Last checked ${when(s.lastCheckAt)}. ${counts}.` : `Not checked yet. ${counts}.`]
       : s.state === 'needsReconnect'
         ? ['cloud', `Needs reconnecting: ${who}`, `${s.lastError ? capital(s.lastError) : refused}. Folio has stopped checking; connect again below.`]
-        : ['off', 'Off', 'No mailbox is connected and Folio does not contact any mail server.'];
+        : ['off', 'Off', 'No mailbox connected.'];
   return (
     <div className="set-state" data-tone={tone}>
       <span className="set-dot" aria-hidden="true" />
@@ -209,10 +206,6 @@ function ConnectForm({ status, busy, note, connect }: {
 
   return (
     <div className="set-form">
-      <p className="set-hint">
-        Sign in with your email address and an app password: a separate password just for Folio, which you can revoke at any time
-        without changing your own.
-      </p>
       <label className="set-label-block">
         <span className="set-label">Email address</span>
         <input
@@ -243,15 +236,14 @@ function ConnectForm({ status, busy, note, connect }: {
             aria-invalid={server.trim() !== '' && !isMailServerName(server)}
             onChange={(e) => setServer(e.target.value)}
           />
-          <span className="set-hint">Your provider’s incoming mail (IMAP) server. Folio connects securely, on port 993.</span>
+          <span className="set-hint">IMAP server (port 993).</span>
         </label>
       )}
       <label className="set-label-block">
         <span className="set-label">App password</span>
         <input className="set-input mono" type="password" value={password} autoComplete="off" spellCheck={false} onChange={(e) => setPassword(e.target.value)} />
         <span className="set-hint">
-          For Gmail, create one at <span className="mono mail-url">{APP_PASSWORDS}</span>, name it “Folio”, and paste it here.
-          Google requires 2-Step Verification for app passwords. Kept in this computer’s credential store, never in your library or its backups.
+          For Gmail, create one at <span className="mono mail-url">{APP_PASSWORDS}</span> (requires 2-Step Verification). Stored in OS keychain.
         </span>
       </label>
       <PastFields value={past} onChange={setPast} atConnect />
@@ -262,7 +254,7 @@ function ConnectForm({ status, busy, note, connect }: {
         <SaveNote note={note} at="connect" />
       </div>
       <details className="mail-advanced" open={reconnect && status.method === 'google' ? true : undefined}>
-        <summary className="set-strong">Advanced: read-only access with your own Google sign-in</summary>
+        <summary className="set-strong">Advanced: Google OAuth (read-only)</summary>
         <GoogleForm status={status} busy={busy} note={note} past={pastReq} connect={connect} />
       </details>
     </div>
@@ -291,21 +283,16 @@ function GoogleForm({ status, busy, note, past, connect }: {
   return (
     <div className="mail-setup">
       <p className="set-hint">
-        Instead of an app password, Folio can use Gmail’s own interface with access that Google limits to reading. Folio has no Google
-        account of its own: you create a private sign-in for it in your Google Cloud account, once (about 10 minutes).
+        Use your own Google Cloud desktop OAuth client for read-only Gmail API access.
       </p>
       <ol className="mail-steps">
-        <li>Open console.cloud.google.com and create a project (any name, e.g. “Folio”).</li>
-        <li>In <b>APIs &amp; Services → Library</b>, find <b>Gmail API</b> and click <b>Enable</b>.</li>
-        <li>Open <b>Google Auth platform → Branding</b>, click <b>Get started</b>, enter an app name and your email, choose <b>External</b> as the audience, and create it.</li>
+        <li>Create a project in console.cloud.google.com.</li>
+        <li>In <b>APIs &amp; Services → Library</b>, enable <b>Gmail API</b>.</li>
+        <li>In <b>Google Auth platform → Branding</b>, set up an <b>External</b> app.</li>
         <li>In <b>Audience → Test users</b>, add your Gmail address.</li>
-        <li>In <b>Data Access</b>, add the scope <span className="mono">gmail.readonly</span>.</li>
-        <li>In <b>Clients</b>, click <b>Create client</b>, choose <b>Desktop app</b>, then copy its client ID and client secret here.</li>
+        <li>In <b>Data Access</b>, add the <span className="mono">gmail.readonly</span> scope.</li>
+        <li>In <b>Clients</b>, create a <b>Desktop app</b> client and paste its ID &amp; secret below.</li>
       </ol>
-      <p className="set-hint">
-        While your Google app is in “Testing”, Google ends the sign-in after 7 days and Folio will ask you to reconnect. Past mail is
-        imported as chosen above.
-      </p>
       <label className="set-label-block">
         <span className="set-label">Client ID</span>
         <input
@@ -321,7 +308,7 @@ function GoogleForm({ status, busy, note, past, connect }: {
       <label className="set-label-block">
         <span className="set-label">Client secret</span>
         <input className="set-input mono" type="password" value={secret} autoComplete="off" spellCheck={false} onChange={(e) => setSecret(e.target.value)} />
-        <span className="set-hint">Kept in this computer’s credential store with the sign-in, never in your library or its backups.</span>
+        <span className="set-hint">Stored in OS keychain.</span>
       </label>
       <div className="set-row">
         <Button disabled={!idOk || past === undefined || busy !== null} onClick={() => void submit()}>
@@ -393,10 +380,7 @@ function PastMail({ status, busy, note, progress, run }: {
   return (
     <section className="set-group" aria-labelledby="set-h-past">
       <h3 id="set-h-past">Import from past mail</h3>
-      <p>
-        Folio looks through mail already in your mailbox, newest first, and imports the attachments your filters below allow, up to
-        the number you choose. Running it again continues further back; nothing is imported twice.
-      </p>
+      <p>Import attachments from existing mail, newest first.</p>
       <PastFields value={past} onChange={setPast} />
       <div className="set-row">
         <Button disabled={!connected || !req || busy !== null} aria-busy={busy === 'past'} onClick={() => req && void run(req)}>
@@ -447,25 +431,23 @@ function Filters({ status, saved }: { status: MailStatus; saved: (s: MailStatus)
   return (
     <section className="set-group" aria-labelledby="set-h-mail-filters">
       <h3 id="set-h-mail-filters">What to import</h3>
-      <p>PDF attachments are imported. Pictures inside a message’s text, signatures and logos are skipped, as are drafts, spam and mail you sent.</p>
+      <p>PDF attachments only; skips inline images, drafts, spam, and sent mail.</p>
       <div className="set-row">
         <Checkbox checked={images} onChange={(e) => setImages(e.target.checked)}>
           <span className="set-strong">Also import photos and scans (JPEG, PNG, TIFF)</span>
-          <span className="set-hint">Only attached files of 20 KB or more.</span>
+          <span className="set-hint">At least 20 KB.</span>
         </Checkbox>
       </div>
       <label className="set-label-block">
         <span className="set-label">Only from these senders</span>
         <textarea className="set-input mail-senders mono" rows={3} value={senders} spellCheck={false} onChange={(e) => setSenders(e.target.value)} placeholder={'billing@example.com\nexample-bank.com'} />
-        <span className="set-hint">One address or domain per line. Leave empty to import from anyone.</span>
+        <span className="set-hint">One address or domain per line (leave empty for any).</span>
       </label>
       <label className="set-label-block">
         <span className="set-label">Only mail in this folder or Gmail label</span>
         <input className="set-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Paperwork" />
         <span className="set-hint">
-          {status.method === 'google'
-            ? 'Leave empty to import from all incoming mail.'
-            : 'Leave empty to watch the Inbox. Mail that a filter moves past the Inbox is only seen in the folder it goes to.'}
+          {status.method === 'google' ? 'Leave empty for all mail.' : 'Leave empty for Inbox.'}
         </span>
       </label>
       <div className="set-row">

@@ -53,8 +53,8 @@ describe('AI opt-in', () => {
     setup('ai', client);
 
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
-    await screen.findByText(/Found at C:\\Tools\\claude.exe/);
-    expect(screen.getByText(/sends extracted page text and catalog names to its cloud provider/)).toBeTruthy();
+    await screen.findByText(/C:\\Tools\\claude\.exe/);
+    expect(screen.getByText(/Sends page text and catalog names to Claude Code/)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /See exactly/ })).toBeNull();
     const enable = button('Turn on and send text to Claude Code');
     await waitFor(() => expect(enable.disabled).toBe(false));
@@ -77,7 +77,7 @@ describe('AI opt-in', () => {
     const update = vi.spyOn(client, 'updateSettings');
     setup('ai', client);
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
-    await screen.findByText(/Found at C:\\Tools\\claude.exe/);
+    await screen.findByText(/C:\\Tools\\claude\.exe/);
     const enable = button('Turn on and send text to Claude Code');
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
@@ -93,7 +93,7 @@ describe('AI opt-in', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
     fireEvent.click(await screen.findByRole('radio', { name: /^Codex/ }));
     expect(button('Turn on and send text to Codex').disabled).toBe(true);
-    expect(screen.getByText(/Codex was not found/)).toBeTruthy();
+    expect(screen.getByText(/Codex is not installed/)).toBeTruthy();
 
     fireEvent.click(radio(/^Custom command/));
     expect(button(/Turn on and send text to a custom command/).disabled).toBe(true);
@@ -107,7 +107,7 @@ describe('AI opt-in', () => {
     setup('ai', client);
 
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
-    await screen.findByText(/Found at C:\\Tools\\gemini\.cmd/);
+    await screen.findByText(/C:\\Tools\\gemini\.cmd/);
 
     for (const preset of ['claude', 'codex', 'agy', 'gemini', 'opencode', 'copilot', 'custom']) {
       expect(document.querySelector(`.set-agent-icon[data-agent="${preset}"] svg`)).toBeTruthy();
@@ -294,7 +294,7 @@ describe('Backup, restore and export', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Export everything/ }));
     fireEvent.click(button('Choose destination'));
     await screen.findByText('D:\\Folio backups');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Name files by their title/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Use document titles as filenames/ }));
     fireEvent.click(radio(/Keep both/));
     fireEvent.click(button('Export'));
     expect(await screen.findByText(/Exported 10 files/)).toBeTruthy();
@@ -373,7 +373,7 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
     expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Organization language: tr');
 
-    fireEvent.click(radio(/Strict \(existing folders & categories only\)/));
+    fireEvent.click(radio(/Strict \(existing only\)/));
     await waitFor(async () => expect((await client.getSettings()).ai.taxonomyStrict).toBe(true));
     expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Taxonomy strictness: strict');
 

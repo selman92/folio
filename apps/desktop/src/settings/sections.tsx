@@ -44,7 +44,6 @@ export function GeneralSection() {
               </label>
             ))}
           </div>
-          <span className="set-hint">System follows your computer’s light or dark appearance.</span>
         </fieldset>
         <div className="set-row">
           <Checkbox
@@ -56,7 +55,7 @@ export function GeneralSection() {
             }}
           >
             <span className="set-strong">Hide thumbnails when presenting</span>
-            <span className="set-hint">Shows the file format instead of each document’s first page, so nothing private shows on a shared screen.</span>
+            <span className="set-hint">Replace cover previews with file format badges.</span>
           </Checkbox>
           <SaveNote note={note} at="thumbs" />
         </div>
@@ -65,13 +64,7 @@ export function GeneralSection() {
       <section className="set-group" aria-labelledby="set-h-lib">
         <h3 id="set-h-lib">Library</h3>
         <p>
-          Your library is a folder on this computer{count !== undefined && <> with {count} {count === 1 ? 'document' : 'documents'}</>}.
-          It holds a copy of every file you add, the catalog of titles, folders, categories, tags and people, the search index and thumbnails.
-          There is no account and nothing is synced.
-        </p>
-        <p>
-          Nothing leaves this computer unless you turn on an AI agent that uses the cloud (AI suggestions) or back up to a
-          destination you choose (Backup and export).
+          Local folder{count !== undefined && <> with {count} {count === 1 ? 'document' : 'documents'}</>}. Stored on this device with no cloud sync.
         </p>
         {dir && (
           <div className="set-pathrow">
@@ -109,10 +102,7 @@ export function ImportSection() {
   return (
     <section className="set-group" aria-labelledby="set-h-watch">
       <h3 id="set-h-watch">Watch folder</h3>
-      <p>
-        Choose a folder, such as where your scanner saves. New files that appear there are copied into your library once they
-        have finished writing, and each file is imported only once. Folio never moves, renames or deletes anything in the watched folder.
-      </p>
+      <p>Auto-copy new files from a folder (like a scanner output) without modifying originals.</p>
       {watch.isPending ? (
         <p className="subtle">Checking…</p>
       ) : watch.isError ? (

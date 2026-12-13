@@ -11,9 +11,9 @@ import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from '
 import { findTaxonomyDuplicates, type TaxonomyDuplicateGroup } from './taxonomyDuplicates';
 
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
-  { id: 'off', label: 'Off', hint: 'Folio makes no filing suggestions.' },
-  { id: 'rules', label: 'Rules only (on this device)', hint: 'Basic keyword & date rules (not an AI model). Cannot understand document meaning or write descriptive titles. Nothing leaves this computer.' },
-  { id: 'cli', label: 'Installed CLI agent', hint: 'Real AI (Claude Code, Codex, Antigravity, Gemini CLI, OpenCode, GitHub Copilot, or a custom command) that reads and understands each document. Usually sends extracted text to the cloud.' },
+  { id: 'off', label: 'Off', hint: 'No automatic suggestions.' },
+  { id: 'rules', label: 'Rules only (on this device)', hint: 'Local keyword & date rules only.' },
+  { id: 'cli', label: 'Installed CLI agent', hint: 'Use an installed AI CLI (Claude, Codex, agy, Gemini, etc.).' },
 ];
 
 const PRESETS: { id: CliPreset; label: string }[] = [
@@ -81,7 +81,7 @@ export function AiSection() {
     <>
       <section className="set-group" aria-labelledby="set-h-ai">
         <h3 id="set-h-ai">AI suggestions</h3>
-        <p>Suggestions propose a title, category, folder and tags for new documents. You review every one before anything changes.</p>
+        <p>Suggest titles, folders, categories, and tags on import.</p>
         <CurrentState ai={ai} />
         <fieldset className="set-field">
           <legend>Provider</legend>
@@ -101,7 +101,6 @@ export function AiSection() {
 
       <section className="set-group" aria-labelledby="set-h-lang">
         <h3 id="set-h-lang">Organization &amp; title language</h3>
-        <p>Keep folders, categories, tags and person roles in one unified language even when importing multi-language documents.</p>
         <label className="set-label-block">
           <span className="set-label">Organization language</span>
           <select
@@ -120,9 +119,7 @@ export function AiSection() {
               <option key={l.code} value={l.code}>{l.label}</option>
             ))}
           </select>
-          <span className="set-hint">
-            Always uses one language for folders, categories, tags and person roles so receipts never split into “Fiş” and “Receipt”.
-          </span>
+          <span className="set-hint">Used for all suggested folders, categories, tags, and roles.</span>
         </label>
         <SaveNote note={note} at="taxonomyLanguage" />
 
@@ -142,7 +139,7 @@ export function AiSection() {
                   )
                 }
               />
-              Reuse existing first, suggest new
+              Reuse first, suggest new
             </label>
             <label>
               <input
@@ -157,14 +154,9 @@ export function AiSection() {
                   )
                 }
               />
-              Strict (existing folders &amp; categories only)
+              Strict (existing only)
             </label>
           </div>
-          <span className="set-hint">
-            {ai.taxonomyStrict
-              ? 'AI will only choose from your existing folders and categories and will not propose new ones.'
-              : 'AI reuses existing folders and categories first, and proposes new ones in your organization language when needed.'}
-          </span>
         </fieldset>
         <SaveNote note={note} at="taxonomyStrict" />
 
@@ -187,7 +179,6 @@ export function AiSection() {
               <option key={l.code || 'auto'} value={l.code}>{l.label}</option>
             ))}
           </select>
-          <span className="set-hint">AI writes an explanatory title so you know what is inside without opening the file.</span>
         </label>
         <SaveNote note={note} at="titleLanguage" />
       </section>
@@ -290,9 +281,7 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
   return (
     <section className="set-group" aria-labelledby="set-h-cleanup">
       <h3 id="set-h-cleanup">Bilingual duplicate cleanup</h3>
-      <p>
-        Detects existing split folders, categories and tags across languages or singular/plural forms and merges them into your organization language with Undo.
-      </p>
+      <p>Merge split folders, categories, and tags across languages.</p>
 
       {error && (
         <p className="set-error" role="alert">{error}</p>
@@ -313,7 +302,7 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
 
       {groups.length === 0 ? (
         !lastMerge && (
-          <p className="set-hint">No bilingual or singular/plural duplicates found in your folders, categories or tags.</p>
+          <p className="set-hint">No duplicates found.</p>
         )
       ) : (
         <>
@@ -354,10 +343,10 @@ function CurrentState({ ai }: { ai: AiSettings }) {
   const [tone, title, detail] =
     ai.provider === 'cli'
       ? ['cloud', `Sends text to ${agentName(ai.cliPreset, ai.cliCommand)}`,
-        `Turned on ${ai.disclosureAcceptedAt ? when(ai.disclosureAcceptedAt) : ''} after you reviewed what is sent. Document text goes to the agent’s provider.`]
+        `Active${ai.disclosureAcceptedAt ? ` since ${when(ai.disclosureAcceptedAt)}` : ''} · sends extracted text to cloud.`]
       : ai.provider === 'rules'
-        ? ['local', 'On this device', 'Rules run on this computer. Nothing is sent anywhere.']
-        : ['off', 'Off', 'No suggestions are made and nothing is sent anywhere.'];
+        ? ['local', 'On this device', 'Local rules only. Nothing leaves this device.']
+        : ['off', 'Off', 'Suggestions disabled.'];
   return (
     <div className="set-state" data-tone={tone}>
       <span className="set-dot" aria-hidden="true" />
@@ -410,10 +399,10 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   };
 
   const detail = (p: CliPreset) => {
-    if (p === 'custom') return 'Any command that reads text on standard input and prints JSON.';
-    if (agents.isPending) return 'Looking for it…';
+    if (p === 'custom') return 'Reads prompt on stdin, prints JSON.';
+    if (agents.isPending) return 'Looking…';
     const a = info(p);
-    return a?.found ? `Found${a.path ? ` at ${a.path}` : ''}${a.version ? `, version ${a.version}` : ''}` : 'Not found on this computer';
+    return a?.found ? `${a.version ? `v${a.version} · ` : ''}${a.path ?? 'Installed'}` : 'Not installed';
   };
 
   return (
@@ -457,7 +446,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       <p className="set-cli-note">
         <Icon name="alert" size={14} />
         <span>
-          {name} sends extracted page text and catalog names to its cloud provider; categories and folders kept local are never sent.
+          Sends page text and catalog names to {name} (kept-local items stay local).
         </span>
       </p>
       {!on && (
@@ -471,7 +460,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       {on && <SaveNote note={note} at="enable" />}
       {!on && !runnable && (
         <span className="set-hint">
-          {preset === 'custom' ? 'Enter the command to run.' : `${name} was not found. Install it or choose another agent.`}
+          {preset === 'custom' ? 'Enter a command to run.' : `${name} is not installed.`}
         </span>
       )}
     </div>
@@ -488,7 +477,7 @@ function Exclusions({ ai, save, note }: { ai: AiSettings; save: Save; note: Note
   return (
     <section className="set-group" aria-labelledby="set-h-local">
       <h3 id="set-h-local">Keep local</h3>
-      <p>Documents filed in these categories or folders are never sent to a CLI agent, for example health, tax or finance papers.</p>
+      <p>Never sent to cloud AI agents.</p>
       <Picker label="Categories" add="Add category" options={categories} value={ai.excludedCategoryIds} onChange={(ids) => set('excludedCategoryIds', ids)} />
       <SaveNote note={note} at="excludedCategoryIds" />
       <Picker label="Folders" add="Add folder" options={folders} value={ai.excludedFolderIds} onChange={(ids) => set('excludedFolderIds', ids)} />

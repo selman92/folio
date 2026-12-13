@@ -34,7 +34,7 @@ describe('Telegram settings', () => {
     setup(client);
 
     expect(await screen.findByText('Off')).toBeTruthy();
-    expect(screen.getByText(/does not contact Telegram/)).toBeTruthy();
+    expect(screen.getByText(/No bot connected\./)).toBeTruthy();
     const go = button('Connect bot…');
     expect(go.disabled).toBe(true);
 

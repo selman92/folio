@@ -12,9 +12,9 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
 use crate::contract::{
-    DatePrecision, DateSource, DuplicateItem, FinalizeReceiptRenderRequest, FolioEvent, ImportBatchReceipt,
-    ImportReceiptRequest, JobStage, ParseReceiptRequest, ParsedReceipt, PendingReceiptRender, ReceiptItem,
-    ReceiptProgress, ReceiptStage,
+    AiProvider, DatePrecision, DateSource, DuplicateItem, FinalizeReceiptRenderRequest, FolioEvent,
+    ImportBatchReceipt, ImportReceiptRequest, JobStage, ParseReceiptRequest, ParsedReceipt, PendingReceiptRender,
+    ReceiptItem, ReceiptProgress, ReceiptStage,
 };
 use crate::db::{Library, enum_to_sql, new_id, now_ms};
 use crate::error::FolioError;
@@ -216,6 +216,8 @@ pub fn import_receipt_to_inbox(
         .collect();
     let (src_sha, src_size) = (src_staged.sha256.clone(), src_staged.size);
 
+    let ai_enabled = settings::get(lib)?.ai.provider != AiProvider::Off;
+
     let lock = store::blob_lock();
     store::place(lib, src_staged)?;
     let out = lib.write(|tx| {
@@ -228,6 +230,7 @@ pub fn import_receipt_to_inbox(
             &sources,
             &page_dims,
             (&src_sha, src_size, src_media, &src_filename),
+            ai_enabled,
         )
     })?;
     drop(lock);
@@ -291,6 +294,8 @@ pub fn finalize_receipt_render(lib: &Library, req: FinalizeReceiptRenderRequest)
     staging.write(&png)?;
     let staged = staging.finish()?;
     let (gen_sha, gen_size) = (staged.sha256.clone(), staged.size);
+
+    let ai_enabled = settings::get(lib)?.ai.provider != AiProvider::Off;
 
     let lock = store::blob_lock();
     store::place(lib, staged)?;
@@ -364,6 +369,16 @@ pub fn finalize_receipt_render(lib: &Library, req: FinalizeReceiptRenderRequest)
             (lib.id(), &rev_gen, extract::ENGINE_VERSION, &batch_id, now),
         )?;
         jobs::enqueue(tx, JobStage::Thumbnail, &rev_gen, 1, "")?;
+        if ai_enabled {
+            let has_pending: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM suggestion WHERE document_id = ?1 AND state = 'pending')",
+                [&req.document_id],
+                |r| r.get(0),
+            )?;
+            if !has_pending {
+                jobs::enqueue(tx, JobStage::Suggest, &rev_gen, 0, extract::ENGINE_VERSION)?;
+            }
+        }
         tx.execute("DELETE FROM pending_receipt_render WHERE document_id = ?1", [&req.document_id])?;
         tx.execute(
             "INSERT INTO change (library_id, group_id, mutation_id, entity_kind, entity_id, new_json, created_at)
@@ -748,6 +763,7 @@ fn commit_inbox_receipt(
     sources: &[SourceFile],
     page_dims: &[Option<(f64, f64)>],
     src_info: (&str, u64, &str, &str),
+    ai_enabled: bool,
 ) -> Result<(ImportBatchReceipt, Option<u64>), FolioError> {
     if let Some(receipt) = super::stored_receipt(tx, lib_id, idempotency_key)? {
         return Ok((receipt, None));
@@ -833,7 +849,15 @@ fn commit_inbox_receipt(
         (&doc, lib_id, serde_json::to_string(parsed)?, now),
     )?;
     jobs::enqueue(tx, JobStage::Thumbnail, &rev, 1, "")?;
-    jobs::enqueue(tx, JobStage::Suggest, &rev, 0, "")?;
+    if ai_enabled {
+        jobs::enqueue(tx, JobStage::Suggest, &rev, 0, extract::ENGINE_VERSION)?;
+        // Defer briefly so the desktop UI can finalize the archival receipt PNG (Rev 2) first,
+        // avoiding a duplicate/cancelled AI run while still acting as a headless fallback.
+        tx.execute(
+            "UPDATE job SET not_before = ?1 WHERE revision_id = ?2 AND stage = 'suggest' AND state = 'queued'",
+            (now + 3_000, &rev),
+        )?;
+    }
     search::index_metadata(tx, std::slice::from_ref(&doc))?;
     tx.execute(
         "INSERT INTO change (library_id, group_id, mutation_id, entity_kind, entity_id, new_json, created_at)
@@ -1625,6 +1649,124 @@ mod tests {
 
         // Idempotent second call succeeds and changes nothing.
         finalize_receipt_render(&lib, FinalizeReceiptRenderRequest { document_id: doc_id.clone(), rendered_png_base64: b64 }).unwrap();
+
+        drop(lib);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&src_dir);
+    }
+
+    #[test]
+    fn finalize_receipt_render_queues_auto_suggestion() {
+        let dir = std::env::temp_dir().join(new_id("folio-receipt-autosuggest-test"));
+        let src_dir = std::env::temp_dir().join(new_id("folio-receipt-autosuggest-src"));
+        fs::create_dir_all(&src_dir).unwrap();
+        let lib = Library::open(&dir).unwrap();
+
+        let src = src_dir.join("receipt.jpg");
+        fs::write(&src, fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/IMG_4821.jpg")).unwrap()).unwrap();
+        let path_str = src.to_string_lossy().into_owned();
+        let parsed = ParsedReceipt {
+            title: "2026-12-12 Migros Fişi".into(),
+            merchant: "Migros".into(),
+            subtitle: None,
+            date: Some("2026-12-12".into()),
+            time: Some("16:42".into()),
+            receipt_number: None,
+            currency: "₺".into(),
+            items: vec![ReceiptItem { name: "Süt 1L".into(), quantity: None, price: "45.90".into(), translation: None }],
+            subtotal: None,
+            tax: None,
+            discount: None,
+            total: "45.90".into(),
+            payment_method: None,
+            notes: None,
+            raw_text: String::new(),
+            parser: "rules".into(),
+            translated_to: None,
+            source_language: None,
+            ai_error: None,
+        };
+        let mut png_bytes = Vec::new();
+        image::RgbaImage::new(128, 256)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .unwrap();
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+
+        // With AiProvider::Off, neither Revision 1 nor Revision 2 enqueues a suggest job.
+        let off_res = import_receipt_to_inbox(&lib, &[path_str.clone()], &parsed, "tg:off:1", "telegram:off").unwrap();
+        let off_doc_id = &off_res.document_ids[0];
+        let off_rev1 = crate::catalog::get_document(&lib, off_doc_id).unwrap().revision_id;
+        let off_r1_count: i64 = lib
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&off_rev1], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(off_r1_count, 0);
+        finalize_receipt_render(&lib, FinalizeReceiptRenderRequest { document_id: off_doc_id.clone(), rendered_png_base64: b64.clone() }).unwrap();
+        let off_rev2 = crate::catalog::get_document(&lib, off_doc_id).unwrap().revision_id;
+        let off_r2_count: i64 = lib
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&off_rev2], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(off_r2_count, 0);
+
+        // Enable local rules AI and create a matching tag candidate so rules::propose yields a suggestion.
+        let mut s = settings::get(&lib).unwrap();
+        s.ai.provider = AiProvider::Rules;
+        settings::update(&lib, s).unwrap();
+        crate::catalog::save_tag(&lib, crate::contract::TagInput { id: None, name: "Migros".into() }).unwrap();
+
+        let src2 = src_dir.join("receipt2.jpg");
+        let mut img_bytes = fs::read(&src).unwrap();
+        img_bytes.push(0); // distinct sha256 from `off` receipt above
+        fs::write(&src2, &img_bytes).unwrap();
+        let path_str2 = src2.to_string_lossy().into_owned();
+
+        let res = import_receipt_to_inbox(&lib, &[path_str2], &parsed, "tg:on:1", "telegram:on").unwrap();
+        let doc_id = &res.document_ids[0];
+        let rev1 = crate::catalog::get_document(&lib, doc_id).unwrap().revision_id;
+        let (r1_state, r1_not_before): (String, i64) = lib
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT state, not_before FROM job WHERE revision_id = ?1 AND stage = 'suggest'",
+                    [&rev1],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(r1_state, "queued");
+        assert!(r1_not_before > 0);
+
+        finalize_receipt_render(&lib, FinalizeReceiptRenderRequest { document_id: doc_id.clone(), rendered_png_base64: b64 }).unwrap();
+        let rev2 = crate::catalog::get_document(&lib, doc_id).unwrap().revision_id;
+        assert_ne!(rev2, rev1);
+
+        let r1_after: String = lib
+            .read(|c| Ok(c.query_row("SELECT state FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&rev1], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(r1_after, "cancelled");
+
+        let (r2_state, r2_not_before): (String, i64) = lib
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT state, not_before FROM job WHERE revision_id = ?1 AND stage = 'suggest'",
+                    [&rev2],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(r2_state, "queued");
+        assert_eq!(r2_not_before, 0);
+
+        for _ in 0..10 {
+            if !jobs::run_next(&lib).unwrap() {
+                break;
+            }
+        }
+        let r2_done: String = lib
+            .read(|c| Ok(c.query_row("SELECT state FROM job WHERE revision_id = ?1 AND stage = 'suggest'", [&rev2], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(r2_done, "done");
+        let suggestion = crate::catalog::get_suggestion(&lib, doc_id).unwrap();
+        assert!(suggestion.is_some(), "expected pending Inbox suggestion without calling request_suggestion");
 
         drop(lib);
         let _ = fs::remove_dir_all(&dir);

@@ -338,8 +338,13 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
 
             <div className="rcpt-preview-wrap" aria-label="Generated receipt preview">
               <span className="rcpt-preview-label">Generated receipt preview</span>
-              <div className="rcpt-paper">
-                <img src={previewUrl} alt={`Generated receipt preview for ${draft.merchant}`} />
+              <div className="rcpt-printer">
+                <div className="rcpt-slot" aria-hidden="true" />
+                <div className="rcpt-paper-stage">
+                  <div className="rcpt-paper">
+                    <img src={previewUrl} alt={`Generated receipt preview for ${draft.merchant}`} />
+                  </div>
+                </div>
               </div>
             </div>
           </div>

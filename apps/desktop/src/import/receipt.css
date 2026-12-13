@@ -165,13 +165,54 @@
   letter-spacing: 0.04em;
 }
 
+.rcpt-printer {
+  width: 100%;
+  max-width: 324px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rcpt-slot {
+  width: 100%;
+  height: 9px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 14%, var(--bg));
+  border: 1px solid var(--line);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, .45);
+}
+
+[data-theme="slate"] .rcpt-slot {
+  background: #08090C;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .85);
+}
+
+.rcpt-paper-stage {
+  width: 100%;
+  padding: 0 7px 10px;
+  overflow: hidden;
+}
+
 .rcpt-paper {
   width: 100%;
   max-width: 310px;
-  border-radius: 3px;
+  margin: 0 auto;
+  border-radius: 0 0 4px 4px;
   overflow: hidden;
   box-shadow: var(--shadow-paper);
   background: #fcfbf8;
+  animation: rcpt-print-feed 480ms cubic-bezier(.16, 1, .3, 1);
+}
+
+@keyframes rcpt-print-feed {
+  from {
+    transform: translateY(-28%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }
 
 .rcpt-paper img {

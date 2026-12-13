@@ -263,6 +263,11 @@ contract! {
         /// The page's text, only for formats with no page image (plain text, Markdown):
         /// the reader shows it in place of the image.
         pub text: Option<String>,
+        /// Extracted or OCR text for image/PDF pages (including structured receipt lines),
+        /// used by the reader's Items / Text view toggle.
+        #[serde(default)]
+        #[ts(optional)]
+        pub extracted_text: Option<String>,
     }
 
     /// A rectangle as fractions of the page (0..1), origin top-left.

@@ -15,4 +15,9 @@ width: number, height: number, textBoxes: Array<TextBox>, highlights: Array<Rect
  * The page's text, only for formats with no page image (plain text, Markdown):
  * the reader shows it in place of the image.
  */
-text: string | null, };
+text: string | null, 
+/**
+ * Extracted or OCR text for image/PDF pages (including structured receipt lines),
+ * used by the reader's Items / Text view toggle.
+ */
+extractedText?: string, };

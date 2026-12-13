@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useApp } from '../app/state';
 import {
   isFolioError, queryKeys, useClient, useDocument, usePage,
@@ -8,7 +8,9 @@ import {
 import { useUpdateDocument } from '../inspector/useUpdateDocument';
 import { Button, Highlight, Icon, IconButton, isTyping, modalOpen } from '../ui';
 import * as actions from './actions';
-import { nextZoom, useReader, type Zoom } from './readerState';
+import { parseStructuredReceipt } from './parseReceiptText';
+import { nextZoom, useReader, type ReaderMode, type Zoom } from './readerState';
+import { ExtractedTextView, ReceiptItemsView } from './ReceiptTextView';
 import './reader.css';
 
 type Action = [label: string, run: (doc: DocumentRecord) => void];
@@ -50,6 +52,10 @@ export const RECOVERY: Record<DocumentFlag, { title: string; body: string; actio
 /** Flags that leave nothing to show when the page has no image. */
 const BLOCKING: DocumentFlag[] = ['needsPassword', 'previewUnavailable', 'originalMissing'];
 const DEFAULT_ASPECT = 400 / 552;
+/** Taller than ~1:2.1 (e.g. supermarket receipts) switches to scroll-to-read width sizing. */
+const TALL_ASPECT = 0.48;
+/** Comfortable default CSS pixel width for tall receipts at 100% zoom. */
+const TALL_BASE_WIDTH = 460;
 
 /** Page-fraction rectangle as absolute CSS percentages. */
 export const rectStyle = (r: Rect): CSSProperties => ({
@@ -99,6 +105,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   const pages = Math.max(1, doc.pageCount);
   const current = Math.min(Math.max(1, page), pages);
   const zoom = useReader((s) => s.views[rev]?.zoom ?? 1);
+  const savedMode = useReader((s) => s.views[rev]?.mode ?? 'image');
   const remember = useReader((s) => s.remember);
   const evidence = useReader((s) => (s.evidence?.documentId === doc.id ? s.evidence.items : null));
 
@@ -110,26 +117,60 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   const findInput = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
+  const lastWheelZoom = useRef(0);
+  const [tallRev, setTallRev] = useState<string | null>(null);
 
   const term = (findOpen && findTerm) || query.trim();
+  // Generated receipts (hasSourceScan), tall strips, and zoomed views request x2 crisp pixels.
+  const highRes =
+    zoom === 'width' ||
+    (typeof zoom === 'number' && zoom > 1.25) ||
+    (doc.hasSourceScan && zoom !== 'page') ||
+    (tallRev === rev && zoom !== 'page');
   const req = (p: number, highlight = term): GetPageRequest => ({
     revisionId: rev,
     page: p,
-    scale: zoom === 'width' || zoom > 1.25 ? 'x2' : 'x1',
+    scale: highRes ? 'x2' : 'x1',
     highlight: highlight || undefined,
   });
   const pageQuery = usePage(doc.pageCount > 0 ? req(current) : null);
   const view = pageQuery.data;
   const error = pageQuery.error;
 
+  const aspect = view && view.height > 0 ? view.width / view.height : DEFAULT_ASPECT;
+  const isTall = !!view && view.height > 0 && aspect < TALL_ASPECT;
+  useEffect(() => {
+    if (isTall && tallRev !== rev) setTallRev(rev);
+  }, [isTall, tallRev, rev]);
+
+  const extractedText = view?.extractedText?.trim() ? view.extractedText : null;
+  const structuredReceipt = useMemo(
+    () => (extractedText ? parseStructuredReceipt(extractedText) : null),
+    [extractedText],
+  );
+  const hasTextToggle = !!view?.imageUrl && !!extractedText;
+  const mode: ReaderMode = hasTextToggle ? savedMode : 'image';
+
   const go = (p: number) => setPage(Math.min(Math.max(1, p), pages));
   const setZoom = (z: Zoom) => remember(rev, { zoom: z });
+  const setMode = (m: ReaderMode) => remember(rev, { mode: m });
   const stepZoom = (dir: 1 | -1) => {
-    let from = zoom;
-    if (from === 'width') {
-      // Express fit-width as a multiple of fit-page so the next step continues from what is on screen.
-      const ratio = (paperRef.current?.offsetHeight ?? 0) / Math.min(canvasRef.current?.clientHeight ?? 0, 680);
-      from = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+    let from: number;
+    if (zoom === 'width') {
+      if (isTall) {
+        const baseW = Math.min(canvasRef.current?.clientWidth ?? TALL_BASE_WIDTH, TALL_BASE_WIDTH);
+        const ratio = (paperRef.current?.offsetWidth ?? baseW) / Math.max(baseW, 1);
+        from = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+      } else {
+        const ratio = (paperRef.current?.offsetHeight ?? 0) / Math.min(canvasRef.current?.clientHeight ?? 0, 680);
+        from = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+      }
+    } else if (zoom === 'page') {
+      // Stepping in from whole-receipt overview jumps straight to comfortable 100% reading width.
+      setZoom(dir > 0 ? 1 : 0.5);
+      return;
+    } else {
+      from = zoom;
     }
     setZoom(nextZoom(from, dir));
   };
@@ -152,6 +193,22 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
     const mark = paper?.querySelector<HTMLElement>('.rd-hl, .rd-evidence');
     if (canvas && paper && mark) canvas.scrollTop = paper.offsetTop + mark.offsetTop - canvas.clientHeight / 3;
   }, [view, evidence, zoom]);
+
+  // Ctrl/Cmd + wheel zooms smoothly on the document image canvas.
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || mode !== 'image') return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelZoom.current < 110) return;
+      lastWheelZoom.current = now;
+      stepZoom(e.deltaY < 0 ? 1 : -1);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  });
 
   // Ctrl/Cmd+F opens find within the document instead of the webview's own find; not behind a
   // dialog, and not while typing in another field.
@@ -227,8 +284,10 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   const noPreview = doc.pageCount === 0 && !cardFlag && !doc.flags.includes('indexing');
   const notes = doc.flags.filter((f) => f !== cardFlag);
   const marks = evidence?.filter((e) => e.page === current && e.rect) ?? [];
-  const aspect = view && view.height > 0 ? view.width / view.height : DEFAULT_ASPECT;
-  const paperStyle = { '--rd-aspect': aspect, '--rd-zoom': zoom === 'width' ? 1 : zoom } as CSSProperties;
+  const numericZoom = typeof zoom === 'number' ? zoom : 1;
+  const paperStyle = { '--rd-aspect': aspect, '--rd-zoom': numericZoom } as CSSProperties;
+  const fitAttr = zoom === 'width' ? 'width' : zoom === 'page' ? 'page' : undefined;
+  const zoomLabel = zoom === 'width' ? 'Width' : zoom === 'page' ? 'Whole' : `${Math.round(zoom * 100)}%`;
 
   return (
     <div className="rd" onKeyDown={onKeyDown}>
@@ -237,6 +296,28 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
           <h2 className="rd-title">{doc.title}</h2>
           <span className="rd-orig mono">{doc.originalFilename}</span>
         </div>
+        {hasTextToggle && (
+          <div className="rd-mode-seg" role="tablist" aria-label="View mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'image'}
+              className={`rd-mode-tab${mode === 'image' ? ' is-active' : ''}`}
+              onClick={() => setMode('image')}
+            >
+              Image
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'text'}
+              className={`rd-mode-tab${mode === 'text' ? ' is-active' : ''}`}
+              onClick={() => setMode('text')}
+            >
+              {structuredReceipt ? 'Items' : 'Text'}
+            </button>
+          </div>
+        )}
         {doc.reviewState === 'inbox' && <span className="rd-badge">Needs review</span>}
         <IconButton
           icon="star"
@@ -259,9 +340,21 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
       )}
 
       <div className="rd-stage">
-        <div className="rd-canvas" ref={canvasRef} tabIndex={0} role="region" aria-label={`Page ${current} of ${pages}`}>
-          {view?.imageUrl ? (
-            <div className="rd-paper" ref={paperRef} style={paperStyle} data-fit={zoom === 'width' ? 'width' : undefined}>
+        <div className={`rd-canvas${mode === 'text' ? ' is-text' : ''}`} ref={canvasRef} tabIndex={0} role="region" aria-label={`Page ${current} of ${pages}`}>
+          {mode === 'text' && extractedText ? (
+            structuredReceipt ? (
+              <ReceiptItemsView doc={doc} receipt={structuredReceipt} rawText={extractedText} highlightTerm={term} />
+            ) : (
+              <ExtractedTextView text={extractedText} highlightTerm={term} />
+            )
+          ) : view?.imageUrl ? (
+            <div
+              className="rd-paper"
+              ref={paperRef}
+              style={paperStyle}
+              data-tall={isTall ? 'true' : undefined}
+              data-fit={fitAttr}
+            >
               <img src={view.imageUrl} alt={`Page ${view.page} of ${doc.title}`} draggable={false} />
               {view.highlights.map((r, i) => <span key={`h${i}`} className="rd-hl paper-highlight" style={rectStyle(r)} />)}
               {marks.map((e, i) => <span key={`e${i}`} className="rd-evidence" style={rectStyle(e.rect!)} />)}
@@ -275,7 +368,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
               )}
             </div>
           ) : view?.text != null && !cardFlag ? (
-            <div className="rd-paper rd-plain" ref={paperRef} style={paperStyle} data-fit={zoom === 'width' ? 'width' : undefined}>
+            <div className="rd-paper rd-plain" ref={paperRef} style={paperStyle} data-fit={fitAttr}>
               <pre className="rd-plain-text">
                 <Highlight text={view.text} offsets={termOffsets(view.text, term)} />
               </pre>
@@ -336,10 +429,32 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
           <IconButton icon="left" label="Previous page" size={14} disabled={current <= 1} onClick={() => go(current - 1)} />
           <PageJump current={current} pages={pages} go={go} />
           <IconButton icon="right" label="Next page" size={14} disabled={current >= pages} onClick={() => go(current + 1)} />
-          <span className="rd-dock-sep" />
-          <IconButton icon="zoomOut" label="Zoom out" size={14} onClick={() => stepZoom(-1)} />
-          <IconButton icon="zoom" label="Zoom in" size={14} onClick={() => stepZoom(1)} />
-          <IconButton icon="fitWidth" label="Fit width" size={14} active={zoom === 'width'} onClick={() => setZoom(zoom === 'width' ? 1 : 'width')} />
+          {mode === 'image' && (
+            <>
+              <span className="rd-dock-sep" />
+              <IconButton icon="zoomOut" label="Zoom out" size={14} onClick={() => stepZoom(-1)} />
+              <button
+                type="button"
+                className="rd-zoom-readout mono"
+                title="Reset zoom to 100%"
+                aria-label={`Zoom ${zoomLabel}, reset to 100%`}
+                onClick={() => setZoom(1)}
+              >
+                {zoomLabel}
+              </button>
+              <IconButton icon="zoom" label="Zoom in" size={14} onClick={() => stepZoom(1)} />
+              <IconButton icon="fitWidth" label="Fit width" size={14} active={zoom === 'width'} onClick={() => setZoom(zoom === 'width' ? 1 : 'width')} />
+              {isTall && (
+                <IconButton
+                  icon="fitPage"
+                  label="Fit whole receipt"
+                  size={14}
+                  active={zoom === 'page'}
+                  onClick={() => setZoom(zoom === 'page' ? 1 : 'page')}
+                />
+              )}
+            </>
+          )}
           <span className="rd-dock-sep" />
           <IconButton
             icon="search"

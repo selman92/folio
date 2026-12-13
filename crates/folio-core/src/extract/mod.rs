@@ -49,8 +49,8 @@ const MAX_WORD_BYTES: usize = 512;
 const MAX_PAGE_TEXT_BYTES: usize = 1 << 20;
 const MAX_MESSAGE_BYTES: u64 = 16 << 20;
 const MAX_PNG_BYTES: u64 = 64 << 20;
-/// Render height cap as a multiple of the bucket width (tall supermarket receipts).
-const MAX_RENDER_ASPECT: u32 = 10;
+/// Render height cap as a multiple of the bucket width (very tall supermarket receipts).
+const MAX_RENDER_ASPECT: u32 = 25;
 /// Longest the worker may stay silent: one OCR page, or one render.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(120);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -205,6 +205,7 @@ pub fn get_page(lib: &Library, req: GetPageRequest) -> Result<PageView, FolioErr
             .into_iter()
             .filter_map(|(s, e, rect)| Some(TextBox { text: text.get(s..e)?.to_owned(), rect }))
             .collect();
+        let extracted_text = (!plain && !text.trim().is_empty()).then_some(text.clone());
         Ok(PageView {
             revision_id: req.revision_id,
             page: req.page,
@@ -214,6 +215,7 @@ pub fn get_page(lib: &Library, req: GetPageRequest) -> Result<PageView, FolioErr
             text_boxes,
             highlights,
             text: plain.then_some(text),
+            extracted_text,
         })
     })
 }
@@ -265,7 +267,7 @@ fn render(lib: &Library, revision_id: &str, page: u32, scale: ScaleBucket, passw
     let cache = lib.root().join("cache");
 
     // The cache path is always computed here, never read from `artifact.path` (stored data).
-    let rel = format!("pages/{revision_id}/{page}-{scale_name}-{ENGINE_VERSION}.png");
+    let rel = format!("pages/{revision_id}/{page}-{scale_name}-{ENGINE_VERSION}-r2.png");
     let path = cache.join(&rel);
     // Renders with a password never come from (or go to) the cache. A missing or damaged
     // cache file is simply rendered again.

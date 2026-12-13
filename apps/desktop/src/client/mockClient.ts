@@ -590,7 +590,8 @@ export function createMockClient(): DocumentClient {
       const clause = m.clauses?.[req.page];
       return {
         revisionId: req.revisionId, page: req.page, imageUrl: documentArtUrl(spec(m), req.page),
-        width: artWidth(spec(m)), height: 552, textBoxes: [], highlights: onPage && clause ? [clause] : [], text: null,
+        width: artWidth(spec(m)), height: 552, textBoxes: [], highlights: onPage && clause ? [clause] : [],
+        text: null, extractedText: m.pages[req.page - 1] || undefined,
       };
     },
 

@@ -125,7 +125,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                     if !page_size_ok(pw, ph) {
                         return send(fail(Fail::PreviewUnavailable, "page size out of range"));
                     }
-                    let (w, h) = fit(pw, ph, width, max_height);
+                    let (w, h) = fit(pw, ph, width, max_height.min(MAX_IMAGE_DIM));
                     p.render_with_config(&PdfRenderConfig::new().set_target_size(w as i32, h as i32))
                         .and_then(|b| b.as_image())
                         .map_err(|e| format!("render: {e}"))?
@@ -138,8 +138,13 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                         Ok(img) => img,
                         Err(e) => return send(fail(Fail::PreviewUnavailable, e)),
                     };
-                    let (w, h) = fit(img.width() as f64, img.height() as f64, width.min(img.width()), max_height);
-                    img.resize_exact(w, h, image::imageops::FilterType::Triangle)
+                    let capped_h = max_height.min(MAX_IMAGE_DIM);
+                    let (w, h) = fit(img.width() as f64, img.height() as f64, width.min(img.width()), capped_h);
+                    if w == img.width() && h == img.height() {
+                        img
+                    } else {
+                        img.resize_exact(w, h, image::imageops::FilterType::CatmullRom)
+                    }
                 }
                 Kind::Text => return send(fail(Fail::PreviewUnavailable, "text has no page image")),
             };

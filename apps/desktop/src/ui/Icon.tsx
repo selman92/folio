@@ -63,6 +63,148 @@ export function Icon({ name, size = 16, filled = false }: IconProps) {
   );
 }
 
+export type NavIconName = 'library' | 'inbox' | 'starred' | 'recent' | 'trash';
+
+/**
+ * Primary sidebar icons: airy 1.6px strokes at rest that fill cleanly in the theme accent
+ * when active (SF Symbols style) — harmonizing with Solid Matte folders in Light & Dark.
+ */
+export function NavIcon({ name, active = false, size = 16 }: { name: NavIconName; active?: boolean; size?: number }) {
+  const accent = 'var(--accent)';
+  const cut = 'var(--pill-bg)';
+  const rest = 'currentColor';
+
+  if (name === 'library') {
+    return active ? (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="3.5" y="4" width="17" height="4.2" rx="1.3" fill={accent} />
+        <path d="M5 10h14v7.5A2.5 2.5 0 0116.5 20h-9A2.5 2.5 0 015 17.5V10z" fill={accent} opacity={0.82} />
+        <path d="M9.5 13.5h5" stroke={cut} strokeWidth={1.8} strokeLinecap="round" />
+      </svg>
+    ) : (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="3.5" y="4.2" width="17" height="4" rx="1.2" stroke={rest} strokeWidth={1.6} />
+        <path d="M5.2 8.2h13.6v9.1a2.2 2.2 0 01-2.2 2.2H7.4a2.2 2.2 0 01-2.2-2.2V8.2z" stroke={rest} strokeWidth={1.6} />
+        <path d="M9.8 12.6h4.4" stroke={rest} strokeWidth={1.6} strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (name === 'inbox') {
+    return active ? (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M5.4 4.8A1.8 1.8 0 017.1 3.7h9.8a1.8 1.8 0 011.7 1.1L21 11.5v6.2A2.3 2.3 0 0118.7 20H5.3A2.3 2.3 0 013 17.7v-6.2l2.4-6.7z"
+          fill={accent}
+          fillOpacity={0.22}
+          stroke={accent}
+          strokeWidth={1.6}
+          strokeLinejoin="round"
+        />
+        <path
+          d="M3 12.2h5.1l1.7 2.4h4.4l1.7-2.4H21v5.5A2.3 2.3 0 0118.7 20H5.3A2.3 2.3 0 013 17.7v-5.5z"
+          fill={accent}
+        />
+      </svg>
+    ) : (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M5.4 4.8A1.8 1.8 0 017.1 3.7h9.8a1.8 1.8 0 011.7 1.1L21 11.5v6.2A2.3 2.3 0 0118.7 20H5.3A2.3 2.3 0 013 17.7v-6.2l2.4-6.7z"
+          stroke={rest}
+          strokeWidth={1.6}
+          strokeLinejoin="round"
+        />
+        <path
+          d="M3 12.2h5.1l1.7 2.4h4.4l1.7-2.4H21v5.5A2.3 2.3 0 0118.7 20H5.3A2.3 2.3 0 013 17.7v-5.5z"
+          stroke={rest}
+          strokeWidth={1.6}
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  if (name === 'starred') {
+    return active ? (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 3.2l2.6 5.3 5.85.85-4.23 4.12 1 5.83L12 16.55 6.78 19.3l1-5.83L3.55 9.35l5.85-.85L12 3.2z"
+          fill={accent}
+          stroke={accent}
+          strokeWidth={1.3}
+          strokeLinejoin="round"
+        />
+      </svg>
+    ) : (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 3.4l2.55 5.18 5.72.83-4.14 4.03.98 5.7L12 16.45l-5.11 2.69.98-5.7-4.14-4.03 5.72-.83L12 3.4z"
+          stroke={rest}
+          strokeWidth={1.6}
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  if (name === 'recent') {
+    return active ? (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.6" fill={accent} />
+        <path d="M12 7.5v4.7l3 1.9" stroke={cut} strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ) : (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5" stroke={rest} strokeWidth={1.6} />
+        <path d="M12 7.6v4.6l3 1.8" stroke={rest} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  return active ? (
+    <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M4.5 7h15M9.5 7V4.8c0-.45.35-.8.8-.8h3.4c.45 0 .8.35.8.8V7" stroke={accent} strokeWidth={1.6} strokeLinecap="round" />
+      <path d="M6.8 7h10.4l-.8 11.4a1.8 1.8 0 01-1.8 1.6H9.4a1.8 1.8 0 01-1.8-1.6L6.8 7z" fill={accent} />
+    </svg>
+  ) : (
+    <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M4.5 7h15M9.5 7V4.8c0-.45.35-.8.8-.8h3.4c.45 0 .8.35.8.8V7" stroke={rest} strokeWidth={1.6} strokeLinecap="round" />
+      <path d="M6.8 7h10.4l-.8 11.4a1.8 1.8 0 01-1.8 1.6H9.4a1.8 1.8 0 01-1.8-1.6L6.8 7z" stroke={rest} strokeWidth={1.6} strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Solid Matte Sculpted folder icon with a peeking archival paper edge. Zero glow. */
+export function FolderIcon({ size = 16, active = false }: { size?: number; active?: boolean }) {
+  const back = active ? 'var(--folder-active-back)' : 'var(--folder-back)';
+  const front = active ? 'var(--folder-active-front)' : 'var(--folder-front)';
+  const bevel = active ? 'var(--folder-active-bevel)' : 'var(--folder-bevel)';
+  const paper = active ? 'var(--folder-active-paper)' : 'var(--folder-paper)';
+  return (
+    <svg
+      className="folder-icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M2.5 7A2.5 2.5 0 015 4.5h4.2c.6 0 1.2.28 1.55.76L11.8 6.7H19A2.5 2.5 0 0121.5 9.2v8.3A2.5 2.5 0 0119 20H5a2.5 2.5 0 01-2.5-2.5V7z"
+        fill={back}
+      />
+      <rect className="folder-icon-paper" x="5.5" y="7.8" width="13" height="6" rx="1.2" fill={paper} />
+      <g className="folder-icon-front">
+        <path
+          d="M2.5 10.2c0-.95.75-1.7 1.7-1.7h15.6c.95 0 1.7.75 1.7 1.7v7.3A2.5 2.5 0 0119 20H5a2.5 2.5 0 01-2.5-2.5v-7.3z"
+          fill={front}
+        />
+        <path d="M4.2 9.1h15.6" stroke={bevel} strokeWidth={0.9} strokeLinecap="round" opacity={0.65} />
+      </g>
+    </svg>
+  );
+}
+
 /** The Folio mark. */
 export function Logo({ size = 22 }: { size?: number }) {
   return (

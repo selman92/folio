@@ -25,8 +25,11 @@
   grid-area: sidebar;
   min-height: 0;
   overflow-y: auto;
-  background: var(--bg-rail);
+  background: var(--rail-grad);
   border-right: 1px solid var(--line);
+}
+[data-theme="slate"] .app-sidebar {
+  box-shadow: inset -1px 0 0 rgba(0, 0, 0, .48);
 }
 .app-topbar {
   grid-area: topbar;

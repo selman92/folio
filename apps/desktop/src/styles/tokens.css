@@ -8,6 +8,7 @@
 
   /* Motion: feedback, menus, panels (plan §02). */
   --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-spring: cubic-bezier(.22, 1, .36, 1);
   --dur-fast: 120ms;
   --dur-menu: 180ms;
   --dur-panel: 220ms;
@@ -18,9 +19,21 @@
 [data-theme="vellum"] {
   --bg: #FFFFFF;
   --bg-rail: #F7F6F3;
+  --rail-grad: linear-gradient(180deg, #F8F7F4 0%, #F4F2ED 100%);
   --bg-well: #F1EFEA;
   --bg-hover: #EFECE6;
   --bg-active: #EAE6DE;
+  --pill-bg: #FFFFFF;
+  --pill-border: rgba(24,24,22,.09);
+  --pill-bevel: 0 1px 3px rgba(24,24,22,.06), inset 0 1px 0 rgba(255,255,255,.9);
+  --folder-back: #A49F95;
+  --folder-front: #C2BCB1;
+  --folder-bevel: #DCD6CB;
+  --folder-paper: #FFFFFF;
+  --folder-active-back: #94391C;
+  --folder-active-front: #C0522D;
+  --folder-active-bevel: #DC7D5C;
+  --folder-active-paper: #FFFDF9;
   --bg-card: #FFFFFF;
   --bg-input: #F3F1EC;
   --ink: #181816;
@@ -48,27 +61,39 @@
   color-scheme: light;
 }
 
-/* Slate: precision obsidian dark. */
+/* Slate: precision matte obsidian dark. */
 [data-theme="slate"] {
-  --bg: #0E1012;
-  --bg-rail: #131518;
-  --bg-well: #171A1E;
-  --bg-hover: #1D2025;
-  --bg-active: #252930;
-  --bg-card: #15181C;
-  --bg-input: #171A1E;
-  --ink: #F2F4F7;
-  --ink-2: #9AA1AD;
+  --bg: #0C0E12;
+  --bg-rail: #12151A;
+  --rail-grad: linear-gradient(180deg, #14171D 0%, #101217 100%);
+  --bg-well: #15181E;
+  --bg-hover: #1A1E26;
+  --bg-active: #1E222C;
+  --pill-bg: #1D212B;
+  --pill-border: rgba(255,255,255,.075);
+  --pill-bevel: inset 0 1px 0 rgba(255,255,255,.055), 0 1px 3px rgba(0,0,0,.28);
+  --folder-back: #48505F;
+  --folder-front: #6C7587;
+  --folder-bevel: #8B95A8;
+  --folder-paper: #E6E1D6;
+  --folder-active-back: #8D6735;
+  --folder-active-front: #C99852;
+  --folder-active-bevel: #E1B97B;
+  --folder-active-paper: #F2ECE0;
+  --bg-card: #151920;
+  --bg-input: #161A21;
+  --ink: #F0F2F5;
+  --ink-2: #98A0AE;
   /* 4.5:1 on every Slate surface it labels, --bg-active included (was #666D7A, 2.8–3.7:1). */
-  --ink-3: #8C919B;
-  --line: rgba(255,255,255,.08);
+  --ink-3: #8991A0;
+  --line: rgba(255,255,255,.075);
   --line-subtle: rgba(255,255,255,.045);
   --line-field: #636A77;
-  --accent: #E2A354;
-  --accent-soft: rgba(226,163,84,.14);
-  --accent-ink: #F3C483;
+  --accent: #DDA052;
+  --accent-soft: rgba(221,160,82,.14);
+  --accent-ink: #EEBE7D;
   /* White on amber is 2.1:1; obsidian ink is 9.2:1 (WCAG AA). */
-  --accent-on: #0E1012;
+  --accent-on: #0C0E12;
   --highlight: rgba(245,196,81,.26);
   --highlight-ink: #FFE49E;
   --btn-primary: #F2F4F7;
@@ -97,5 +122,10 @@
     scroll-behavior: auto !important;
   }
   /* No jumps either: hover lifts and press squeezes stay still. */
-  button:active, .lib-card-open:hover .lib-card-page { transform: none !important; }
+  button:active,
+  .lib-card-open:hover .lib-card-page,
+  .lib-sub-card:hover,
+  .lib-sub-card:hover .lib-sub-sheet,
+  :is(.shell-nav-row:hover, .shell-nav-item[aria-current="page"]) .folder-icon-paper,
+  :is(.shell-nav-row:hover, .shell-nav-item[aria-current="page"]) .folder-icon-front { transform: none !important; }
 }

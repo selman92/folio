@@ -61,6 +61,24 @@
 .doc-art { display: block; width: 100%; height: 100%; }
 .doc-art svg { width: 100%; height: 100%; }
 
+/* Solid Matte Sculpted folder icon: subtle peeking paper micro-motion on hover/active. */
+.folder-icon { overflow: visible; flex: none; }
+.folder-icon-paper {
+  transform-origin: center bottom;
+  transform: translateY(1.2px);
+  transition: transform 220ms var(--ease-spring);
+}
+.folder-icon-front {
+  transform-origin: 12px 19px;
+  transition: transform 220ms var(--ease-spring);
+}
+:is(.shell-nav-row:hover, .shell-nav-item[aria-current="page"]) .folder-icon-paper {
+  transform: translateY(-1.5px);
+}
+:is(.shell-nav-row:hover, .shell-nav-item[aria-current="page"]) .folder-icon-front {
+  transform: scaleY(.94) skewX(-2deg);
+}
+
 /* Chip: tag (inspector), add (dashed "+ Add tag"), filter (accent, removable). */
 .chip {
   display: inline-flex;

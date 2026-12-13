@@ -11,6 +11,6 @@ export { DocumentArt, documentArtSvg, documentArtUrl, artWidth, type ArtSpec } f
 export { installFocusRescue, isTyping, modalOpen, tabbables, trapTab } from './focus';
 export { formatBytes, formatDocDate } from './format';
 export { Highlight } from './Highlight';
-export { Icon, Logo, ICONS, type IconName } from './Icon';
+export { FolderIcon, Icon, Logo, NavIcon, ICONS, type IconName, type NavIconName } from './Icon';
 export { Kbd, MOD_KEY } from './Kbd';
 export { OptionMenu, type MenuOption } from './OptionMenu';

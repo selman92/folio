@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 import { useApp } from '../app/state';
 import { isFolioError, type DocumentClient, type DocumentRecord } from '../client';
+import { QUICK_IMPORT_LIMIT, runQuickImport } from './quickImport';
 
 /** The one import or recovery dialog open at a time; `ImportHost` renders it. */
 export type Flow =
   | { step: 'preview'; paths: string[]; folder: boolean; folderId: string | null; note?: string }
   | { step: 'scan'; paths: string[] }
   | { step: 'receipt'; paths: string[]; folderId: string | null }
+  | { step: 'phone' }
   | { step: 'password'; doc: DocumentRecord };
 
 interface ImportState {
@@ -54,12 +56,41 @@ export async function pickAndPreview(kind: 'files' | 'folder', folderId = curren
   }
 }
 
-/** Dropped paths (files or folders) go straight to the preview. */
-export function previewDropped(paths: string[]): void {
+/** Native picker for the Inbox quick-drop strip: small file picks import inline without the dialog. */
+export async function pickQuickImport(folderId = currentFolder()): Promise<void> {
+  try {
+    const paths = await hostClient().pickImportPaths('files');
+    if (!paths.length) return;
+    if (paths.length > QUICK_IMPORT_LIMIT) {
+      openFlow({ step: 'preview', paths, folder: false, folderId });
+      return;
+    }
+    void runQuickImport(paths, folderId);
+  } catch (e) {
+    toast(errorText('Could not open the file picker', e));
+  }
+}
+
+/**
+ * Dropped paths (files or folders):
+ * - Option A: loose files (<= QUICK_IMPORT_LIMIT) dropped in Inbox or a folder quick-import inline.
+ * - Folders, larger batches, other scopes, or Shift+drop open PreviewDialog for batch options.
+ */
+export function previewDropped(paths: string[], options?: { forceDialog?: boolean }): void {
   if (!paths.length) return;
   const open = useImport.getState().flow;
   if (open && open.step !== 'preview') {
     toast('Finish or close the open dialog, then drop again');
+    return;
+  }
+  const scope = useApp.getState().scope;
+  const canQuick =
+    !options?.forceDialog &&
+    !open &&
+    (scope.kind === 'inbox' || scope.kind === 'folder') &&
+    paths.length <= QUICK_IMPORT_LIMIT;
+  if (canQuick) {
+    void runQuickImport(paths, scope.kind === 'folder' ? scope.id : null);
     return;
   }
   openFlow({ step: 'preview', paths, folder: false, folderId: currentFolder() });
@@ -67,10 +98,11 @@ export function previewDropped(paths: string[]): void {
 
 /**
  * The one entry point for Scan and Add files (topbar menu, first-run panel): `files` and `folder`
- * open their native picker, then the preview.
+ * open their native picker, then the preview; `phone` opens Capture from phone.
  */
-export function requestImport(kind: 'files' | 'folder' | 'scan' | 'receipt'): void {
+export function requestImport(kind: 'files' | 'folder' | 'scan' | 'receipt' | 'phone'): void {
   if (kind === 'files' || kind === 'folder') return void pickAndPreview(kind);
+  if (kind === 'phone') return openFlow({ step: 'phone' });
   void (async () => {
     try {
       const paths = await hostClient().pickImportPaths(kind === 'receipt' ? 'receipt' : 'images');

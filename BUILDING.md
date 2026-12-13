@@ -20,6 +20,11 @@ pnpm check                           # UI tests + cargo tests
 `build.rs` copies `pdfium.dll` and `ocr-models/` next to the debug executable; the worker
 finds `folio-worker.exe`, PDFium and the models next to the running executable first.
 
+Only the detector and the Latin recogniser are required. The fetch script also gets ten
+recognisers for other scripts (Cyrillic, East Slavic, Greek, Arabic, Korean, Devanagari, Thai, Tamil,
+Telugu, Chinese/Japanese; about 89 MiB), which receipt scanning picks by language or detects;
+a missing one is skipped, and the page reads as Latin.
+
 ## Package the Windows installer
 
 ```sh

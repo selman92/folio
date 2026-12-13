@@ -32,6 +32,7 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
   const setEvidence = useReader((s) => s.setEvidence);
   const [checked, setChecked] = useState(() => initialChecks(suggestion));
   const [edits, setEdits] = useState<Partial<Record<FieldKey, DocumentChange>>>({});
+  const [tagPick, setTagPick] = useState<TagPick>(() => initialTagPick(suggestion));
   const [editing, setEditing] = useState<FieldKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
@@ -43,19 +44,60 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
     return () => setEvidence(null);
   }, [doc.id, suggestion, setEvidence]);
 
-  const toggle = (key: FieldKey, on = !checked.has(key)) =>
+  const tagsField = suggestion.fields.find((f) => f.key === 'tags');
+  const proposedTags = proposedTagsOf(tagsField);
+
+  const setFieldChecked = (key: FieldKey, on: boolean) =>
     setChecked((c) => {
       const next = new Set(c);
       if (on) next.add(key);
       else next.delete(key);
       return next;
     });
-  const edit = (key: FieldKey, change: DocumentChange) => {
-    setEdits((e) => ({ ...e, [key]: change }));
-    toggle(key, true);
+
+  const toggle = (key: FieldKey, on = !checked.has(key)) => {
+    setFieldChecked(key, on);
+    if (key === 'tags') {
+      if (on) {
+        // Re-checking Tags with nothing picked restores all proposed tags.
+        setTagPick((p) => (p.ids.length || p.newNames.length ? p : { ids: [...proposedTags.ids], newNames: [...proposedTags.newNames] }));
+      } else {
+        setTagPick({ ids: [], newNames: [] });
+      }
+    }
   };
 
-  const decide = async (mode: ReviewMode) => {
+  const toggleExistingTag = (id: string) => {
+    setTagPick((p) => {
+      const has = p.ids.includes(id);
+      const ids = has ? p.ids.filter((x) => x !== id) : [...p.ids, id];
+      setFieldChecked('tags', ids.length + p.newNames.length > 0);
+      return { ...p, ids };
+    });
+  };
+
+  const toggleNewTag = (name: string) => {
+    setTagPick((p) => {
+      const has = p.newNames.includes(name);
+      const newNames = has ? p.newNames.filter((x) => x !== name) : [...p.newNames, name];
+      setFieldChecked('tags', p.ids.length + newNames.length > 0);
+      return { ...p, newNames };
+    });
+  };
+
+  const pickCatalogTags = (ids: string[]) => {
+    setTagPick((p) => {
+      setFieldChecked('tags', ids.length + p.newNames.length > 0);
+      return { ...p, ids };
+    });
+  };
+
+  const edit = (key: FieldKey, change: DocumentChange) => {
+    setEdits((e) => ({ ...e, [key]: change }));
+    setFieldChecked(key, true);
+  };
+
+  const decide = async (mode: ReviewMode, keys: Set<FieldKey> = checked) => {
     setBusy(true);
     setNotice('');
     try {
@@ -63,11 +105,35 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
       const list = { scope: { kind: 'inbox' }, filters: emptyFilters(), sort, limit: 200 } as const;
       const inbox = await qc.ensureQueryData({ queryKey: queryKeys.documents(list), queryFn: () => client.listDocuments(list) });
       const ids = inbox.items.map((d) => d.id);
-      const res = await client.reviewSuggestion(reviewRequest(suggestion, doc.version, mode, checked, edits));
+
+      // Resolve custom tag subsets (create only the new suggested tags the user actually selected).
+      const finalEdits: Partial<Record<FieldKey, DocumentChange>> = { ...edits };
+      const finalKeys = new Set(keys);
+      if (mode === 'apply' && finalKeys.has('tags') && tagsField) {
+        const useAllProposed =
+          !checked.has('tags') && tagPick.ids.length === 0 && tagPick.newNames.length === 0;
+        if (!useAllProposed && !sameTagPick(tagPick, proposedTags)) {
+          const combined = [...tagPick.ids];
+          for (const name of tagPick.newNames) {
+            const created = await client.saveTag({ name });
+            if (!combined.includes(created.id)) combined.push(created.id);
+          }
+          if (combined.length > 0) {
+            finalEdits.tags = { op: 'addTags', tagIds: combined };
+          } else {
+            finalKeys.delete('tags');
+          }
+        }
+      }
+
+      const res = await client.reviewSuggestion(reviewRequest(suggestion, doc.version, mode, finalKeys, finalEdits));
       if (res.status === 'conflict') {
         qc.setQueryData(queryKeys.document(doc.id), res.current);
         const fresh = await qc.fetchQuery({ queryKey: queryKeys.suggestion(doc.id), queryFn: () => client.getSuggestion(doc.id), staleTime: 0 });
-        if (fresh) setChecked(initialChecks(fresh));
+        if (fresh) {
+          setChecked(initialChecks(fresh));
+          setTagPick(initialTagPick(fresh));
+        }
         setEdits({});
         setNotice('This document changed elsewhere. The suggestion was reloaded: check it and decide again.');
         return;
@@ -86,7 +152,18 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
 
   const selectableKeys = suggestion.fields.filter((f) => f.key !== 'people').map((f) => f.key);
   const allSelected = selectableKeys.length > 0 && selectableKeys.every((k) => checked.has(k));
-  const toggleAll = () => setChecked(allSelected ? new Set() : new Set(selectableKeys));
+  const allToApply = new Set<FieldKey>([...checked, ...selectableKeys]);
+  const toggleAll = () => {
+    if (allSelected) {
+      setChecked(new Set());
+      setTagPick({ ids: [], newNames: [] });
+    } else {
+      setChecked(new Set(selectableKeys));
+      if (tagsField) {
+        setTagPick((p) => (p.ids.length || p.newNames.length ? p : { ids: [...proposedTags.ids], newNames: [...proposedTags.newNames] }));
+      }
+    }
+  };
 
   return (
     <div className="insp">
@@ -130,6 +207,47 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
           const next = describe(change, catalog, createNames);
           const now = replaced(change, doc, catalog);
           const note = f.key === 'people' ? (f.note ?? 'Confirm this is the right person before linking') : f.note;
+          if (change.op === 'addTags') {
+            const allExistingIds = [...new Set([...proposedTags.ids, ...tagPick.ids])];
+            const totalCount = allExistingIds.length + proposedTags.newNames.length;
+            const pickedCount = tagPick.ids.length + tagPick.newNames.length;
+            const pickedNewCount = tagPick.newNames.length;
+            const partial = pickedCount > 0 && pickedCount < totalCount;
+            return (
+              <div key={f.key} className="insp-prop insp-prop-tags">
+                <Checkbox className="insp-prop-check" checked={checked.has(f.key)} onChange={() => toggle(f.key)}>
+                  <span className="insp-prop-k">
+                    {LABEL[f.key]}
+                    {partial && <span className="insp-prop-count"> · {pickedCount} of {totalCount}</span>}
+                  </span>
+                </Checkbox>
+                <SuggestedTags
+                  existingIds={allExistingIds}
+                  newNames={proposedTags.newNames}
+                  selectedIds={tagPick.ids}
+                  selectedNewNames={tagPick.newNames}
+                  catalog={catalog}
+                  onToggleId={toggleExistingTag}
+                  onToggleNew={toggleNewTag}
+                />
+                <p className="insp-prop-note is-quiet insp-tags-hint">
+                  {pickedNewCount > 0
+                    ? `Creates ${pickedNewCount === 1 ? '1 new tag' : `${pickedNewCount} new tags`}`
+                    : pickedCount === 0
+                      ? 'Click tags to pick individually'
+                      : null}
+                </p>
+                <FieldEditor
+                  label={LABEL[f.key]}
+                  change={{ op: 'addTags', tagIds: tagPick.ids }}
+                  catalog={catalog}
+                  onChange={(c) => c.op === 'addTags' && pickCatalogTags(c.tagIds)}
+                  onInline={() => setEditing(f.key)}
+                />
+              </div>
+            );
+          }
+
           return (
             <div key={f.key} className="insp-prop">
               <Checkbox className="insp-prop-check" checked={checked.has(f.key)} onChange={() => toggle(f.key)}>
@@ -140,10 +258,12 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
                     <span className="insp-prop-old">{now}</span>
                     <Icon name="right" size={12} />
                     <span className="sr-only"> to </span>
-                    <span>{next}</span>
+                    <FieldValue change={change} createNames={createNames} fallback={next} />
                   </span>
                 ) : (
-                  <span className="insp-prop-v">{next}</span>
+                  <span className="insp-prop-v">
+                    <FieldValue change={change} createNames={createNames} fallback={next} />
+                  </span>
                 )}
                 {note && <span className="insp-prop-note">{note}</span>}
               </Checkbox>
@@ -163,9 +283,22 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
       </div>
 
       <div className="insp-decide">
-        <Button variant="accent" icon="check" disabled={busy || checked.size === 0} onClick={() => void decide('apply')}>
-          Apply selected
-        </Button>
+        {!allSelected && selectableKeys.length > 0 ? (
+          <>
+            <Button variant="accent" icon="spark" disabled={busy} onClick={() => void decide('apply', allToApply)}>
+              Apply all ({allToApply.size})
+            </Button>
+            {checked.size > 0 && (
+              <Button icon="check" disabled={busy} onClick={() => void decide('apply')}>
+                Apply selected
+              </Button>
+            )}
+          </>
+        ) : (
+          <Button variant="accent" icon="check" disabled={busy || checked.size === 0} onClick={() => void decide('apply')}>
+            Apply selected
+          </Button>
+        )}
         <Button disabled={busy} onClick={() => void decide('keep')}>Keep in library as-is</Button>
         <button type="button" className="insp-skip" disabled={busy} onClick={() => void decide('skip')}>Skip for now</button>
       </div>
@@ -174,19 +307,122 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
   );
 }
 
+interface TagPick {
+  ids: string[];
+  newNames: string[];
+}
+
+function proposedTagsOf(field: Suggestion['fields'][number] | undefined): TagPick {
+  if (!field || field.change.op !== 'addTags') return { ids: [], newNames: [] };
+  return { ids: field.change.tagIds, newNames: field.createNames ?? [] };
+}
+
+function initialTagPick(s: Suggestion): TagPick {
+  const field = s.fields.find((f) => f.key === 'tags');
+  if (!field || !field.preselected) return { ids: [], newNames: [] };
+  return proposedTagsOf(field);
+}
+
+function sameTagPick(a: TagPick, b: TagPick): boolean {
+  if (a.ids.length !== b.ids.length || a.newNames.length !== b.newNames.length) return false;
+  const aIds = new Set(a.ids);
+  const aNew = new Set(a.newNames);
+  return b.ids.every((id) => aIds.has(id)) && b.newNames.every((n) => aNew.has(n));
+}
+
+/** Individually toggleable tag pills: click any pill to include/exclude it from the suggestion. */
+function SuggestedTags({
+  existingIds,
+  newNames,
+  selectedIds,
+  selectedNewNames,
+  catalog,
+  onToggleId,
+  onToggleNew,
+}: {
+  existingIds: string[];
+  newNames: string[];
+  selectedIds: string[];
+  selectedNewNames: string[];
+  catalog: Catalog;
+  onToggleId: (id: string) => void;
+  onToggleNew: (name: string) => void;
+}) {
+  const existing = existingIds.map((id) => ({ id, name: catalog.tags.get(id)?.name ?? '…' }));
+  if (!existing.length && !newNames.length) {
+    return <span className="insp-prop-v insp-tags-empty">No tags</span>;
+  }
+  return (
+    <div className="insp-tag-pills" role="group" aria-label="Suggested tags">
+      {existing.map((t) => {
+        const on = selectedIds.includes(t.id);
+        return (
+          <button
+            key={t.id}
+            type="button"
+            className={`insp-tag-pill${on ? ' is-on' : ' is-off'}`}
+            aria-pressed={on}
+            onClick={() => onToggleId(t.id)}
+          >
+            <Icon name={on ? 'check' : 'tag'} size={10} />
+            <span>{t.name}</span>
+          </button>
+        );
+      })}
+      {newNames.map((name) => {
+        const on = selectedNewNames.includes(name);
+        return (
+          <button
+            key={`new:${name}`}
+            type="button"
+            className={`insp-tag-pill is-new${on ? ' is-on' : ' is-off'}`}
+            aria-pressed={on}
+            title={on ? 'Selected — new tag will be created when applied' : 'Click to create and add this new tag'}
+            onClick={() => onToggleNew(name)}
+          >
+            <span className="insp-tag-plus" aria-hidden="true">{on ? '✓' : '+'}</span>
+            <span>{name}</span>
+            <span className="sr-only"> (new tag)</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Displays a folder/category creation with a clean "New" badge instead of literal "(new)". */
+function FieldValue({ change, createNames, fallback }: {
+  change: DocumentChange;
+  createNames: string[];
+  fallback: string;
+}) {
+  const isNewCatalog =
+    (change.op === 'setFolder' && !change.folderId && !!createNames[0]) ||
+    (change.op === 'setCategory' && !change.categoryId && !!createNames[0]);
+  if (isNewCatalog) {
+    return (
+      <span className="insp-new-val">
+        <span>{createNames[0]}</span>
+        <span className="insp-new-pill">New</span>
+      </span>
+    );
+  }
+  return <span>{fallback}</span>;
+}
+
 /** The value a field would set, for display. */
 function describe(c: DocumentChange, cat: Catalog, createNames: string[] = []): string {
   switch (c.op) {
     case 'setTitle': return c.title;
-    case 'setFolder': return c.folderId ? folderPath(cat, c.folderId) : createNames[0] ? `${createNames[0]} (new)` : 'Unfiled';
-    case 'setCategory': return c.categoryId ? (cat.categories.get(c.categoryId)?.name ?? 'Unknown category') : createNames[0] ? `${createNames[0]} (new)` : 'None';
+    case 'setFolder': return c.folderId ? folderPath(cat, c.folderId) : createNames[0] ? createNames[0] : 'Unfiled';
+    case 'setCategory': return c.categoryId ? (cat.categories.get(c.categoryId)?.name ?? 'Unknown category') : createNames[0] ? createNames[0] : 'None';
     case 'setDate': return formatDocDate(c.date, 'long');
     case 'addTags': {
       const parts = [
         ...c.tagIds.map((id) => cat.tags.get(id)?.name ?? '…'),
-        ...createNames.map((n) => `${n} (new)`),
+        ...createNames,
       ];
-      return parts.join(' · ') || 'No tags';
+      return parts.join(', ') || 'No tags';
     }
     case 'addPeople': return c.people.map((p) => personLabel(cat, p)).join(', ') || 'Nobody';
     default: return '';

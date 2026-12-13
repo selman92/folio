@@ -16,6 +16,7 @@ import type {
   LibraryStatus,
   Person,
   PersonLink,
+  ReceiptProgress,
   Rect,
   SavedView,
   Scope,
@@ -65,6 +66,10 @@ const dayDate = (d: number) => ({ value: `2026-12-${String(d).padStart(2, '0')}`
 const fail = (cls: FolioError['class'], message: string): FolioError => ({ class: cls, message }) as FolioError;
 const clone = <T>(v: T): T => structuredClone(v);
 const rid = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
+/** Three finder squares on white: looks like a QR code, scans as nothing. */
+const MOCK_QR =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" width="232" height="232"><path fill="#fff" d="M0 0h29v29H0z"/>' +
+  '<path fill="#000" fill-rule="evenodd" d="M4 4h7v7H4zM5 5v5h5V5zM6 6h3v3H6zM18 4h7v7h-7zM19 5v5h5V5zM20 6h3v3h-3zM4 18h7v7H4zM5 19v5h5v-5zM6 20h3v3H6z"/></svg>';
 
 // ---------------------------------------------------------------------------
 // Seed
@@ -472,6 +477,7 @@ export function createMockClient(): DocumentClient {
 
   // Processing, intake, backup and settings: in-memory stand-ins with the core's rules.
   let paused = false;
+  let receiptPicks = 0;
   let libraryDir = 'C:\\Users\\you\\AppData\\Roaming\\app.folio.desktop\\library';
   let failures: JobFailure[] = [];
   let watch: WatchFolderStatus | null = null;
@@ -591,7 +597,8 @@ export function createMockClient(): DocumentClient {
       const clause = m.clauses?.[req.page];
       return {
         revisionId: req.revisionId, page: req.page, imageUrl: documentArtUrl(spec(m), req.page),
-        width: artWidth(spec(m)), height: 552, textBoxes: [], highlights: onPage && clause ? [clause] : [], text: null,
+        width: artWidth(spec(m)), height: 552, textBoxes: [], highlights: onPage && clause ? [clause] : [],
+        text: null, extractedText: m.pages[req.page - 1] || undefined,
       };
     },
 
@@ -756,6 +763,38 @@ export function createMockClient(): DocumentClient {
         const batchId = rid('b');
         // After the receipt, as from the core's queue: the progress row follows this batch by its id.
         setTimeout(() => emit({ type: 'jobProgress', batchId, stage: 'import', done: ids.length, total: ids.length, failed: 0 }));
+        // In interactive browser dev mode, simulate realistic per-document stage progression so the
+        // Inbox Quick-Drop animation can be previewed without a Rust backend.
+        if (!import.meta.env.VITEST) {
+          const self = this;
+          const aiOn = settings.ai.provider !== 'off';
+          ids.forEach((documentId, idx) => {
+            const offset = idx * 240;
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'import', state: 'done', remainingJobs: 2 }), 20 + offset);
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'thumbnail', state: 'started', remainingJobs: 2 }), 140 + offset);
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'thumbnail', state: 'done', elapsedMs: 360, remainingJobs: 1 }), 500 + offset);
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'extract', state: 'started', remainingJobs: 1 }), 580 + offset);
+            setTimeout(() => {
+              emit({
+                type: 'documentStage',
+                documentId,
+                stage: 'extract',
+                state: 'done',
+                detail: '3 pages · OCR',
+                elapsedMs: 1240,
+                remainingJobs: aiOn ? 1 : 0,
+              });
+            }, 1820 + offset);
+            if (aiOn) {
+              setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'suggest', state: 'started', remainingJobs: 1 }), 1900 + offset);
+              setTimeout(() => {
+                void self.requestSuggestion(documentId).finally(() => {
+                  emit({ type: 'documentStage', documentId, stage: 'suggest', state: 'done', elapsedMs: 920, remainingJobs: 0 });
+                });
+              }, 2820 + offset);
+            }
+          });
+        }
         return { batchId, documentIds: ids, duplicates: [], skipped: [] };
       });
     },
@@ -782,6 +821,28 @@ export function createMockClient(): DocumentClient {
     async parseReceipt(req) {
       if (!req.paths.length) throw fail('invalid', 'pick at least one receipt image');
       const isTr = settings.ai.titleLanguage === 'tr';
+      const to = req.translateTo || undefined;
+      const en = ['Whole Milk 1L', 'Vine Tomatoes', 'Sourdough Bread', 'Olive Oil 1L'];
+      const tr = (i: number) => (!to ? undefined : to === 'en' ? en[i] : `[${to}] ${en[i]}`);
+      const rawText = 'MİGROS\nKADIKÖY ŞUBESİ\nSÜT 1L 85,00\nDOMATES 54,90\nEKMEK 35,00\nZEYTİNYAĞI 289,00\nTOPLAM 463,90';
+      const parser = settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules';
+      if (req.requestId) {
+        // The core's progress sequence, slowed so the browser preview shows it; instant under test.
+        const ms = import.meta.env.MODE === 'test' ? 0 : 350;
+        const wait = (n: number) => new Promise((r) => setTimeout(r, n * ms));
+        const lines = rawText.split('\n');
+        const photos = req.paths.length;
+        const base = { requestId: req.requestId, photos, lines: 0, script: null, preview: [], parser: null };
+        const progress = (p: Partial<ReceiptProgress>) => emit({ type: 'receiptProgress', ...base, stage: 'reading', photo: 0, ...p });
+        for (let photo = 1; photo <= photos; photo++) {
+          progress({ photo });
+          await wait(1);
+          progress({ stage: 'read', photo, lines: lines.length, script: 'latin', preview: lines.slice(0, 4) });
+        }
+        const local = parser === 'rules';
+        progress({ stage: local ? 'local' : 'structuring', lines: lines.length * photos, parser: local ? null : parser });
+        await wait(local ? 0.5 : 3.5);
+      }
       return {
         title: isTr ? '2026-12-12 Migros Market Fişi' : '2026-12-12 Migros Grocery Receipt',
         merchant: 'MİGROS',
@@ -791,17 +852,19 @@ export function createMockClient(): DocumentClient {
         receiptNumber: 'FİŞ NO: 0042',
         currency: '₺',
         items: [
-          { name: 'Tam Yağlı Süt 1L', quantity: '2 × 42.50', price: '85.00' },
-          { name: 'Salkım Domates', quantity: '0.85 kg', price: '54.90' },
-          { name: 'Ekşi Mayalı Ekmek', price: '35.00' },
-          { name: 'Zeytinyağı 1L', price: '289.00' },
+          { name: 'Tam Yağlı Süt 1L', quantity: '2 × 42.50', price: '85.00', translation: tr(0) },
+          { name: 'Salkım Domates', quantity: '0.85 kg', price: '54.90', translation: tr(1) },
+          { name: 'Ekşi Mayalı Ekmek', price: '35.00', translation: tr(2) },
+          { name: 'Zeytinyağı 1L', price: '289.00', translation: tr(3) },
         ],
+        translatedTo: to,
         subtotal: '463.90',
         tax: '4.64',
         total: '463.90',
         paymentMethod: 'KREDİ KARTI',
-        rawText: 'MİGROS\nKADIKÖY ŞUBESİ\nSÜT 1L 85,00\nDOMATES 54,90\nEKMEK 35,00\nZEYTİNYAĞI 289,00\nTOPLAM 463,90',
-        parser: settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules',
+        rawText,
+        parser,
+        sourceLanguage: req.sourceLanguage || 'tr',
       };
     },
 
@@ -820,11 +883,22 @@ export function createMockClient(): DocumentClient {
           starred: false, reviewState: 'reviewed', version: 1, flags: [], thumbnailUrl: null, trashedAt: null,
           hasSourceScan: true,
         };
-        const text = [req.receipt.merchant, ...req.receipt.items.map((i) => `${i.name} ${i.price}`), `TOTAL ${req.receipt.total}`].join('\n');
+        const text = [req.receipt.merchant, ...req.receipt.items.map((i) => `${i.name}${i.translation ? ` / ${i.translation}` : ''} ${i.price}`), `TOTAL ${req.receipt.total}`].join('\n');
         docs.set(id, { rec, art: 1, excerpt: `${req.receipt.merchant} · ${req.receipt.currency}${req.receipt.total}`, pages: [text], clauses: [] });
         docsChanged([id]);
         return { batchId: rid('b'), documentIds: [id], duplicates: [], skipped: [] };
       });
+    },
+
+    // No phone ever connects to the mock: a fake link and a placeholder code.
+    async startPhoneCapture() {
+      return { url: 'https://192.168.1.23:49213/c/3f9a6c0e8b7d4e21a5c9f0b1d2e3a4b5/', qrSvg: MOCK_QR };
+    },
+
+    async stopPhoneCapture() {},
+
+    async phoneCaptureStatus() {
+      return 0;
     },
 
     async cancelImport() {
@@ -985,7 +1059,8 @@ export function createMockClient(): DocumentClient {
     async pickImportPaths(kind) {
       if (kind === 'folder') return ['C:\\Scans'];
       if (kind === 'images') return ['C:\\Scans\\IMG_0001.jpg', 'C:\\Scans\\IMG_0002.jpg'];
-      if (kind === 'receipt') return ['C:\\Scans\\migros_receipt.jpg'];
+      // A second pick is the rest of the same long receipt.
+      if (kind === 'receipt') return [receiptPicks++ ? `C:\\Scans\\migros_receipt_${receiptPicks}.jpg` : 'C:\\Scans\\migros_receipt.jpg'];
       return ['C:\\Scans\\lease_scan_final_v2.pdf', 'C:\\Scans\\INV-2026-0031.pdf'];
     },
 

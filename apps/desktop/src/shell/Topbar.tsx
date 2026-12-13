@@ -21,6 +21,7 @@ const ADD: MenuOption[] = [
 const SCAN: MenuOption[] = [
   { id: 'receipt', label: 'Scan receipt…', icon: 'spark', hint: 'Parse items' },
   { id: 'scan', label: 'Scan document…', icon: 'scan', hint: 'Multi-page' },
+  { id: 'phone', label: 'Capture from phone…', icon: 'phone', hint: 'Same Wi-Fi' },
 ];
 
 /** Add files: a small menu, Files… or Folder…, each straight to its native picker. */
@@ -120,7 +121,7 @@ export function Topbar() {
           </Button>
         </OptionMenu>
         <IconButton icon="settings" label="Settings" size={15} onClick={() => openSettings()} />
-        <OptionMenu label="Scan" menu options={SCAN} value={[]} onChange={([kind]) => requestImport(kind as 'scan' | 'receipt')}>
+        <OptionMenu label="Scan" menu options={SCAN} value={[]} onChange={([kind]) => requestImport(kind as 'scan' | 'receipt' | 'phone')}>
           <Button icon="scan" aria-label="Scan">
             <span className="shell-label">Scan</span>
           </Button>

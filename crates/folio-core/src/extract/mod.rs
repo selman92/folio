@@ -26,6 +26,7 @@ use crate::{settings, store};
 
 #[doc(hidden)]
 pub use worker::worker_main;
+pub(crate) use ocr::{AUTO as OCR_AUTO, LATIN as OCR_LATIN, script_for_language};
 
 /// Keys page rows and cached renders; bump when output changes.
 pub const ENGINE_VERSION: &str = "b2-pdfium8179-ppocrv5";
@@ -49,8 +50,8 @@ const MAX_WORD_BYTES: usize = 512;
 const MAX_PAGE_TEXT_BYTES: usize = 1 << 20;
 const MAX_MESSAGE_BYTES: u64 = 16 << 20;
 const MAX_PNG_BYTES: u64 = 64 << 20;
-/// Render height cap as a multiple of the bucket width (tall supermarket receipts).
-const MAX_RENDER_ASPECT: u32 = 10;
+/// Render height cap as a multiple of the bucket width (very tall supermarket receipts).
+const MAX_RENDER_ASPECT: u32 = 25;
 /// Longest the worker may stay silent: one OCR page, or one render.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(120);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -70,7 +71,16 @@ enum Kind {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Request {
-    Extract { path: PathBuf, kind: Kind, password: Option<Secret>, ocr_langs: Vec<String> },
+    /// `script`: the Paddle OCR script (`ocr::SCRIPTS` name, or `ocr::AUTO` to detect it);
+    /// absent reads Latin.
+    Extract {
+        path: PathBuf,
+        kind: Kind,
+        password: Option<Secret>,
+        ocr_langs: Vec<String>,
+        #[serde(default)]
+        script: Option<String>,
+    },
     Render { path: PathBuf, kind: Kind, password: Option<Secret>, page: u32, width: u32, max_height: u32, out: PathBuf },
 }
 
@@ -114,6 +124,9 @@ struct PageOut {
     words: Vec<Word>,
     /// Plain text without positions (TXT and Markdown).
     text: Option<String>,
+    /// The Paddle script model that read an OCR page.
+    #[serde(default)]
+    script: Option<String>,
 }
 
 /// One word in reading order. `r` is x, y, w, h as fractions of the page, origin top-left;
@@ -205,6 +218,7 @@ pub fn get_page(lib: &Library, req: GetPageRequest) -> Result<PageView, FolioErr
             .into_iter()
             .filter_map(|(s, e, rect)| Some(TextBox { text: text.get(s..e)?.to_owned(), rect }))
             .collect();
+        let extracted_text = (!plain && !text.trim().is_empty()).then_some(text.clone());
         Ok(PageView {
             revision_id: req.revision_id,
             page: req.page,
@@ -214,6 +228,7 @@ pub fn get_page(lib: &Library, req: GetPageRequest) -> Result<PageView, FolioErr
             text_boxes,
             highlights,
             text: plain.then_some(text),
+            extracted_text,
         })
     })
 }
@@ -265,7 +280,7 @@ fn render(lib: &Library, revision_id: &str, page: u32, scale: ScaleBucket, passw
     let cache = lib.root().join("cache");
 
     // The cache path is always computed here, never read from `artifact.path` (stored data).
-    let rel = format!("pages/{revision_id}/{page}-{scale_name}-{ENGINE_VERSION}.png");
+    let rel = format!("pages/{revision_id}/{page}-{scale_name}-{ENGINE_VERSION}-r2.png");
     let path = cache.join(&rel);
     // Renders with a password never come from (or go to) the cache. A missing or damaged
     // cache file is simply rendered again.
@@ -383,6 +398,8 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
     }
 
     // Only Apple Vision reads these; the Latin Paddle model covers every Latin language.
+    // Library OCR reads Latin; `script: Some(ocr::AUTO)` would detect other scripts as
+    // receipts do (`extract_file_text`).
     let ocr_langs = settings::get(lib)?.ocr_languages;
     // A password only marks the file as locked if it was found locked before.
     let locked = password.is_some()
@@ -399,6 +416,7 @@ fn extract(lib: &Library, revision_id: &str, password: Option<&str>) -> Result<(
         kind,
         password: password.map(|p| Secret(p.into())),
         ocr_langs,
+        script: None,
     };
     let mut sizes: Vec<[f64; 2]> = Vec::new();
     let mut seen: Vec<bool> = Vec::new();
@@ -821,21 +839,34 @@ fn accept_png(path: &PathBuf, claimed: (u32, u32), max_w: u32, max_h: u32) -> Re
 }
 
 /// Runs the sandboxed extraction/OCR worker on a standalone file path (used before import,
-/// e.g. receipt scanning) and returns the extracted pages joined by blank lines.
-pub(crate) fn extract_file_text(lib: &Library, path: &std::path::Path, media_type: &str) -> Result<String, FolioError> {
+/// e.g. receipt scanning) and returns the extracted pages joined by blank lines, with the OCR
+/// script model of the first OCR page. `script` as in `Request::Extract`.
+pub(crate) fn extract_file_text(
+    lib: &Library,
+    path: &std::path::Path,
+    media_type: &str,
+    script: Option<&str>,
+) -> Result<(String, Option<String>), FolioError> {
     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let kind = match kind_of(media_type, &name) {
         Some(k @ (Kind::Pdf | Kind::Image)) => k,
         _ => return Err(FolioError::Unsupported("only image or PDF receipts can be scanned".into())),
     };
     let ocr_langs = settings::get(lib)?.ocr_languages;
-    let req = Request::Extract { path: path.to_path_buf(), kind, password: None, ocr_langs };
+    let req = Request::Extract { path: path.to_path_buf(), kind, password: None, ocr_langs, script: script.map(str::to_owned) };
     let mut pages: Vec<(u32, String)> = Vec::new();
+    let mut read_as: Option<(u32, String)> = None;
     let mut failed: Option<(Fail, String)> = None;
     run_worker(&req, PAGE_TIMEOUT, |msg| match msg {
         Msg::Doc { .. } => Ok(()),
         Msg::Page(p) => {
             let (text, _) = assemble(&p)?;
+            // Only a known script name is passed on: it reaches the UI.
+            if let Some(s) = p.script.as_deref().filter(|s| ocr::SCRIPTS.iter().any(|k| k.0 == *s))
+                && read_as.as_ref().is_none_or(|(n, _)| p.n < *n)
+            {
+                read_as = Some((p.n, s.to_owned()));
+            }
             pages.push((p.n, text));
             Ok(())
         }
@@ -852,7 +883,8 @@ pub(crate) fn extract_file_text(lib: &Library, path: &std::path::Path, media_typ
         });
     }
     pages.sort_by_key(|(n, _)| *n);
-    Ok(pages.into_iter().map(|(_, t)| t).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n\n"))
+    let text = pages.into_iter().map(|(_, t)| t).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
+    Ok((text, read_as.map(|(_, s)| s)))
 }
 
 /// Width and height from a PNG's IHDR chunk.

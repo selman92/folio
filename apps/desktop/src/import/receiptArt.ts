@@ -142,6 +142,15 @@ export function buildReceiptSvg(r: ParsedReceipt): { svg: string; width: number;
         }
         y += 16.5;
       }
+      // Translation under the original name, muted like the quantity.
+      if (item.translation?.trim()) {
+        for (const line of wrapText(item.translation, 30, 2)) {
+          parts.push(
+            `<text x="${PAD}" y="${y - 2}" font-family="${SANS}" font-size="10.5" fill="${MUTED}">${esc(line)}</text>`,
+          );
+          y += 13;
+        }
+      }
       if (item.quantity?.trim()) {
         parts.push(
           `<text x="${PAD}" y="${y - 2}" font-family="${MONO}" font-size="10" fill="${MUTED}">${esc(item.quantity.trim())}</text>`,

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
-import { ClientProvider, createMockClient, type DocumentClient } from '../client';
+import { ClientProvider, createMockClient, type DocumentClient, type FolioEvent, type ReceiptProgress } from '../client';
 import { Topbar } from '../shell/Topbar';
 import { requestImport } from './actions';
 import { ImportHost } from './ImportHost';
@@ -65,5 +65,97 @@ describe('Receipt scanner', () => {
     const saved = await client.getDocument(savedId);
     expect(saved.hasSourceScan).toBe(true);
     expect(saved.reviewState).toBe('reviewed');
+  });
+
+  it('adds a second photo of a long receipt, re-parses both, and saves them in order', async () => {
+    const client = setup();
+    const parse = vi.spyOn(client, 'parseReceipt');
+    const importReceipt = vi.spyOn(client, 'importReceipt');
+    act(() => requestImport('receipt'));
+    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    expect(screen.getByRole('button', { name: 'Remove photo 1' })).toHaveProperty('disabled', true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add photos' }));
+    await waitFor(() => expect(parse).toHaveBeenCalledTimes(2));
+    const both = parse.mock.calls[1][0].paths;
+    expect(both).toHaveLength(2);
+    expect(both[0]).toBe('C:\\Scans\\migros_receipt.jpg');
+
+    // Bottom photo first, then back: order is what the user sets.
+    await screen.findByRole('button', { name: 'Move photo 2 up' });
+    fireEvent.click(screen.getByRole('button', { name: 'Move photo 2 up' }));
+    await waitFor(() => expect(parse).toHaveBeenCalledTimes(3));
+    expect(parse.mock.calls[2][0].paths).toEqual([both[1], both[0]]);
+
+    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & save receipt' }));
+    await waitFor(() => expect(importReceipt).toHaveBeenCalledTimes(1));
+    expect(importReceipt.mock.calls[0][0].sourcePaths).toEqual([both[1], both[0]]);
+  });
+
+  it('translates products into the chosen language and saves the translations', async () => {
+    localStorage.removeItem('folio.receiptTranslateTo');
+    const client = setup();
+    const parse = vi.spyOn(client, 'parseReceipt');
+    const importReceipt = vi.spyOn(client, 'importReceipt');
+    act(() => requestImport('receipt'));
+    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    expect(screen.queryByRole('textbox', { name: 'Product 1 translation' })).toBeNull();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Translate products to' }), { target: { value: 'en' } });
+    await waitFor(() => expect(parse).toHaveBeenLastCalledWith(expect.objectContaining({ translateTo: 'en' })));
+    const translation = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Product 1 translation' });
+    expect(translation.value).toBe('Whole Milk 1L');
+    const preview = screen.getByRole<HTMLImageElement>('img', { name: /Generated receipt preview/ });
+    expect(decodeURIComponent(preview.src)).toContain('Whole Milk 1L');
+    expect(localStorage.getItem('folio.receiptTranslateTo')).toBe('en');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & save receipt' }));
+    await waitFor(() => expect(importReceipt).toHaveBeenCalledTimes(1));
+    expect(importReceipt.mock.calls[0][0].receipt.items[0]).toMatchObject({ name: 'Tam Yağlı Süt 1L', translation: 'Whole Milk 1L' });
+    localStorage.removeItem('folio.receiptTranslateTo');
+  });
+
+  it('shows live progress for its own parse and ignores other requests', async () => {
+    const client = createMockClient();
+    const listeners = new Set<(e: FolioEvent) => void>();
+    vi.spyOn(client, 'subscribe').mockImplementation((l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    });
+    const parse = vi.spyOn(client, 'parseReceipt').mockReturnValue(new Promise(() => {}));
+    setup(client);
+    act(() => requestImport('receipt'));
+    await waitFor(() => expect(parse).toHaveBeenCalledTimes(1));
+    const requestId = parse.mock.calls[0][0].requestId!;
+    expect(requestId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(screen.getByText(/Photo 1 · reading…/)).toBeTruthy();
+
+    const base = { photos: 1, lines: 0, script: null, preview: [], parser: null };
+    const send = (e: Partial<ReceiptProgress>) =>
+      act(() => listeners.forEach((l) => l({ type: 'receiptProgress', ...base, requestId, stage: 'reading', photo: 1, ...e })));
+    send({ stage: 'read', lines: 48, script: 'eslav', preview: ['ЛИДЛ БЪЛГАРИЯ', 'Хляб 1,99'] });
+    expect(screen.getByText('Photo 1 · 48 lines · Cyrillic')).toBeTruthy();
+    expect(screen.getByText('ЛИДЛ БЪЛГАРИЯ')).toBeTruthy();
+
+    send({ requestId: 'someone-else', stage: 'structuring', photo: 0, lines: 7, parser: 'cli:codex' });
+    expect(screen.queryByText(/Codex/)).toBeNull();
+    send({ stage: 'structuring', photo: 0, lines: 48, parser: 'cli:claude' });
+    expect(screen.getByText('Claude Code is structuring 48 lines…')).toBeTruthy();
+    expect(screen.getByText('0:00')).toBeTruthy();
+  });
+
+  it('re-parses in the chosen receipt language and shows the detected one on auto', async () => {
+    const client = setup();
+    const parse = vi.spyOn(client, 'parseReceipt');
+    act(() => requestImport('receipt'));
+    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Receipt language' });
+    expect(select.selectedOptions[0].textContent).toBe('Auto-detect: Türkçe (Turkish)');
+
+    fireEvent.change(select, { target: { value: 'bg' } });
+    await waitFor(() => expect(parse).toHaveBeenLastCalledWith(expect.objectContaining({ sourceLanguage: 'bg' })));
+    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Receipt language' }).value).toBe('bg');
   });
 });

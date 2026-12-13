@@ -60,7 +60,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
             send(Msg::Doc { sizes: vec![[0.0, 0.0]] })?;
             send(Msg::Page(PageOut { n: 1, text: Some(decode_text(&bytes)), ..Default::default() }))
         }
-        Request::Extract { path, kind: Kind::Image, ocr_langs, .. } => {
+        Request::Extract { path, kind: Kind::Image, ocr_langs, script, .. } => {
             let img = match load_image(&path) {
                 Ok(img) => img,
                 Err(e) => return send(fail(Fail::PreviewUnavailable, e)),
@@ -71,9 +71,9 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                 return send(fail(Fail::PreviewUnavailable, "image dimensions out of range"));
             }
             send(Msg::Doc { sizes: vec![[w, h]] })?;
-            send(Msg::Page(ocr_page(1, &img, &mut Ocr::new(ocr_langs))?))
+            send(Msg::Page(ocr_page(1, &img, &mut Ocr::new(ocr_langs, script))?))
         }
-        Request::Extract { path, kind: Kind::Pdf, password, ocr_langs } => {
+        Request::Extract { path, kind: Kind::Pdf, password, ocr_langs, script } => {
             let pdfium = bind_pdfium()?;
             let doc = match open_pdf(&pdfium, &path, password.as_ref().map(|s| s.0.as_str())) {
                 Ok(doc) => doc,
@@ -89,7 +89,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                 sizes.push([w, h]);
             }
             send(Msg::Doc { sizes })?;
-            let mut ocr = Ocr::new(ocr_langs);
+            let mut ocr = Ocr::new(ocr_langs, script);
             for (i, page) in pages.iter().enumerate() {
                 let n = i as u32 + 1;
                 let words = native_words(&page);
@@ -125,7 +125,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                     if !page_size_ok(pw, ph) {
                         return send(fail(Fail::PreviewUnavailable, "page size out of range"));
                     }
-                    let (w, h) = fit(pw, ph, width, max_height);
+                    let (w, h) = fit(pw, ph, width, max_height.min(MAX_IMAGE_DIM));
                     p.render_with_config(&PdfRenderConfig::new().set_target_size(w as i32, h as i32))
                         .and_then(|b| b.as_image())
                         .map_err(|e| format!("render: {e}"))?
@@ -138,8 +138,13 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                         Ok(img) => img,
                         Err(e) => return send(fail(Fail::PreviewUnavailable, e)),
                     };
-                    let (w, h) = fit(img.width() as f64, img.height() as f64, width.min(img.width()), max_height);
-                    img.resize_exact(w, h, image::imageops::FilterType::Triangle)
+                    let capped_h = max_height.min(MAX_IMAGE_DIM);
+                    let (w, h) = fit(img.width() as f64, img.height() as f64, width.min(img.width()), capped_h);
+                    if w == img.width() && h == img.height() {
+                        img
+                    } else {
+                        img.resize_exact(w, h, image::imageops::FilterType::CatmullRom)
+                    }
                 }
                 Kind::Text => return send(fail(Fail::PreviewUnavailable, "text has no page image")),
             };
@@ -323,8 +328,8 @@ fn decode_text(bytes: &[u8]) -> String {
 /// OCRs one page image. Without a usable engine the page comes back marked `ocr_missing`
 /// (flagged by the host, text from earlier passes kept).
 fn ocr_page(n: u32, img: &DynamicImage, ocr: &mut Ocr) -> R<PageOut> {
-    let words = match ocr.recognize(img)? {
-        Ok(words) => words,
+    let (words, script) = match ocr.recognize(img)? {
+        Ok(read) => read,
         Err(why) => {
             eprintln!("folio-worker: OCR unavailable: {why}");
             return Ok(PageOut { n, ocr_missing: true, ..Default::default() });
@@ -335,7 +340,7 @@ fn ocr_page(n: u32, img: &DynamicImage, ocr: &mut Ocr) -> R<PageOut> {
         .take(MAX_WORDS)
         .map(|w| Word { t: w.text, r: w.rect, c: Some(w.conf.clamp(0.0, 1.0)), nl: w.nl })
         .collect();
-    Ok(PageOut { n, ocr: true, words, ..Default::default() })
+    Ok(PageOut { n, ocr: true, words, script: script.map(str::to_owned), ..Default::default() })
 }
 #[cfg(test)]
 mod tests {

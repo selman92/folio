@@ -37,6 +37,33 @@
 }
 .rd-star.active { color: var(--accent); }
 
+/* Image / Items (or Text) segmented toggle in the reader header. */
+.rd-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  flex: none;
+  background: var(--bg-well);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.rd-mode-tab {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 0.7188rem;
+  font-weight: 540;
+  color: var(--ink-2);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.rd-mode-tab:hover { color: var(--ink); background: transparent; }
+.rd-mode-tab.is-active {
+  color: var(--ink);
+  background: var(--pill-bg);
+  box-shadow: var(--pill-bevel);
+}
+
 /* Recovery: a note above the page, or a card in its place when there is nothing to show. */
 .rd-notes { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 0; }
 .rd-recover {
@@ -90,7 +117,25 @@
   box-shadow: var(--shadow-paper);
   container-type: size;
 }
-.rd-paper[data-fit="width"] { width: 100cqw; height: calc(100cqw / var(--rd-aspect)); }
+/* Tall receipts & strips: size by readable width (460px at 100%) and start at the top so the user scrolls naturally. */
+.rd-paper[data-tall="true"] {
+  --rd-w: calc(min(100cqw, 460px) * var(--rd-zoom));
+  width: var(--rd-w);
+  height: calc(var(--rd-w) / var(--rd-aspect));
+  margin: 0 auto;
+  border-radius: 4px;
+}
+.rd-paper[data-fit="width"] {
+  width: 100cqw;
+  height: calc(100cqw / var(--rd-aspect));
+  margin: 0 auto;
+}
+.rd-paper[data-fit="page"] {
+  --rd-h: min(100cqh, 100cqw / var(--rd-aspect));
+  height: var(--rd-h);
+  width: calc(var(--rd-h) * var(--rd-aspect));
+  margin: auto;
+}
 .rd-paper img { display: block; width: 100%; height: 100%; user-select: none; }
 /* Slate: softly damped paper so a white page never glares. */
 [data-theme="slate"] .rd-paper { background: #EDEDEA; }
@@ -176,6 +221,16 @@
 }
 .rd-dock .btn-icon { width: 26px; height: 26px; }
 .rd-dock-sep { width: 1px; height: 16px; margin: 0 3px; flex: none; background: var(--line); }
+.rd-zoom-readout {
+  min-width: 44px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 0.6875rem;
+  font-weight: 550;
+  color: var(--ink-2);
+}
+.rd-zoom-readout:hover { color: var(--ink); background: var(--bg-hover); }
 .rd-page { height: 26px; padding: 0 6px; font-size: 0.7188rem; font-weight: 500; color: var(--ink-2); }
 .rd-page-input {
   width: 6ch;
@@ -188,9 +243,273 @@
   border-radius: 6px;
 }
 
+/* ---------------------------------------------------------------------------
+   Structured Receipt Items Ledger & Extracted Text Sheet
+   --------------------------------------------------------------------------- */
+.rd-canvas.is-text {
+  display: block;
+  padding: 22px clamp(16px, 3vw, 32px) 84px;
+}
+
+.rd-ledger {
+  width: 100%;
+  max-width: 660px;
+  margin: 0 auto;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-paper);
+  overflow: hidden;
+  animation: fade-in var(--dur-menu) var(--ease);
+}
+
+.rd-ledger-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 15px;
+  background: color-mix(in srgb, var(--bg-well) 55%, var(--bg-card));
+  border-bottom: 1px solid var(--line);
+}
+.rd-ledger-id {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rd-ledger-merchant {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.rd-ledger-meta {
+  font-size: 0.7188rem;
+  color: var(--ink-3);
+}
+.rd-ledger-total-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: none;
+}
+.rd-ledger-total-k {
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.rd-ledger-total-v {
+  font-size: 1.1875rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--accent-ink);
+}
+.rd-ledger-count {
+  margin-top: 2px;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  font-size: 0.6563rem;
+  color: var(--ink-2);
+  background: var(--badge-bg);
+}
+
+.rd-ledger-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.rd-ledger-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 180px;
+  min-width: 150px;
+  height: 30px;
+  padding: 0 6px 0 9px;
+  color: var(--ink-3);
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.rd-ledger-search:focus-within { border-color: var(--accent); }
+.rd-ledger-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 0.7813rem;
+  color: var(--ink);
+}
+.rd-ledger-search .btn-icon { width: 22px; height: 22px; }
+
+.rd-ledger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.rd-ledger-btn.btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 0.7188rem;
+  border-radius: 7px;
+}
+
+.rd-ledger-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 18px;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+  background: var(--accent-soft);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.rd-ledger-filter-sum {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.rd-ledger-empty {
+  padding: 28px 20px;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--ink-3);
+}
+
+.rd-ledger-list {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+.rd-ledger-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px 10px;
+  padding: 8px 18px;
+  user-select: text;
+  transition: background var(--dur-fast) var(--ease);
+}
+.rd-ledger-row + .rd-ledger-row {
+  border-top: 1px solid var(--line-subtle);
+}
+.rd-ledger-row:hover {
+  background: color-mix(in srgb, var(--bg-hover) 65%, transparent);
+}
+.rd-ledger-idx {
+  font-size: 0.6563rem;
+  color: var(--ink-3);
+  text-align: right;
+  user-select: none;
+}
+.rd-ledger-name-col {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.rd-ledger-name {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.rd-ledger-qty {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.6875rem;
+  color: var(--ink-2);
+  background: var(--bg-well);
+}
+.rd-ledger-price {
+  font-size: 0.8125rem;
+  font-weight: 550;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.rd-ledger-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 18px 16px;
+  background: color-mix(in srgb, var(--bg-well) 50%, var(--bg-card));
+  border-top: 1px solid var(--line);
+}
+.rd-ledger-sum-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.7813rem;
+  color: var(--ink-2);
+}
+.rd-ledger-sum-row.is-total {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: 0.9375rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.rd-ledger-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+.rd-ledger-pay {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 0.6875rem;
+  font-weight: 550;
+  color: var(--ink-2);
+  background: var(--badge-bg);
+}
+.rd-ledger-note {
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+
+.rd-extracted-meta {
+  font-size: 0.7188rem;
+  color: var(--ink-3);
+}
+.rd-extracted-pre {
+  margin: 0;
+  padding: 18px 20px;
+  font: 0.8125rem / 1.65 var(--font-mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 @container rd (max-width: 440px) {
   .rd-orig { display: none; }
   .rd-canvas { padding: 16px 12px 64px; }
   .rd-dock { gap: 2px; padding: 3px 4px; }
   .rd-dock .rd-dock-sep:last-of-type { display: none; }
+  .rd-ledger-head { flex-direction: column; gap: 10px; }
+  .rd-ledger-total-box { align-items: flex-start; }
 }

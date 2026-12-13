@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { handleDocumentsChanged, handleDocumentStageEvent } from '../import/quickImport';
 import type { DocumentClient } from './DocumentClient';
 import { queryKeys } from './queries';
 import { createTauriClient, isTauri } from './tauriClient';
@@ -68,8 +69,14 @@ function EventBridge({ client }: { client: DocumentClient }) {
     const off = client.subscribe((e) => {
       switch (e.type) {
         case 'documentsChanged':
+          handleDocumentsChanged(e.documentIds);
+          all();
+          break;
         case 'catalogChanged':
           all();
+          break;
+        case 'documentStage':
+          handleDocumentStageEvent(e);
           break;
         case 'jobProgress':
           qc.setQueryData(queryKeys.jobProgress, e);

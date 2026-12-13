@@ -10,7 +10,7 @@ use folio_core::contract::*;
 use folio_core::error::FolioError;
 use folio_core::{catalog, import, jobs, search, settings, store, suggest, watch};
 use serde::Deserialize;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
@@ -31,7 +31,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         list_documents, search, get_document, get_page, sidebar, library_status, get_suggestion,
         import_preview, update_document, bulk_update, trash_documents, restore_documents,
         purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
-        parse_receipt, import_receipt,
+        parse_receipt, import_receipt, start_phone_capture, stop_phone_capture, phone_capture_status,
         cancel_import, set_processing_paused, retry_failed, list_failures, prioritize,
         get_watch_folder, set_watch_folder, export_documents, backup_now, backup_status,
         restore_backup, get_settings, update_settings, enable_cli_provider, request_suggestion,
@@ -177,6 +177,28 @@ async fn parse_receipt(h: H<'_>, req: ParseReceiptRequest) -> R<ParsedReceipt> {
 #[tauri::command]
 async fn import_receipt(h: H<'_>, req: ImportReceiptRequest) -> R<ImportBatchReceipt> {
     run(&h, move |h| h.import_receipt(req)).await
+}
+
+/// Listens for a phone on the LAN until `stop_phone_capture` (or exit); see `folio_core::capture`.
+#[tauri::command]
+async fn start_phone_capture(h: H<'_>, app: AppHandle) -> R<PhoneCaptureSession> {
+    let data = app.path().app_data_dir().map_err(|e| FolioError::Io(format!("no app data folder: {e}")))?;
+    run(&h, move |h| h.start_phone_capture(&data)).await
+}
+
+#[tauri::command]
+async fn stop_phone_capture(h: H<'_>) -> R<()> {
+    run(&h, |h| {
+        h.stop_phone_capture();
+        Ok(())
+    })
+    .await
+}
+
+/// Documents received since `start_phone_capture`.
+#[tauri::command]
+async fn phone_capture_status(h: H<'_>) -> R<u32> {
+    run(&h, |h| Ok(h.phone_capture_received())).await
 }
 
 #[tauri::command]

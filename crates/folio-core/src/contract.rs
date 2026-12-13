@@ -263,6 +263,11 @@ contract! {
         /// The page's text, only for formats with no page image (plain text, Markdown):
         /// the reader shows it in place of the image.
         pub text: Option<String>,
+        /// Extracted or OCR text for image/PDF pages (including structured receipt lines),
+        /// used by the reader's Items / Text view toggle.
+        #[serde(default)]
+        #[ts(optional)]
+        pub extracted_text: Option<String>,
     }
 
     /// A rectangle as fractions of the page (0..1), origin top-left.
@@ -544,12 +549,22 @@ contract! {
         pub idempotency_key: String,
     }
 
+    /// `startPhoneCapture`: the link a phone on the same network opens to send photos into the
+    /// Inbox, and that link as a QR code (an SVG document, dark on light).
+    pub struct PhoneCaptureSession {
+        pub url: String,
+        pub qr_svg: String,
+    }
+
     /// One line item parsed from a scanned receipt.
     pub struct ReceiptItem {
         pub name: String,
         #[ts(optional)]
         pub quantity: Option<String>,
         pub price: String,
+        /// `name` translated into `ParsedReceipt::translated_to`; `name` keeps the receipt's language.
+        #[ts(optional)]
+        pub translation: Option<String>,
     }
 
     /// Structured supermarket or store receipt extracted from a scanned image or PDF.
@@ -580,12 +595,55 @@ contract! {
         pub raw_text: String,
         /// Which engine parsed it: `"cli:claude"`, `"cli:codex"`, `"cli:custom"`, or `"rules"`.
         pub parser: String,
+        /// Language code the item translations are in; absent when none were produced
+        /// (not requested, or parsed by the local rules parser, which cannot translate).
+        #[ts(optional)]
+        pub translated_to: Option<String>,
+        /// ISO 639-1 code of the language the receipt is printed in: the requested one, else the
+        /// detected one; None when unknown.
+        #[ts(optional)]
+        pub source_language: Option<String>,
+        /// Why the enabled AI agent was not used and the local rules parsed instead (timed
+        /// out, failed, unusable answer); None when it was used or none is enabled.
+        #[ts(optional)]
+        pub ai_error: Option<String>,
     }
 
     /// Runs OCR + receipt parsing on picked image/PDF paths before the user confirms saving.
+    /// Several photos are parts of one long receipt, top to bottom.
     pub struct ParseReceiptRequest {
         pub paths: Vec<String>,
+        /// Language code (`"en"`) to translate product names into; absent or empty = none.
+        #[ts(optional)]
+        pub translate_to: Option<String>,
+        /// Language printed on the receipt (ISO 639-1, e.g. "bg"); None/empty = detect it.
+        #[ts(optional)]
+        pub source_language: Option<String>,
+        /// Echoed in `receiptProgress` events; none are sent without it.
+        #[ts(optional)]
+        pub request_id: Option<String>,
     }
+
+    /// Progress of one `parseReceipt` call, sent while it runs.
+    pub struct ReceiptProgress {
+        pub request_id: String,
+        pub stage: ReceiptStage,
+        /// 1-based photo this is about; 0 for stages about the whole receipt.
+        pub photo: u32,
+        pub photos: u32,
+        /// Text lines read: in that photo on `read`, in all photos on `structuring`/`local`.
+        pub lines: u32,
+        /// OCR script model used for the photo ("latin", "cyrillic", ...), on `read`.
+        pub script: Option<String>,
+        /// Up to 4 recognised lines (each cut to 60 chars) from the photo, on `read`.
+        pub preview: Vec<String>,
+        /// On `structuring`: who parses, same values as `ParsedReceipt.parser` ("cli:claude", ...).
+        pub parser: Option<String>,
+    }
+
+    /// `reading` a photo (OCR started), `read` it, `structuring` with the AI CLI agent, or
+    /// parsing with the `local` rules.
+    pub enum ReceiptStage { Reading, Read, Structuring, Local }
 
     /// Saves a confirmed generated receipt PNG as the visible document while preserving the
     /// original scanned image(s) as a hidden predecessor source revision.
@@ -866,7 +924,10 @@ contract! {
         CatalogChanged { seq: u64 },
         /// Coalesced: at most a few per second.
         JobProgress(JobProgress),
+        /// Per-document stage lifecycle update for live intake and processing UI.
+        DocumentStage(DocumentStageEvent),
         LibraryStatus(LibraryStatus),
+        ReceiptProgress(ReceiptProgress),
     }
 
     pub struct JobProgress {
@@ -875,6 +936,22 @@ contract! {
         pub done: u32,
         pub total: u32,
         pub failed: u32,
+    }
+
+    pub enum DocumentStageState { Started, Done, Failed }
+
+    pub struct DocumentStageEvent {
+        pub document_id: String,
+        pub stage: JobStage,
+        pub state: DocumentStageState,
+        /// Optional concise metric (e.g. `"3 pages · OCR"` or error message on failure).
+        #[ts(optional)]
+        pub detail: Option<String>,
+        /// Elapsed milliseconds for a completed or failed stage.
+        #[ts(optional)]
+        pub elapsed_ms: Option<u64>,
+        /// Queued or running jobs still remaining for this document's revision.
+        pub remaining_jobs: u32,
     }
 
     pub enum JobStage { Import, Extract, Ocr, Thumbnail, Index, Suggest }

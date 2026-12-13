@@ -28,6 +28,8 @@ fn copy_runtime_files() {
     let models = std::env::var_os("FOLIO_OCR_MODELS").map(PathBuf::from).or_else(|| vendor("ocr-models"));
     match models.filter(|p| p.is_dir()) {
         Some(src) => {
+            // The directory too, so models fetched later (the optional script ones) are copied.
+            println!("cargo:rerun-if-changed={}", src.display());
             let dest = profile_dir.join("ocr-models");
             let _ = std::fs::create_dir_all(&dest);
             for entry in std::fs::read_dir(&src).into_iter().flatten().flatten() {

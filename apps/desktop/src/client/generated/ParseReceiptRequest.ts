@@ -2,5 +2,18 @@
 
 /**
  * Runs OCR + receipt parsing on picked image/PDF paths before the user confirms saving.
+ * Several photos are parts of one long receipt, top to bottom.
  */
-export type ParseReceiptRequest = { paths: Array<string>, };
+export type ParseReceiptRequest = { paths: Array<string>, 
+/**
+ * Language code (`"en"`) to translate product names into; absent or empty = none.
+ */
+translateTo?: string, 
+/**
+ * Language printed on the receipt (ISO 639-1, e.g. "bg"); None/empty = detect it.
+ */
+sourceLanguage?: string, 
+/**
+ * Echoed in `receiptProgress` events; none are sent without it.
+ */
+requestId?: string, };

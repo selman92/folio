@@ -3,4 +3,8 @@
 /**
  * One line item parsed from a scanned receipt.
  */
-export type ReceiptItem = { name: string, quantity?: string, price: string, };
+export type ReceiptItem = { name: string, quantity?: string, price: string, 
+/**
+ * `name` translated into `ParsedReceipt::translated_to`; `name` keeps the receipt's language.
+ */
+translation?: string, };

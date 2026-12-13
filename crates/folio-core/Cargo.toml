@@ -36,9 +36,19 @@ percent-encoding = "2"
 native-tls = "0.2"
 mail-parser = { version = "1", features = ["full_encoding"] }
 
+# Capture from phone (`capture/`): an HTTPS listener with a self-signed certificate while its
+# dialog is open, and the QR code for its link. One crypto backend (ring, no C toolchain
+# beyond what SQLite already needs) for both TLS and the certificate; `time` is already in the
+# tree and sets the certificate's validity.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+time = { version = "0.3", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
-# Already in the tree; job objects for extraction workers, change times for the watch folder.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# Already in the tree; job objects for extraction workers, change times for the watch folder,
+# network adapters for the phone capture link (IpHelper, with the Ndis and WinSock types it uses).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

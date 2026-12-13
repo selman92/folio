@@ -39,7 +39,12 @@ export function useDocument(id: string | null) {
 
 export function usePage(req: GetPageRequest | null) {
   const client = useClient();
-  return useQuery({ queryKey: queryKeys.page(req!), queryFn: () => client.getPage(req!), enabled: !!req });
+  return useQuery({
+    queryKey: queryKeys.page(req!),
+    queryFn: () => client.getPage(req!),
+    enabled: !!req,
+    placeholderData: (prev) => (prev && req && prev.revisionId === req.revisionId && prev.page === req.page ? prev : undefined),
+  });
 }
 
 export function useSuggestion(documentId: string | null) {

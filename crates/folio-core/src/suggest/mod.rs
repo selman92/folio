@@ -29,22 +29,31 @@ use crate::{catalog, jobs, settings};
 pub use cli::CLI_TIMEOUT_MS;
 
 /// Runs the user-consented CLI agent with an arbitrary prompt payload on stdin and returns
-/// `(provider_label, stdout_bytes)`, or `Ok(None)` when no CLI provider is enabled/consented.
-pub(crate) fn run_cli_raw(lib: &Library, payload: &[u8]) -> Result<Option<(String, Vec<u8>)>, FolioError> {
+/// `(provider_label, stdout or why it failed)`, or `Ok(None)` when the user has not enabled a
+/// CLI provider. An enabled provider that cannot run (not found, command changed since it
+/// was accepted, timed out, failed) is an `Err(reason)` for the caller to show, never a
+/// silent `None`. `patience` multiplies the CLI timeout for long answers; `starting` gets the
+/// provider label just before the agent is spawned.
+pub(crate) fn run_cli_raw(
+    lib: &Library,
+    payload: &[u8],
+    patience: u32,
+    starting: impl FnOnce(&str),
+) -> Result<Option<(String, Result<Vec<u8>, String>)>, FolioError> {
     let ai = settings::get(lib)?.ai;
     if ai.provider != AiProvider::Cli || ai.disclosure_accepted_at.is_none() {
         return Ok(None);
     }
-    let consent = settings::cli_consent(lib)?;
-    let Some(c) = cli::call(&ai).filter(|c| {
-        consent.as_deref() == Some(settings::consent_hash(&ai.cli_preset, &ai.cli_command, &c.argv).as_str())
-    }) else {
-        return Ok(None);
+    let Some(c) = cli::call(&ai) else {
+        return Ok(Some(("cli".into(), Err("its command was not found on this computer".into()))));
     };
-    match cli::run(&c.argv, c.env, payload, cli::timeout(), cli::MAX_OUTPUT) {
-        Ok(out) => Ok(Some((c.provider, out))),
-        Err(_) => Ok(None),
+    let consent = settings::cli_consent(lib)?;
+    if consent.as_deref() != Some(settings::consent_hash(&ai.cli_preset, &ai.cli_command, &c.argv).as_str()) {
+        return Ok(Some((c.provider, Err("its command changed since you enabled it; enable it again in Settings".into()))));
     }
+    starting(&c.provider);
+    let out = cli::run(&c.argv, c.env, payload, cli::timeout() * patience, cli::MAX_OUTPUT);
+    Ok(Some((c.provider, out)))
 }
 
 /// Printed dates found in `text`, via the local rule parser (`YYYY-MM-DD`, precision).
@@ -385,6 +394,26 @@ pub(crate) fn title_language_name(code: &str) -> Option<&str> {
         "ja" => Some("Japanese"),
         "ko" => Some("Korean"),
         "zh" => Some("Chinese"),
+        "bg" => Some("Bulgarian"),
+        "uk" => Some("Ukrainian"),
+        "be" => Some("Belarusian"),
+        "sr" => Some("Serbian"),
+        "mk" => Some("Macedonian"),
+        "kk" => Some("Kazakh"),
+        "mn" => Some("Mongolian"),
+        "el" => Some("Greek"),
+        "fa" => Some("Persian"),
+        "ur" => Some("Urdu"),
+        "hi" => Some("Hindi"),
+        "mr" => Some("Marathi"),
+        "ne" => Some("Nepali"),
+        "th" => Some("Thai"),
+        "ta" => Some("Tamil"),
+        "te" => Some("Telugu"),
+        "ro" => Some("Romanian"),
+        "cs" => Some("Czech"),
+        "hu" => Some("Hungarian"),
+        "sv" => Some("Swedish"),
         other => Some(other),
     }
 }

@@ -73,6 +73,8 @@ async function build() {
   // Turkish scan as a PNG and the receipt as a phone photo
   await shot(src('kira.html', '#scan=1&rot=-0.8&noise=0'), out('kira_sozlesmesi_tarama.png'), 794, 1123, 1.6);
   await shot(src('receipt.html'), out('IMG_4821.jpg'), 480, 780, 2);
+  // A Cyrillic (Bulgarian) receipt photo: receipt OCR must pick the Cyrillic model by itself.
+  await shot(src('receipt_bg.html'), out('receipt_bg.jpg'), 480, 960, 2);
 
   // Text encodings
   writeFileSync(out('notes_cp1254.txt'), encodeCp1254(readFileSync(out('notes.txt'), 'utf8')));

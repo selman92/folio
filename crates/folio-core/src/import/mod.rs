@@ -12,8 +12,9 @@ use std::time::UNIX_EPOCH;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::contract::{
-    DuplicateItem, DuplicatePolicy, FolioEvent, ImportBatchReceipt, ImportBatchRequest, ImportCandidate, ImportPreview,
-    ImportPreviewRequest, JobProgress, JobStage, SkipReason, SkippedItem,
+    DocumentStageEvent, DocumentStageState, DuplicateItem, DuplicatePolicy, FolioEvent, ImportBatchReceipt,
+    ImportBatchRequest, ImportCandidate, ImportPreview, ImportPreviewRequest, JobProgress, JobStage, SkipReason,
+    SkippedItem,
 };
 use crate::db::{Library, enum_to_sql, new_id, now_ms};
 use crate::error::FolioError;
@@ -111,6 +112,15 @@ pub fn import_batch(lib: &Library, req: ImportBatchRequest) -> Result<ImportBatc
                         if out.folders_created {
                             lib.emit(FolioEvent::CatalogChanged { seq });
                         }
+                        let remaining_jobs = initial_jobs(c.media_type).len() as u32;
+                        lib.emit(FolioEvent::DocumentStage(DocumentStageEvent {
+                            document_id: doc.clone(),
+                            stage: JobStage::Import,
+                            state: DocumentStageState::Done,
+                            detail: None,
+                            elapsed_ms: None,
+                            remaining_jobs,
+                        }));
                         lib.emit(FolioEvent::DocumentsChanged { seq, document_ids: vec![doc] });
                     }
                 }

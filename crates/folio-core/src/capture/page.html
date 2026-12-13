@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Folio capture</title>
+<link rel="stylesheet" href="capture.css">
+<script src="capture.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <p class="brand">Folio</p>
+    <h1>Capture a document</h1>
+  </header>
+  <input id="camera" class="visually-hidden" type="file" accept="image/*" capture="environment">
+  <section id="start">
+    <label for="camera" class="take">
+      <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true"><path d="M4 8a2 2 0 012-2h2l1.5-2h5L16 6h2a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2zM12 16.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z"/></svg>
+      Take photo
+    </label>
+    <p class="hint">Photograph one page in good light. You can add more pages before sending.</p>
+  </section>
+  <section id="review" hidden>
+    <ol id="pages" aria-label="Pages"></ol>
+    <div class="actions">
+      <button type="button" id="retake">Retake</button>
+      <button type="button" id="add">Add page</button>
+      <button type="button" id="send" class="primary">Send to Folio</button>
+    </div>
+    <progress id="progress" max="1" value="0" aria-label="Upload progress" hidden></progress>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>

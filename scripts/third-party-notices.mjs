@@ -56,7 +56,7 @@ entries.push(
   },
   {
     group: 'Bundled binaries',
-    name: 'PaddleOCR PP-OCRv5_mobile_det and latin_PP-OCRv5_mobile_rec (ONNX exports)',
+    name: 'PaddleOCR PP-OCRv5_mobile_det and PP-OCRv5 mobile recognition models (latin, cyrillic, eslav, el, arabic, korean, devanagari, th, ta, te, Chinese/Japanese; ONNX exports)',
     version: 'see scripts/fetch-ocr-models.mjs for pinned revisions',
     licence: 'Apache-2.0',
     source: 'https://huggingface.co/PaddlePaddle (Copyright PaddlePaddle Authors)',

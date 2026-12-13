@@ -60,7 +60,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
             send(Msg::Doc { sizes: vec![[0.0, 0.0]] })?;
             send(Msg::Page(PageOut { n: 1, text: Some(decode_text(&bytes)), ..Default::default() }))
         }
-        Request::Extract { path, kind: Kind::Image, ocr_langs, .. } => {
+        Request::Extract { path, kind: Kind::Image, ocr_langs, script, .. } => {
             let img = match load_image(&path) {
                 Ok(img) => img,
                 Err(e) => return send(fail(Fail::PreviewUnavailable, e)),
@@ -71,9 +71,9 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                 return send(fail(Fail::PreviewUnavailable, "image dimensions out of range"));
             }
             send(Msg::Doc { sizes: vec![[w, h]] })?;
-            send(Msg::Page(ocr_page(1, &img, &mut Ocr::new(ocr_langs))?))
+            send(Msg::Page(ocr_page(1, &img, &mut Ocr::new(ocr_langs, script))?))
         }
-        Request::Extract { path, kind: Kind::Pdf, password, ocr_langs } => {
+        Request::Extract { path, kind: Kind::Pdf, password, ocr_langs, script } => {
             let pdfium = bind_pdfium()?;
             let doc = match open_pdf(&pdfium, &path, password.as_ref().map(|s| s.0.as_str())) {
                 Ok(doc) => doc,
@@ -89,7 +89,7 @@ fn run(req: Request, send: &mut impl FnMut(Msg) -> R<()>) -> R<()> {
                 sizes.push([w, h]);
             }
             send(Msg::Doc { sizes })?;
-            let mut ocr = Ocr::new(ocr_langs);
+            let mut ocr = Ocr::new(ocr_langs, script);
             for (i, page) in pages.iter().enumerate() {
                 let n = i as u32 + 1;
                 let words = native_words(&page);
@@ -323,8 +323,8 @@ fn decode_text(bytes: &[u8]) -> String {
 /// OCRs one page image. Without a usable engine the page comes back marked `ocr_missing`
 /// (flagged by the host, text from earlier passes kept).
 fn ocr_page(n: u32, img: &DynamicImage, ocr: &mut Ocr) -> R<PageOut> {
-    let words = match ocr.recognize(img)? {
-        Ok(words) => words,
+    let (words, script) = match ocr.recognize(img)? {
+        Ok(read) => read,
         Err(why) => {
             eprintln!("folio-worker: OCR unavailable: {why}");
             return Ok(PageOut { n, ocr_missing: true, ..Default::default() });
@@ -335,7 +335,7 @@ fn ocr_page(n: u32, img: &DynamicImage, ocr: &mut Ocr) -> R<PageOut> {
         .take(MAX_WORDS)
         .map(|w| Word { t: w.text, r: w.rect, c: Some(w.conf.clamp(0.0, 1.0)), nl: w.nl })
         .collect();
-    Ok(PageOut { n, ocr: true, words, ..Default::default() })
+    Ok(PageOut { n, ocr: true, words, script: script.map(str::to_owned), ..Default::default() })
 }
 #[cfg(test)]
 mod tests {

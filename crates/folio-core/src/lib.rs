@@ -8,6 +8,8 @@
 
 /// Backup and restore. Track H.
 pub mod backup;
+/// Capture from phone: an upload-only HTTPS listener while its dialog is open.
+pub mod capture;
 pub mod catalog;
 pub mod contract;
 pub mod db;

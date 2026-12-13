@@ -6,6 +6,7 @@ import { Button, Icon, IconButton } from '../ui';
 import { bindClient, errorText, previewDropped, toast, useImport } from './actions';
 import { PreviewDialog } from './ImportDialog';
 import { PasswordDialog } from './PasswordDialog';
+import { PhoneCaptureDialog } from './PhoneCaptureDialog';
 import { ReceiptScanDialog } from './ReceiptScanDialog';
 import { ScanDialog } from './ScanDialog';
 import './import.css';
@@ -36,6 +37,7 @@ export function ImportHost() {
       {flow?.step === 'scan' && <ScanDialog key={flow.id} flow={flow} />}
       {flow?.step === 'receipt' && <ReceiptScanDialog key={flow.id} flow={flow} />}
       {flow?.step === 'password' && <PasswordDialog key={flow.id} flow={flow} />}
+      {flow?.step === 'phone' && <PhoneCaptureDialog key={flow.id} />}
       {dragging && (
         <div className="imp-drop" aria-hidden="true">
           <div className="imp-drop-card">

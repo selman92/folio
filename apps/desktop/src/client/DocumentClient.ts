@@ -56,7 +56,7 @@ import type {
   UpdateOutcome,
   WatchFolderStatus,
 } from './generated';
-import type { ConnectMailRequest, MailOptions, MailSource, MailStatus } from './generated';
+import type { ConnectMailRequest, MailOptions, MailSource, MailStatus, PhoneCaptureSession } from './generated';
 
 /** What the import pickers choose: files, one folder, images for a scan, or receipt images/PDFs. */
 export type PickKind = 'files' | 'folder' | 'images' | 'receipt';
@@ -107,6 +107,15 @@ export interface DocumentClient {
   parseReceipt(req: ParseReceiptRequest): Promise<ParsedReceipt>;
   /** Saves a generated receipt PNG as the document and preserves original photo(s) as source. */
   importReceipt(req: ImportReceiptRequest): Promise<ImportBatchReceipt>;
+  /**
+   * Starts an upload-only HTTPS link on this computer's network for a phone to send photos
+   * into the Inbox; starting again replaces the running one (new link).
+   */
+  startPhoneCapture(): Promise<PhoneCaptureSession>;
+  /** Stops listening; the link stops working. */
+  stopPhoneCapture(): Promise<void>;
+  /** Documents received since the last start. */
+  phoneCaptureStatus(): Promise<number>;
   /** Cancels only work still pending; imported files stay. */
   cancelImport(batchId: string): Promise<void>;
   setProcessingPaused(paused: boolean): Promise<void>;

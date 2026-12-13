@@ -1,19 +1,18 @@
-//! PaddleOCR (PP-OCRv5 mobile detection + Latin recognition) on ONNX Runtime, CPU only.
-//! Detection finds text lines as rotated rectangles; each line is cut out upright and read
-//! by the CTC recogniser, whose time steps give the word positions.
+//! PaddleOCR (PP-OCRv5 mobile detection + one recogniser per script) on ONNX Runtime, CPU
+//! only. Detection finds text lines as rotated rectangles; each line is cut out upright and
+//! read by the CTC recogniser, whose time steps give the word positions.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::{RgbImage, imageops::FilterType};
+use ort::environment::Environment;
 use ort::session::Session;
+use ort::session::builder::GraphOptimizationLevel;
 use ort::value::TensorRef;
 
-use super::OcrWord;
+use super::{AUTO, LATIN, OcrWord, SCRIPTS};
 
 pub const DET_MODEL: &str = "PP-OCRv5_mobile_det.onnx";
-pub const REC_MODEL: &str = "latin_PP-OCRv5_mobile_rec.onnx";
-/// The recogniser's config; its `character_dict` lists the output classes.
-pub const REC_DICT: &str = "latin_PP-OCRv5_mobile_rec.yml";
 #[cfg(windows)]
 pub const ORT_LIB: &str = "onnxruntime.dll";
 #[cfg(target_os = "macos")]
@@ -34,17 +33,42 @@ const REC_MIN_W: usize = 320;
 const REC_MAX_W: usize = 3200;
 /// Lines read with less mean confidence are dropped as noise.
 const MIN_LINE_CONF: f32 = 0.3;
+/// Auto-detect (`qualities`, `latin_misread`): characters per CTC time step of a fully read
+/// line, and the line quality under which a line counts as misread.
+const FULL_DENSITY: f32 = 0.3;
+const LOW_QUALITY: f32 = 0.6;
+/// Auto-detect: lines re-read by every other script model when the Latin reading is poor.
+const PROBE_LINES: usize = 8;
+/// Auto-detect: another script wins only by this much mean confidence over Latin.
+const PROBE_MARGIN: f32 = 0.05;
 
 type R<T> = Result<T, String>;
 /// Recognised characters: text, probability, CTC time step.
 type Chars = Vec<(String, f32, usize)>;
 
+/// `<stem>.onnx` and its `<stem>.yml`, whose `character_dict` lists the output classes.
+pub fn rec_files(stem: &str) -> [String; 2] {
+    [format!("{stem}.onnx"), format!("{stem}.yml")]
+}
+
 pub struct Paddle {
+    env: Environment,
+    dir: PathBuf,
     det: Session,
-    rec: Session,
+    /// Recognisers by index into `SCRIPTS`, loaded on first use (Latin at once); `Err` keeps
+    /// why one cannot load (an optional model that is not installed).
+    recs: Vec<Option<Result<Rec, String>>>,
+}
+
+struct Rec {
+    session: Session,
     /// Class `i + 1` is `dict[i]`; class 0 is the CTC blank, `dict.len() + 1` a space.
     dict: Vec<String>,
 }
+
+/// One detected line as a recogniser read it: characters, the width of one time step in
+/// line pixels, and the mean character confidence. `None` when nothing was read.
+type LineRead = Option<(Chars, f32, f32)>;
 
 /// A text line: centre, unit direction of the text, and size along/across it, in pixels.
 #[derive(Debug, Clone, Copy)]
@@ -66,62 +90,174 @@ impl Line {
     }
 }
 
+fn session(env: &Environment, path: &Path) -> R<Session> {
+    // Every page and line has its own input shape, so cached memory patterns only pile
+    // up (the scanned lease peaked at 963 MB with them, 652 MB without, same speed).
+    // Basic graph optimisation only: the full level costs more at load than it saves on a
+    // page (a 12 MP Cyrillic receipt read in 1.3 s instead of 1.6, detected in 3.2 s not 3.5).
+    Session::builder(env)
+        .map_err(|e| format!("session: {e}"))?
+        .with_memory_pattern(false)
+        .map_err(|e| format!("session: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level1)
+        .map_err(|e| format!("session: {e}"))?
+        .commit_from_file(path)
+        .map_err(|e| format!("loading {}: {e}", path.display()))
+}
+
+/// The recogniser for `SCRIPTS[i]` from `dir`; a clear `Err` when it is not installed.
+fn load_rec(env: &Environment, dir: &Path, i: usize) -> R<Rec> {
+    let (script, stem) = SCRIPTS[i];
+    let [onnx, yml] = rec_files(stem).map(|f| dir.join(f));
+    if !onnx.is_file() || !yml.is_file() {
+        return Err(format!("the {script} OCR model is not installed"));
+    }
+    let dict = parse_dict(&std::fs::read_to_string(&yml).map_err(|e| format!("{}: {e}", yml.display()))?)?;
+    Ok(Rec { session: session(env, &onnx)?, dict })
+}
+
 impl Paddle {
-    /// Loads ONNX Runtime and both models from `dir`.
+    /// Loads ONNX Runtime, the detector and the Latin recogniser from `dir`.
     pub fn load(dir: &Path) -> R<Self> {
         let env = ort::init_from(dir.join(ORT_LIB))
             .map_err(|e| format!("loading ONNX Runtime: {e}"))?
             .build()
             .map_err(|e| format!("ONNX Runtime environment: {e}"))?;
-        let session = |name: &str| -> R<Session> {
-            // Every page and line has its own input shape, so cached memory patterns only pile
-            // up (the scanned lease peaked at 963 MB with them, 652 MB without, same speed).
-            Session::builder(&env)
-                .map_err(|e| format!("session: {e}"))?
-                .with_memory_pattern(false)
-                .map_err(|e| format!("session: {e}"))?
-                .commit_from_file(dir.join(name))
-                .map_err(|e| format!("loading {name}: {e}"))
-        };
-        let (det, rec) = (session(DET_MODEL)?, session(REC_MODEL)?);
-        let yml = std::fs::read_to_string(dir.join(REC_DICT)).map_err(|e| format!("{REC_DICT}: {e}"))?;
-        let dict = parse_dict(&yml)?;
-        Ok(Self { det, rec, dict })
+        let det = session(&env, &dir.join(DET_MODEL))?;
+        let mut p = Self { env, dir: dir.to_path_buf(), det, recs: SCRIPTS.iter().map(|_| None).collect() };
+        p.rec(0)?;
+        Ok(p)
     }
 
-    /// Words in reading order with boxes as fractions of the image.
-    pub fn recognize(&mut self, img: &RgbImage) -> R<Vec<OcrWord>> {
-        let (iw, ih) = (img.width() as f32, img.height() as f32);
-        let mut words = Vec::new();
-        let mut last_row = None;
-        for (row, line) in reading_order(self.detect(img)?) {
-            let Some((chars, step)) = self.read_line(img, &line)? else { continue };
-            let nl = last_row.is_some_and(|r| r != row);
-            let line_words = split_words(&chars);
-            if line_words.is_empty() {
-                continue;
+    /// The recogniser for `SCRIPTS[i]`, loaded on first use.
+    fn rec(&mut self, i: usize) -> R<&mut Rec> {
+        let (env, dir) = (&self.env, &self.dir);
+        self.recs[i].get_or_insert_with(|| load_rec(env, dir, i)).as_mut().map_err(|e| e.clone())
+    }
+
+    /// Words in reading order with boxes as fractions of the image, and the script read.
+    /// `script` is a `SCRIPTS` name, or `AUTO` to pick one; a model that is not installed
+    /// reads as Latin.
+    pub fn recognize(&mut self, img: &RgbImage, script: &str) -> R<(Vec<OcrWord>, &'static str)> {
+        // Detection and cropping run once per page, whichever recognisers read it.
+        let lines = reading_order(self.detect(img)?);
+        let crops: Vec<Crop> = lines.iter().map(|(_, line)| crop(img, line)).collect();
+        let all: Vec<&Crop> = crops.iter().collect();
+        let (i, reads) = match SCRIPTS.iter().position(|s| s.0 == script) {
+            _ if script == AUTO => self.auto(&all)?,
+            Some(i) if self.rec(i).is_ok() => (i, self.read_lines(&all, i)?),
+            _ => {
+                eprintln!("folio-worker: no {script} OCR model; reading as {LATIN}");
+                (0, self.read_lines(&all, 0)?)
             }
-            last_row = Some(row);
-            for (i, (text, t0, t1, conf)) in line_words.into_iter().enumerate() {
-                // Time steps to positions along the line, half a step of slack each side.
-                let s0 = ((t0 as f32 - 0.5) * step).max(0.0) - line.w / 2.0;
-                let s1 = ((t1 as f32 + 1.5) * step).min(line.w) - line.w / 2.0;
-                let corners = [line.at(s0, -line.h / 2.0), line.at(s1, -line.h / 2.0), line.at(s0, line.h / 2.0), line.at(s1, line.h / 2.0)];
-                let (x0, x1) = minmax(corners.iter().map(|p| p.0));
-                let (y0, y1) = minmax(corners.iter().map(|p| p.1));
-                let (x0, x1) = ((x0 / iw).clamp(0.0, 1.0), (x1 / iw).clamp(0.0, 1.0));
-                let (y0, y1) = ((y0 / ih).clamp(0.0, 1.0), (y1 / ih).clamp(0.0, 1.0));
-                words.push(OcrWord {
-                    text,
-                    rect: [x0 as f64, y0 as f64, (x1 - x0) as f64, (y1 - y0) as f64],
-                    conf: conf as f64,
-                    nl: nl && i == 0,
-                });
+        };
+        Ok((words(img, &lines, reads), SCRIPTS[i].0))
+    }
+
+    /// Reads with Latin; when that reading looks poor (`latin_misread`), the lines Latin read
+    /// worst are re-read by every other installed script model, and the page is read again by
+    /// the best of them if it beats Latin on those lines and then on the whole page.
+    // ponytail: one script per page; per-line script choice if mixed-script pages matter.
+    fn auto(&mut self, crops: &[&Crop]) -> R<(usize, Vec<LineRead>)> {
+        let latin = self.read_lines(crops, 0)?;
+        let q = qualities(&latin, crops, true);
+        if !latin_misread(&q) {
+            return Ok((0, latin));
+        }
+        let mut worst: Vec<usize> = (0..crops.len()).collect();
+        worst.sort_by(|&a, &b| q[a].total_cmp(&q[b]));
+        worst.truncate(PROBE_LINES);
+        let sample: Vec<&Crop> = worst.iter().map(|&j| crops[j]).collect();
+        let mean = |reads: &[LineRead], crops: &[&Crop], i: usize| {
+            qualities(reads, crops, i == 0).iter().sum::<f32>() / reads.len().max(1) as f32
+        };
+        let mut best = (0, worst.iter().map(|&j| q[j]).sum::<f32>() / worst.len().max(1) as f32 + PROBE_MARGIN);
+        // About 0.2 s a model, mostly loading and warming it up; loading them side by side in
+        // threads measured no faster. eslav's dictionary is a subset of cyrillic's: not probed.
+        for i in (1..SCRIPTS.len()).filter(|&i| SCRIPTS[i].0 != "eslav") {
+            let Ok(rec) = self.rec(i) else { continue }; // not installed
+            let score = mean(&rec.read_lines(&sample)?, &sample, i);
+            if score > best.1 {
+                best = (i, score);
             }
         }
-        Ok(words)
+        if best.0 == 0 {
+            return Ok((0, latin));
+        }
+        let other = self.read_lines(crops, best.0)?;
+        Ok(if mean(&other, crops, best.0) > mean(&latin, crops, 0) { (best.0, other) } else { (0, latin) })
     }
+}
 
+/// How well each line was read, 0..1: its mean character confidence, scaled down when it
+/// decoded fewer characters than its width holds. A recogniser turns glyphs it does not know
+/// into CTC blanks or spaces, so `Хляб Добруджа 500г 1,89` reads to Latin as a confident
+/// `  500 1,89`; only the non-space characters per time step (0.27 for receipt type and up to
+/// 0.45 for book type when read, about 0.1 there) show what is missing.
+/// For a Latin reading (`latin`), the quality is also scaled by the share of its letters that
+/// are Latin: the Latin model knows Greek lower case and reads Greek text with it, confidently
+/// and densely, losing only the capitals and accented letters.
+fn qualities(reads: &[LineRead], crops: &[&Crop], latin: bool) -> Vec<f32> {
+    reads
+        .iter()
+        .zip(crops)
+        .map(|(read, crop)| {
+            read.as_ref().map_or(0.0, |(chars, step, conf)| {
+                let density = chars.iter().filter(|c| c.0 != " ").count() as f32 * step / crop.line_w;
+                let letters = chars.iter().filter_map(|c| c.0.chars().next()).filter(|c| c.is_alphabetic());
+                let (all, own) = letters.fold((0, 0), |(a, o), c| (a + 1, o + usize::from(!latin || is_latin(c))));
+                conf * (density / FULL_DENSITY).min(1.0) * if all == 0 { 1.0 } else { own as f32 / all as f32 }
+            })
+        })
+        .collect()
+}
+
+/// Whether a Latin reading looks like text in another script: more than a fifth of the page's
+/// lines (at least 3) read under `LOW_QUALITY`.
+fn latin_misread(quality: &[f32]) -> bool {
+    let low = quality.iter().filter(|&&q| q < LOW_QUALITY).count();
+    quality.len() >= 3 && low * 5 > quality.len()
+}
+
+/// Basic Latin through Latin Extended-B, IPA, and Latin Extended Additional (Vietnamese).
+fn is_latin(c: char) -> bool {
+    c <= '\u{2AF}' || ('\u{1E00}'..='\u{1EFF}').contains(&c)
+}
+
+/// Words of the lines read at `MIN_LINE_CONF` or better, rows broken with `nl`.
+fn words(img: &RgbImage, lines: &[(usize, Line)], reads: Vec<LineRead>) -> Vec<OcrWord> {
+    let (iw, ih) = (img.width() as f32, img.height() as f32);
+    let mut words = Vec::new();
+    let mut last_row = None;
+    for (&(row, line), read) in lines.iter().zip(reads) {
+        let Some((chars, step, _)) = read.filter(|r| r.2 >= MIN_LINE_CONF) else { continue };
+        let nl = last_row.is_some_and(|r| r != row);
+        let line_words = split_words(&chars);
+        if line_words.is_empty() {
+            continue;
+        }
+        last_row = Some(row);
+        for (i, (text, t0, t1, conf)) in line_words.into_iter().enumerate() {
+            // Time steps to positions along the line, half a step of slack each side.
+            let s0 = ((t0 as f32 - 0.5) * step).max(0.0) - line.w / 2.0;
+            let s1 = ((t1 as f32 + 1.5) * step).min(line.w) - line.w / 2.0;
+            let corners = [line.at(s0, -line.h / 2.0), line.at(s1, -line.h / 2.0), line.at(s0, line.h / 2.0), line.at(s1, line.h / 2.0)];
+            let (x0, x1) = minmax(corners.iter().map(|p| p.0));
+            let (y0, y1) = minmax(corners.iter().map(|p| p.1));
+            let (x0, x1) = ((x0 / iw).clamp(0.0, 1.0), (x1 / iw).clamp(0.0, 1.0));
+            let (y0, y1) = ((y0 / ih).clamp(0.0, 1.0), (y1 / ih).clamp(0.0, 1.0));
+            words.push(OcrWord {
+                text,
+                rect: [x0 as f64, y0 as f64, (x1 - x0) as f64, (y1 - y0) as f64],
+                conf: conf as f64,
+                nl: nl && i == 0,
+            });
+        }
+    }
+    words
+}
+
+impl Paddle {
     /// Text lines found by the DB detector, in image pixels.
     fn detect(&mut self, img: &RgbImage) -> R<Vec<Line>> {
         let (w, h) = img.dimensions();
@@ -160,44 +296,30 @@ impl Paddle {
             .collect())
     }
 
-    /// Recognised characters of one line as (class, probability, time step), plus the
-    /// width of one time step in line pixels. `None` for lines read as noise.
-    fn read_line(&mut self, img: &RgbImage, line: &Line) -> R<Option<(Chars, f32)>> {
-        let crop_w = ((REC_H as f32 * line.w / line.h).round() as usize).clamp(4, REC_MAX_W);
-        let in_w = crop_w.max(REC_MIN_W);
-        let plane = REC_H * in_w;
-        let mut input = vec![0f32; 3 * plane]; // zero = the padding PaddleOCR uses
-        // Supersample when shrinking a tall line so thin strokes survive.
-        let k = ((line.h / REC_H as f32).ceil() as usize).clamp(1, 4);
-        for j in 0..REC_H {
-            for i in 0..crop_w {
-                let mut acc = [0f32; 3];
-                for a in 0..k {
-                    for b in 0..k {
-                        let s = ((i as f32 + (a as f32 + 0.5) / k as f32) / crop_w as f32 - 0.5) * line.w;
-                        let t = ((j as f32 + (b as f32 + 0.5) / k as f32) / REC_H as f32 - 0.5) * line.h;
-                        let px = bilinear(img, line.at(s, t));
-                        for c in 0..3 {
-                            acc[c] += px[c];
-                        }
-                    }
-                }
-                for c in 0..3 {
-                    // BGR, scaled to -1..1.
-                    let v = acc[2 - c] / (k * k) as f32;
-                    input[c * plane + j * in_w + i] = (v / 255.0 - 0.5) / 0.5;
-                }
-            }
-        }
-        let tensor = TensorRef::from_array_view(([1usize, 3, REC_H, in_w], &input[..])).map_err(|e| e.to_string())?;
-        let outputs = self.rec.run(ort::inputs![tensor]).map_err(|e| format!("recognition: {e}"))?;
+    fn read_lines(&mut self, crops: &[&Crop], i: usize) -> R<Vec<LineRead>> {
+        self.rec(i)?.read_lines(crops)
+    }
+}
+
+impl Rec {
+    fn read_lines(&mut self, crops: &[&Crop]) -> R<Vec<LineRead>> {
+        crops.iter().map(|c| self.read_line(c)).collect()
+    }
+
+    /// Recognised characters of one line as (class, probability, time step), the width of
+    /// one time step in line pixels and the mean confidence.
+    fn read_line(&mut self, crop: &Crop) -> R<LineRead> {
+        let Crop { input, in_w, crop_w, line_w } = crop;
+        let rec = self;
+        let tensor = TensorRef::from_array_view(([1usize, 3, REC_H, *in_w], &input[..])).map_err(|e| e.to_string())?;
+        let outputs = rec.session.run(ort::inputs![tensor]).map_err(|e| format!("recognition: {e}"))?;
         let (shape, probs) = outputs[0].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
         let [1, steps, classes] = shape[..] else {
             return Err(format!("recognition output has shape {shape:?}"));
         };
         let (steps, classes) = (steps as usize, classes as usize);
-        if steps == 0 || classes != self.dict.len() + 2 || probs.len() != steps * classes {
-            return Err(format!("recognition output {shape:?} does not match a {}-entry dictionary", self.dict.len()));
+        if steps == 0 || classes != rec.dict.len() + 2 || probs.len() != steps * classes {
+            return Err(format!("recognition output {shape:?} does not match a {}-entry dictionary", rec.dict.len()));
         }
         // Greedy CTC: best class per step, repeats collapsed, blanks dropped.
         let mut chars = Vec::new();
@@ -206,19 +328,58 @@ impl Paddle {
             let row = &probs[t * classes..(t + 1) * classes];
             let (best, p) = row.iter().copied().enumerate().fold((0, f32::MIN), |m, (i, p)| if p > m.1 { (i, p) } else { m });
             if best != 0 && best != prev {
-                let ch = self.dict.get(best - 1).cloned().unwrap_or_else(|| " ".into());
+                let ch = rec.dict.get(best - 1).cloned().unwrap_or_else(|| " ".into());
                 chars.push((ch, p, t));
             }
             prev = best;
         }
-        let mean = chars.iter().map(|c| c.1).sum::<f32>() / chars.len().max(1) as f32;
-        if chars.is_empty() || mean < MIN_LINE_CONF {
+        if chars.is_empty() {
             return Ok(None);
         }
+        let mean = chars.iter().map(|c| c.1).sum::<f32>() / chars.len() as f32;
         // One time step covers this many pixels of the line's own width.
-        let step = (in_w as f32 / steps as f32) * (line.w / crop_w as f32);
-        Ok(Some((chars, step)))
+        let step = (*in_w as f32 / steps as f32) * (line_w / *crop_w as f32);
+        Ok(Some((chars, step, mean)))
     }
+}
+
+/// One line cut out upright as recogniser input: `3 x REC_H x in_w`, BGR scaled to -1..1, the
+/// line in the first `crop_w` columns and zero padding after; `line_w` is its width in pixels.
+struct Crop {
+    input: Vec<f32>,
+    in_w: usize,
+    crop_w: usize,
+    line_w: f32,
+}
+
+fn crop(img: &RgbImage, line: &Line) -> Crop {
+    let crop_w = ((REC_H as f32 * line.w / line.h).round() as usize).clamp(4, REC_MAX_W);
+    let in_w = crop_w.max(REC_MIN_W);
+    let plane = REC_H * in_w;
+    let mut input = vec![0f32; 3 * plane]; // zero = the padding PaddleOCR uses
+    // Supersample when shrinking a tall line so thin strokes survive.
+    let k = ((line.h / REC_H as f32).ceil() as usize).clamp(1, 4);
+    for j in 0..REC_H {
+        for i in 0..crop_w {
+            let mut acc = [0f32; 3];
+            for a in 0..k {
+                for b in 0..k {
+                    let s = ((i as f32 + (a as f32 + 0.5) / k as f32) / crop_w as f32 - 0.5) * line.w;
+                    let t = ((j as f32 + (b as f32 + 0.5) / k as f32) / REC_H as f32 - 0.5) * line.h;
+                    let px = bilinear(img, line.at(s, t));
+                    for c in 0..3 {
+                        acc[c] += px[c];
+                    }
+                }
+            }
+            for c in 0..3 {
+                // BGR, scaled to -1..1.
+                let v = acc[2 - c] / (k * k) as f32;
+                input[c * plane + j * in_w + i] = (v / 255.0 - 0.5) / 0.5;
+            }
+        }
+    }
+    Crop { input, in_w, crop_w, line_w: line.w }
 }
 
 /// The `character_dict` list of a PaddleX inference.yml, one class per entry.
@@ -236,7 +397,8 @@ fn parse_dict(yml: &str) -> R<Vec<String>> {
         };
         dict.push(item);
     }
-    if dict.is_empty() || dict.iter().any(|d| d.chars().count() != 1) {
+    // One character per class, except the Chinese model's few flag emoji (two code points).
+    if dict.is_empty() || dict.iter().any(|d| !(1..=2).contains(&d.chars().count())) {
         return Err("recognition dictionary is missing or malformed".into());
     }
     Ok(dict)
@@ -389,6 +551,32 @@ mod tests {
         let yml = "PostProcess:\n  name: CTCLabelDecode\n  character_dict:\n  - '0'\n  - ''''\n  - '\"'\n  - İ\n  - ı\nOther: 1\n";
         assert_eq!(parse_dict(yml).unwrap(), ["0", "'", "\"", "İ", "ı"]);
         assert!(parse_dict("nothing: here").is_err());
+        // The Chinese model's flag emoji are two code points; longer entries are malformed.
+        assert_eq!(parse_dict("character_dict:\n- 🇨🇳\n").unwrap(), ["🇨🇳"]);
+        assert!(parse_dict("character_dict:\n- abc\n").is_err());
+    }
+
+    #[test]
+    fn latin_misreads_are_sparse_or_foreign_lines() {
+        // 300 px of line, one time step per 4 px: 75 steps, which 0.3 * 75 ≈ 23 characters fill.
+        let crop = Crop { input: vec![], in_w: 0, crop_w: 0, line_w: 300.0 };
+        let read = |s: &str| Some((s.chars().map(|c| (c.to_string(), 0.95, 0)).collect(), 4.0, 0.95));
+        let quality = |reads: &[LineRead], latin| qualities(reads, &vec![&crop; reads.len()], latin);
+        // Fully read Latin, and a Cyrillic line Latin read as only its digits (`  500 1,89`).
+        let [full, sparse] = quality(&[read("Vollmilch frisch 3,5% 1L 1,19"), read("  500 1,89")], true)[..] else {
+            panic!()
+        };
+        assert!(full > 0.9 && sparse < LOW_QUALITY, "{full} {sparse}");
+        // Greek read densely by the Latin model counts by its Latin letters only, but not
+        // when read by the Greek model; a line read as nothing counts 0.
+        let greek = [read("ψωμί ολικής άλεσης 500γρ 1,89")];
+        assert!(quality(&greek, true)[0] < 0.1);
+        assert!(quality(&greek, false)[0] > 0.9);
+        assert_eq!(quality(&[None], true), [0.0]);
+        // More than a fifth of at least 3 lines low.
+        assert!(!latin_misread(&[0.9, 0.9, 0.9, 0.9, 0.1]));
+        assert!(latin_misread(&[0.9, 0.9, 0.9, 0.1, 0.1]));
+        assert!(!latin_misread(&[0.1, 0.1]));
     }
 
     #[test]

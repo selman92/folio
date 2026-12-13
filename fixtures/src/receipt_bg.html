@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<title>Bulgarian supermarket receipt (photo)</title>
+<!-- A Cyrillic till receipt as a phone photo, for script detection in receipt OCR. Screenshot only. -->
+<style>
+  html, body { margin: 0; height: 100% }
+  body {
+    background: radial-gradient(ellipse at 40% 35%, #e4dccf, #cbbfae 65%, #b3a691);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .paper {
+    width: 360px; padding: 26px 26px 24px; background: #fbfaf6; color: #1b1b1b;
+    font: 16px/1.4 "Lucida Console", "Courier New", monospace; transform: rotate(-0.6deg);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .3);
+  }
+  .c { text-align: center }
+  .brand { font: 700 30px/1 Arial, sans-serif; letter-spacing: .12em; margin-bottom: 6px }
+  .rule { border-top: 2px dashed #8a8a8a; margin: 10px 0 }
+  .row { display: flex; justify-content: space-between }
+  .total { font-size: 21px; font-weight: 700; margin: 4px 0 6px }
+</style>
+</head>
+<body>
+  <div class="paper">
+    <div class="brand c">ФАНТАСТИКО</div>
+    <div class="c">ФАНТАСТИКО ГРУП ООД</div>
+    <div class="c">гр. София, бул. България 58</div>
+    <div class="c">ЕИК 831234567</div>
+    <div class="rule"></div>
+    <div class="row"><span>Хляб Добруджа 500г</span><span>1,89 Б</span></div>
+    <div class="row"><span>Прясно мляко 3% 1л</span><span>2,79 Б</span></div>
+    <div class="row"><span>Сирене краве 400г</span><span>8,49 Б</span></div>
+    <div class="row"><span>Кисело мляко 2%</span><span>1,35 Б</span></div>
+    <div class="row"><span>Домати розови кг</span><span>4,20 Б</span></div>
+    <div class="row"><span>Краставици</span><span>2,15 Б</span></div>
+    <div class="row"><span>Ябълки Гала кг</span><span>3,06 Б</span></div>
+    <div class="row"><span>Яйца размер М 10бр</span><span>4,99 Б</span></div>
+    <div class="row"><span>Шоколад млечен</span><span>2,49 Б</span></div>
+    <div class="row"><span>Минерална вода 1,5л</span><span>1,09 Б</span></div>
+    <div class="rule"></div>
+    <div class="row"><span>МЕЖДИННА СУМА</span><span>32,50</span></div>
+    <div class="row"><span>ДДС Б 20%</span><span>5,42</span></div>
+    <div class="row total"><span>ОБЩА СУМА</span><span>32,50 лв</span></div>
+    <div class="row"><span>В БРОЙ</span><span>50,00</span></div>
+    <div class="row"><span>РЕСТО</span><span>17,50</span></div>
+    <div class="rule"></div>
+    <div class="row"><span>12.12.2026</span><span>16:42</span></div>
+    <div class="c">Касов бон № 0042</div>
+    <div class="c">БЛАГОДАРИМ ВИ!</div>
+  </div>
+</body>
+</html>

@@ -7,6 +7,7 @@ export type Flow =
   | { step: 'preview'; paths: string[]; folder: boolean; folderId: string | null; note?: string }
   | { step: 'scan'; paths: string[] }
   | { step: 'receipt'; paths: string[]; folderId: string | null }
+  | { step: 'phone' }
   | { step: 'password'; doc: DocumentRecord };
 
 interface ImportState {
@@ -67,10 +68,11 @@ export function previewDropped(paths: string[]): void {
 
 /**
  * The one entry point for Scan and Add files (topbar menu, first-run panel): `files` and `folder`
- * open their native picker, then the preview.
+ * open their native picker, then the preview; `phone` opens Capture from phone.
  */
-export function requestImport(kind: 'files' | 'folder' | 'scan' | 'receipt'): void {
+export function requestImport(kind: 'files' | 'folder' | 'scan' | 'receipt' | 'phone'): void {
   if (kind === 'files' || kind === 'folder') return void pickAndPreview(kind);
+  if (kind === 'phone') return openFlow({ step: 'phone' });
   void (async () => {
     try {
       const paths = await hostClient().pickImportPaths(kind === 'receipt' ? 'receipt' : 'images');

@@ -29,8 +29,13 @@ use crate::{catalog, jobs, settings};
 pub use cli::CLI_TIMEOUT_MS;
 
 /// Runs the user-consented CLI agent with an arbitrary prompt payload on stdin and returns
-/// `(provider_label, stdout_bytes)`, or `Ok(None)` when no CLI provider is enabled/consented.
-pub(crate) fn run_cli_raw(lib: &Library, payload: &[u8]) -> Result<Option<(String, Vec<u8>)>, FolioError> {
+/// `(provider_label, stdout_bytes)`, or `Ok(None)` when no CLI provider is enabled/consented
+/// or the run fails. `starting` gets the provider label just before the agent is spawned.
+pub(crate) fn run_cli_raw(
+    lib: &Library,
+    payload: &[u8],
+    starting: impl FnOnce(&str),
+) -> Result<Option<(String, Vec<u8>)>, FolioError> {
     let ai = settings::get(lib)?.ai;
     if ai.provider != AiProvider::Cli || ai.disclosure_accepted_at.is_none() {
         return Ok(None);
@@ -41,6 +46,7 @@ pub(crate) fn run_cli_raw(lib: &Library, payload: &[u8]) -> Result<Option<(Strin
     }) else {
         return Ok(None);
     };
+    starting(&c.provider);
     match cli::run(&c.argv, c.env, payload, cli::timeout(), cli::MAX_OUTPUT) {
         Ok(out) => Ok(Some((c.provider, out))),
         Err(_) => Ok(None),
@@ -385,6 +391,26 @@ pub(crate) fn title_language_name(code: &str) -> Option<&str> {
         "ja" => Some("Japanese"),
         "ko" => Some("Korean"),
         "zh" => Some("Chinese"),
+        "bg" => Some("Bulgarian"),
+        "uk" => Some("Ukrainian"),
+        "be" => Some("Belarusian"),
+        "sr" => Some("Serbian"),
+        "mk" => Some("Macedonian"),
+        "kk" => Some("Kazakh"),
+        "mn" => Some("Mongolian"),
+        "el" => Some("Greek"),
+        "fa" => Some("Persian"),
+        "ur" => Some("Urdu"),
+        "hi" => Some("Hindi"),
+        "mr" => Some("Marathi"),
+        "ne" => Some("Nepali"),
+        "th" => Some("Thai"),
+        "ta" => Some("Tamil"),
+        "te" => Some("Telugu"),
+        "ro" => Some("Romanian"),
+        "cs" => Some("Czech"),
+        "hu" => Some("Hungarian"),
+        "sv" => Some("Swedish"),
         other => Some(other),
     }
 }

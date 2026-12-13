@@ -13,12 +13,12 @@ use std::time::{Duration, Instant};
 use folio_core::contract::{
     BackupReceipt, BackupRequest, DocumentFlag, DocumentRecord, ExportReceipt, ExportRequest, FolioEvent,
     GetPageRequest, ImportBatchReceipt, ImportBatchRequest, ImportPreview, ImportPreviewRequest, ImportReceiptRequest,
-    ImportScanRequest, LibraryStatus, PageView, ParseReceiptRequest, ParsedReceipt, RestoreReceipt, RestoreRequest,
-    ScaleBucket, SetWatchFolderRequest, UnlockRequest, UpdateOutcome, WatchFolderStatus,
+    ImportScanRequest, LibraryStatus, PageView, ParseReceiptRequest, ParsedReceipt, PhoneCaptureSession, RestoreReceipt,
+    RestoreRequest, ScaleBucket, SetWatchFolderRequest, UnlockRequest, UpdateOutcome, WatchFolderStatus,
 };
 use folio_core::db::{Library, enum_to_sql, new_id};
 use folio_core::error::FolioError;
-use folio_core::{backup, catalog, export, extract, import, jobs, scan, store, watch};
+use folio_core::{backup, capture, catalog, export, extract, import, jobs, scan, store, watch};
 use rusqlite::OptionalExtension;
 
 pub type Emit = Arc<dyn Fn(&FolioEvent) + Send + Sync>;
@@ -53,6 +53,8 @@ pub struct Host {
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The Gmail intake; its token lives in the OS credential store.
     mail: folio_core::mail::Mail,
+    /// The phone capture listener, only while its dialog is open.
+    capture: Mutex<Option<capture::Session>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -85,6 +87,7 @@ impl Host {
             stop: AtomicBool::new(false),
             threads: Mutex::default(),
             mail: folio_core::mail::Mail::new(Default::default(), folio_core::mail::CREDENTIAL_SERVICE),
+            capture: Mutex::default(),
         })
     }
 
@@ -145,6 +148,27 @@ impl Host {
     pub fn import_receipt(&self, req: ImportReceiptRequest) -> R<ImportBatchReceipt> {
         self.check_all(&req.source_paths)?;
         scan::import_receipt(&self.lib(), req)
+    }
+
+    /// Starts listening for a phone on the LAN, replacing a session already running (a new
+    /// port and token: the old link stops working). Certificate and staged pages live in
+    /// `<app data>/phone-capture`, next to (not inside) the default library.
+    pub fn start_phone_capture(&self, app_data: &Path) -> R<PhoneCaptureSession> {
+        let mut slot = lock(&self.capture);
+        slot.take(); // stopped before the new one takes the staging folder
+        let session = capture::Session::start(self.lib(), &app_data.join("phone-capture"), capture::lan_ipv4()?)?;
+        let out = PhoneCaptureSession { url: session.url().to_owned(), qr_svg: capture::qr_svg(session.url())? };
+        *slot = Some(session);
+        Ok(out)
+    }
+
+    pub fn stop_phone_capture(&self) {
+        lock(&self.capture).take();
+    }
+
+    /// Documents the running session added, 0 when none runs.
+    pub fn phone_capture_received(&self) -> u32 {
+        lock(&self.capture).as_ref().map_or(0, |s| s.received())
     }
 
     pub fn set_watch_folder(&self, req: SetWatchFolderRequest) -> R<Option<WatchFolderStatus>> {
@@ -422,6 +446,7 @@ impl Host {
             }
         }
         lock(&self.passwords).clear();
+        lock(&self.capture).take();
     }
 }
 

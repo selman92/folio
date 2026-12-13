@@ -24,6 +24,122 @@
   color: var(--ink);
 }
 
+/* Live parse progress. Rows and the paper strip have fixed heights, and only one strip shows,
+   so the view keeps its height as events arrive. */
+.rcpt-progress { align-self: stretch; }
+
+.rcpt-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 52vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.rcpt-step {
+  position: relative;
+  overflow: hidden;
+  padding: 0 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  transition: opacity 200ms var(--ease);
+}
+
+.rcpt-step[data-state='waiting'] { opacity: 0.55; }
+
+/* The organizer's scan beam (org-scan-beam, inbox/organizer.css) over the step being worked on. */
+.rcpt-step[data-state='active']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 6%, transparent), transparent);
+  animation: org-scan-beam 1.35s var(--ease-spring) infinite;
+  pointer-events: none;
+}
+
+.rcpt-step-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.rcpt-step-mark {
+  display: inline-flex;
+  justify-content: center;
+  width: 14px;
+  flex: none;
+  color: var(--accent-ink);
+}
+.rcpt-step-mark svg { animation: slide-up 240ms var(--ease-spring); }
+
+.rcpt-step-text,
+.rcpt-step-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rcpt-step-text { flex: 0 1 auto; }
+/* The file name only takes what the status leaves over. */
+.rcpt-step-file {
+  flex: 1 1 0;
+  text-align: right;
+  font-size: 0.7rem;
+  color: var(--ink-3);
+}
+
+.rcpt-step-clock {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.rcpt-step-note {
+  height: 16px;
+  margin: 0 0 7px 22px;
+  overflow: hidden;
+  font-size: 0.72rem;
+  line-height: 16px;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: fade-in 320ms var(--ease);
+}
+
+/* The latest recognised lines, printed onto a strip of receipt paper. */
+.rcpt-step-paper {
+  display: flex;
+  flex-direction: column;
+  height: 72px;
+  margin: 0 0 8px 22px;
+  padding: 6px 10px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  line-height: 15px;
+  color: #2b2a27;
+  background: #fcfbf8;
+  border-radius: 0 0 4px 4px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+  animation: rcpt-print-feed 480ms cubic-bezier(.16, 1, .3, 1);
+}
+.rcpt-step-paper[data-empty] { opacity: 0.5; animation: none; }
+.rcpt-step-paper span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rcpt-split {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
@@ -130,6 +246,56 @@
 .rcpt-item-row .rcpt-input {
   height: 30px;
   padding: 0 8px;
+}
+
+/* Translation sits under the product name, spanning name and quantity. */
+.rcpt-item-row .rcpt-translation {
+  grid-column: 1 / 3;
+  height: 26px;
+  margin-top: -3px;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+}
+
+.rcpt-photos {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rcpt-photo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rcpt-photo-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 9px;
+  font-size: 0.78rem;
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.rcpt-photo-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rcpt-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--ink-3);
 }
 
 .rcpt-price {

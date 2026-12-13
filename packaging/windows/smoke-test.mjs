@@ -51,7 +51,7 @@ try {
   execFileSync(installer, ['/S', `/D=${appDir}`], { env, stdio: 'inherit' }); // /D must be last, unquoted
   installed = true;
   const appExe = join(appDir, readdirSync(appDir).find((f) => f.endsWith('.exe') && !/^(folio|folio-worker|uninstall)\.exe$/i.test(f)));
-  for (const f of ['folio-worker.exe', 'folio.exe', 'pdfium.dll', 'ocr-models/onnxruntime.dll', 'vcruntime140.dll', 'THIRD-PARTY-NOTICES.txt']) {
+  for (const f of ['folio-worker.exe', 'folio.exe', 'pdfium.dll', 'ocr-models/onnxruntime.dll', 'ocr-models/cyrillic_PP-OCRv5_mobile_rec.onnx', 'vcruntime140.dll', 'THIRD-PARTY-NOTICES.txt']) {
     check(existsSync(join(appDir, f)), `installed ${f}`);
   }
   console.log(`installed size ${MiB(dirSize(appDir))} in ${appDir}`);

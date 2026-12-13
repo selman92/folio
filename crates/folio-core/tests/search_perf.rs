@@ -427,6 +427,7 @@ fn bulk_import(lib: &Library, qs: &[String], failures: &mut Vec<String>) {
             FolioEvent::CatalogChanged { .. } => "catalogChanged",
             FolioEvent::JobProgress(_) => "jobProgress",
             FolioEvent::LibraryStatus(_) => "libraryStatus",
+            FolioEvent::ReceiptProgress(_) => "receiptProgress",
         };
         let _ = tx.lock().unwrap().send((Instant::now(), kind));
     });

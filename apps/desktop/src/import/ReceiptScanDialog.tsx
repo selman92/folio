@@ -1,20 +1,172 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../app/state';
-import { mutationId, useCatalog, useClient, type ParsedReceipt, type ReceiptItem } from '../client';
+import { mutationId, useCatalog, useClient, type ParsedReceipt, type ReceiptItem, type ReceiptProgress } from '../client';
 import { categoryOptions } from '../inspector/names';
+import { TITLE_LANGUAGES } from '../settings/AiSection';
 import { Button, CategoryPill, Dialog, Icon, IconButton, OptionMenu } from '../ui';
 import { closeFlow, errorText, openFlow, toast, type Flow } from './actions';
 import { buildReceiptSvg, renderReceiptPngBase64 } from './receiptArt';
 import './receipt.css';
 
 const NONE = '__none';
+/** The core's limit on photos per receipt. */
+const MAX_PHOTOS = 20;
+const TRANSLATE_KEY = 'folio.receiptTranslateTo';
+const englishName = (label: string) => /\(([^)]+)\)$/.exec(label)?.[1] ?? label;
+/** Languages a receipt can be printed in or translated to, by English name. */
+const RECEIPT_LANGUAGES = [
+  ...TITLE_LANGUAGES.filter((l) => l.code),
+  { code: 'bg', label: 'Български (Bulgarian)' },
+  { code: 'uk', label: 'Українська (Ukrainian)' },
+  { code: 'sr', label: 'Српски (Serbian)' },
+  { code: 'mk', label: 'Македонски (Macedonian)' },
+  { code: 'el', label: 'Ελληνικά (Greek)' },
+  { code: 'hi', label: 'हिन्दी (Hindi)' },
+  { code: 'fa', label: 'فارسی (Persian)' },
+  { code: 'th', label: 'ไทย (Thai)' },
+  { code: 'ta', label: 'தமிழ் (Tamil)' },
+  { code: 'te', label: 'తెలుగు (Telugu)' },
+].sort((a, b) => englishName(a.label).localeCompare(englishName(b.label)));
+const languageLabel = (code: string) => RECEIPT_LANGUAGES.find((l) => l.code === code)?.label ?? code;
 const fileName = (p: string) => p.split(/[\\/]/).pop() || p;
+
+function storedTranslateTo(): string {
+  try {
+    const v = localStorage.getItem(TRANSLATE_KEY) ?? '';
+    return RECEIPT_LANGUAGES.some((l) => l.code === v) ? v : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveTranslateTo(code: string): void {
+  try {
+    if (code) localStorage.setItem(TRANSLATE_KEY, code);
+    else localStorage.removeItem(TRANSLATE_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
 
 function parserLabel(parser: string): string {
   if (parser === 'cli:claude') return 'Parsed by Claude Code';
   if (parser === 'cli:codex') return 'Parsed by Codex';
   if (parser.startsWith('cli:')) return 'Parsed by AI agent';
   return 'Parsed locally (enable Claude Code or Codex in Settings for smarter receipt cleanup)';
+}
+
+/** OCR script models, as the core names them. */
+const SCRIPTS: Record<string, string> = {
+  latin: 'Latin', cyrillic: 'Cyrillic', eslav: 'Cyrillic', el: 'Greek', arabic: 'Arabic', korean: 'Korean',
+  cjk: 'Chinese/Japanese', devanagari: 'Devanagari', th: 'Thai', ta: 'Tamil', te: 'Telugu',
+};
+
+function agentName(parser: string | null): string {
+  if (parser === 'cli:claude') return 'Claude Code';
+  if (parser === 'cli:codex') return 'Codex';
+  return 'The AI agent';
+}
+
+const clock = (ms: number) => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** A progress event and when it arrived. */
+type Step = ReceiptProgress & { at: number };
+
+/**
+ * Live parse progress: a row per photo (its recognised lines printing in under the latest one),
+ * then the structuring step with a timer. Heights are fixed, so updates never move the footer.
+ */
+function ParseProgress({ paths, steps, translateTo }: { paths: string[]; steps: Record<number, Step>; translateTo: string }) {
+  const step = steps[0];
+  const structuring = step?.stage === 'structuring';
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!structuring) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [structuring]);
+  const elapsed = structuring ? Math.max(0, now - step.at) : 0;
+  const lang = translateTo ? englishName(languageLabel(translateTo)) : '';
+  const notes = [
+    'Finding products and prices…',
+    ...(paths.length > 1 ? ['Merging the overlapping photos…'] : []),
+    ...(lang ? [`Translating products to ${lang}…`] : []),
+    'Reading the store, date and payment…',
+    'Checking that the items add up to the total…',
+  ];
+
+  const all = Object.values(steps).sort((a, b) => a.at - b.at);
+  const latest = all[all.length - 1];
+  const lastRead = all.filter((s) => s.stage === 'read').pop();
+  const previewAt = lastRead?.photo ?? 1;
+  const linesWord = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;
+  const said = !latest
+    ? `Reading ${paths.length > 1 ? `${paths.length} photos` : 'the receipt'}`
+    : latest.stage === 'reading'
+      ? `Reading photo ${latest.photo} of ${latest.photos}`
+      : latest.stage === 'read'
+        ? `Photo ${latest.photo} read: ${latest.lines ? linesWord(latest.lines) : 'no text found'}`
+        : latest.stage === 'structuring'
+          ? `${agentName(latest.parser)} is structuring the receipt`
+          : 'Structuring the receipt';
+
+  return (
+    <div className="rcpt-progress">
+      <p className="sr-only" role="status" aria-live="polite">{said}</p>
+      <ol className="rcpt-steps" aria-label="Progress">
+        {paths.map((p, i) => {
+          const s = steps[i + 1];
+          const state = s?.stage === 'read' || step ? 'done' : s?.stage === 'reading' || (!latest && i === 0) ? 'active' : 'waiting';
+          const detail =
+            state === 'waiting' ? 'waiting'
+            : state === 'active' ? 'reading…'
+            : s?.stage !== 'read' ? 'read'
+            : !s.lines ? 'no text found'
+            : [linesWord(s.lines), s.script && (SCRIPTS[s.script] ?? s.script)].filter(Boolean).join(' · ');
+          return (
+            <li key={p} className="rcpt-step" data-state={state}>
+              <div className="rcpt-step-row">
+                <StepMark state={state} />
+                <span className="rcpt-step-text">Photo {i + 1} · {detail}</span>
+                <span className="rcpt-step-file" title={p}>{fileName(p)}</span>
+              </div>
+              {i + 1 === previewAt && (
+                <div key={lastRead?.at ?? 0} className="rcpt-step-paper" data-empty={lastRead ? undefined : ''}>
+                  {lastRead?.preview.slice(0, 4).map((line, j) => <span key={j}>{line}</span>)}
+                </div>
+              )}
+            </li>
+          );
+        })}
+        <li className="rcpt-step" data-state={step ? 'active' : 'waiting'}>
+          <div className="rcpt-step-row">
+            <StepMark state={step ? 'active' : 'waiting'} />
+            <span className="rcpt-step-text">
+              {structuring
+                ? `${agentName(step.parser)} is structuring ${linesWord(step.lines)}${lang ? ` and translating to ${lang}` : ''}…`
+                : step
+                  ? `Structuring ${linesWord(step.lines)} locally…`
+                  : 'Find products and prices'}
+            </span>
+            {structuring && <span className="rcpt-step-clock">{clock(elapsed)}</span>}
+          </div>
+          <p key={Math.floor(elapsed / 4000)} className="rcpt-step-note">{structuring ? notes[Math.floor(elapsed / 4000) % notes.length] : '\u00a0'}</p>
+        </li>
+      </ol>
+    </div>
+  );
+}
+
+function StepMark({ state }: { state: string }) {
+  return state === 'done' ? (
+    <span className="rcpt-step-mark"><Icon name="check" size={13} /></span>
+  ) : (
+    <span className="rcpt-step-mark"><span className={`imp-dot${state === 'active' ? ' is-working' : ''}`} /></span>
+  );
 }
 
 function sumItemPrices(items: ReceiptItem[]): string {
@@ -34,6 +186,12 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
   const client = useClient();
   const catalog = useCatalog();
   const [key] = useState(mutationId);
+  // Several photos are one long receipt, top to bottom; parse and save use this list.
+  const [paths, setPaths] = useState(flow.paths);
+  const [translateTo, setTranslateTo] = useState(storedTranslateTo);
+  // Not persisted: each receipt starts on auto-detect.
+  const [sourceLanguage, setSourceLanguage] = useState('');
+  const [steps, setSteps] = useState<Record<number, Step>>({});
   const [draft, setDraft] = useState<ParsedReceipt | null>(null);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [parsing, setParsing] = useState(true);
@@ -52,8 +210,16 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
     let cancelled = false;
     setParsing(true);
     setError('');
+    // A new parse replaces the draft; a failure then shows the photo list to fix it.
+    setDraft(null);
+    setSteps({});
+    const requestId = mutationId();
+    const off = client.subscribe((e) => {
+      if (e.type === 'receiptProgress' && e.requestId === requestId && !cancelled)
+        setSteps((s) => ({ ...s, [e.photo]: { ...e, at: Date.now() } }));
+    });
     void client
-      .parseReceipt({ paths: flow.paths })
+      .parseReceipt({ paths, translateTo: translateTo || undefined, sourceLanguage: sourceLanguage || undefined, requestId })
       .then((res) => {
         if (cancelled) return;
         setDraft(res);
@@ -66,8 +232,9 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
       });
     return () => {
       cancelled = true;
+      off();
     };
-  }, [client, flow.paths, attempt]);
+  }, [client, paths, translateTo, sourceLanguage, attempt]);
 
   const previewUrl = useMemo(() => {
     if (!draft) return '';
@@ -83,6 +250,100 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
   const removeItem = (index: number) =>
     setDraft((d) => (d ? { ...d, items: d.items.filter((_, i) => i !== index) } : d));
 
+  // Every change to the photo list re-parses (edits are discarded, as with Re-parse).
+  const busy = parsing || saving;
+  const movePhoto = (i: number, by: -1 | 1) =>
+    setPaths((ps) => {
+      const next = [...ps];
+      [next[i], next[i + by]] = [next[i + by], next[i]];
+      return next;
+    });
+  const addPhotos = async () => {
+    try {
+      const picked = await client.pickImportPaths('receipt');
+      setPaths((ps) => {
+        const next = [...new Set([...ps, ...picked])].slice(0, MAX_PHOTOS);
+        return next.length === ps.length ? ps : next;
+      });
+    } catch (e) {
+      setError(errorText('Could not add photos', e));
+    }
+  };
+  const changeTranslateTo = (code: string) => {
+    saveTranslateTo(code);
+    setTranslateTo(code);
+  };
+
+  const photos = (
+    <div className="rcpt-photos">
+      <div className="rcpt-items-head">
+        <span className="rcpt-items-title">Photos ({paths.length})</span>
+        <Button icon="plus" disabled={busy || paths.length >= MAX_PHOTOS} onClick={() => void addPhotos()}>
+          Add photos
+        </Button>
+      </div>
+      <ol className="rcpt-photo-list" aria-label="Receipt photos">
+        {paths.map((p, i) => (
+          <li key={p} className="rcpt-photo-row">
+            <span className="rcpt-photo-name" title={p}>{fileName(p)}</span>
+            <IconButton icon="up" size={13} label={`Move photo ${i + 1} up`} disabled={busy || i === 0} onClick={() => movePhoto(i, -1)} />
+            <IconButton
+              icon="down"
+              size={13}
+              label={`Move photo ${i + 1} down`}
+              disabled={busy || i === paths.length - 1}
+              onClick={() => movePhoto(i, 1)}
+            />
+            <IconButton
+              icon="close"
+              size={13}
+              label={`Remove photo ${i + 1}`}
+              disabled={busy || paths.length === 1}
+              onClick={() => setPaths((ps) => ps.filter((_, j) => j !== i))}
+            />
+          </li>
+        ))}
+      </ol>
+      <p className="rcpt-hint">Photos are read top to bottom; overlap between them is fine.</p>
+    </div>
+  );
+
+  const detected = !sourceLanguage && draft?.sourceLanguage;
+  const languages = (
+    <div className="rcpt-grid">
+      <label className="rcpt-field">
+        Receipt language
+        <select
+          className="rcpt-input"
+          aria-label="Receipt language"
+          value={sourceLanguage}
+          disabled={busy}
+          onChange={(e) => setSourceLanguage(e.target.value)}
+        >
+          <option value="">{detected ? `Auto-detect: ${languageLabel(detected)}` : 'Auto-detect'}</option>
+          {RECEIPT_LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code}>{l.label}</option>
+          ))}
+        </select>
+      </label>
+      <label className="rcpt-field">
+        Translate products to
+        <select
+          className="rcpt-input"
+          aria-label="Translate products to"
+          value={translateTo}
+          disabled={busy}
+          onChange={(e) => changeTranslateTo(e.target.value)}
+        >
+          <option value="">Don’t translate</option>
+          {RECEIPT_LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code}>{l.label}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+
   const save = async () => {
     if (!draft) return;
     setSaving(true);
@@ -94,7 +355,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
       };
       const renderedPngBase64 = await renderReceiptPngBase64(cleaned);
       const res = await client.importReceipt({
-        sourcePaths: flow.paths,
+        sourcePaths: paths,
         receipt: cleaned,
         renderedPngBase64,
         categoryId: categoryId ?? undefined,
@@ -131,7 +392,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
             )}
             <Button onClick={closeFlow}>Cancel</Button>
             {!parsing && !draft && (
-              <Button onClick={() => openFlow({ step: 'scan', paths: flow.paths })}>
+              <Button onClick={() => openFlow({ step: 'scan', paths })}>
                 Import as regular scan
               </Button>
             )}
@@ -147,24 +408,31 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
         }
       >
         {parsing ? (
-          <div className="rcpt-loading" role="status">
+          <div className="rcpt-loading">
             <span className="rcpt-loading-head">
-              <Icon name="spark" size={16} /> Reading receipt &amp; parsing products…
+              <Icon name="spark" size={16} />
+              {steps[0] ? 'Making sense of the receipt…' : `Reading ${paths.length > 1 ? `${paths.length} photos` : 'receipt'}…`}
             </span>
-            <p className="subtle">
-              Scanning {flow.paths.map(fileName).join(', ')} with OCR and structuring every product and price.
-            </p>
+            <ParseProgress paths={paths} steps={steps} translateTo={translateTo} />
           </div>
         ) : !draft ? (
           <div className="rcpt-loading">
-            <p>Folio couldn’t read a receipt from this file. You can try again or import it as a regular scan instead.</p>
+            <p>
+              Folio couldn’t read a receipt from {paths.length > 1 ? 'these photos' : 'this file'}. You can change the
+              photos, try again, or import {paths.length > 1 ? 'them' : 'it'} as a regular scan instead.
+            </p>
+            {photos}
+            {languages}
             <Button onClick={() => setAttempt((a) => a + 1)}>Try again</Button>
           </div>
         ) : (
           <div className="rcpt-split">
             <div className="rcpt-form">
               <div className="rcpt-banner">
-                <span>{parserLabel(draft.parser)}</span>
+                <span>
+                  {parserLabel(draft.parser)}
+                  {translateTo && draft.parser === 'rules' && '. Translating products also needs Claude Code or Codex.'}
+                </span>
                 {draft.parser === 'rules' && (
                   <button
                     type="button"
@@ -261,6 +529,10 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
                 </label>
               </div>
 
+              {photos}
+
+              {languages}
+
               <div className="rcpt-items-head">
                 <span className="rcpt-items-title">Products ({draft.items.length})</span>
                 <div className="rcpt-items-tools">
@@ -294,6 +566,15 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
                       onChange={(e) => updateItem(i, { price: e.target.value })}
                     />
                     <IconButton icon="close" size={13} label={`Remove product ${i + 1}`} onClick={() => removeItem(i)} />
+                    {draft.translatedTo && (
+                      <input
+                        className="rcpt-input rcpt-translation"
+                        aria-label={`Product ${i + 1} translation`}
+                        placeholder="Translation"
+                        value={item.translation ?? ''}
+                        onChange={(e) => updateItem(i, { translation: e.target.value || undefined })}
+                      />
+                    )}
                   </div>
                 ))}
               </div>
@@ -332,7 +613,12 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
 
               <p className="rcpt-source-note">
                 <Icon name="shield" size={13} />
-                <span>Only this generated receipt is shown in Folio. Your original photo is kept privately as its source reference.</span>
+                <span>
+                  Only this generated receipt is shown in Folio.{' '}
+                  {paths.length > 1
+                    ? `Your ${paths.length} original photos are kept privately, combined into one PDF, as its source reference.`
+                    : 'Your original photo is kept privately as its source reference.'}
+                </span>
               </p>
             </div>
 

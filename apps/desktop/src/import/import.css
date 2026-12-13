@@ -180,3 +180,13 @@
 .imp-failure-title { font-weight: 550; color: var(--ink); }
 .imp-failure-what { font-size: 0.75rem; color: var(--ink-2); }
 .imp-failure-msg { font-size: 0.7188rem; color: var(--ink-3); }
+
+/* Capture from phone. The QR code stays black on white in both themes, for phone cameras. */
+.imp-phone { display: flex; gap: 18px; align-items: flex-start; }
+.imp-phone-qr { flex: none; display: grid; place-items: center; width: 184px; height: 184px; border: 1px solid var(--line); border-radius: var(--rad); background: #FFFFFF; overflow: hidden; }
+.imp-phone-qr img { display: block; width: 100%; height: 100%; }
+.imp-phone-qr .subtle { color: #696762; }
+.imp-phone-steps { margin: 0; padding-left: 18px; font-size: 0.8125rem; color: var(--ink-2); }
+.imp-phone-steps li + li { margin-top: 6px; }
+.imp-phone-url { margin-top: 12px; font-size: 0.75rem; color: var(--ink); overflow-wrap: anywhere; user-select: all; }
+.imp-phone-count { margin-top: 8px; font-size: 0.8125rem; font-weight: 600; color: var(--ink); }

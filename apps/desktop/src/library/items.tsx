@@ -147,7 +147,14 @@ export function GalleryCard(p: ItemProps) {
   return (
     <div className={`lib-item lib-card${state(p)}`}>
       <button className="lib-card-open" {...openProps(p)}>
-        <span className="lib-card-cover">
+        <span
+          className="lib-card-cover"
+          onMouseMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`);
+            e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`);
+          }}
+        >
           <Thumb doc={doc} className="lib-card-page" />
           {doc.flags.length > 0 && <span className="lib-card-flags"><Flags flags={doc.flags} /></span>}
         </span>

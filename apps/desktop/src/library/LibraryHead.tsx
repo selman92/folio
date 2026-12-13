@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
 import { useApp } from '../app/state';
-import { useClient, useSidebar, type Filters, type Scope, type SortOrder } from '../client';
+import { useClient, useSidebar, type Filters, type Folder, type Scope, type SortOrder } from '../client';
 import { InboxOrganizer } from '../inbox/InboxOrganizer';
 import { personLabel } from '../manage/EntityDialog';
 import { openCatalogList } from '../manage/ManageHost';
-import { Button, Chip, Icon, OptionMenu, type MenuOption } from '../ui';
+import { Button, Chip, Icon, IconButton, OptionMenu, type MenuOption } from '../ui';
 import { saveCurrentView } from './actions';
 import { datePresets, filterChips } from './filters';
 import type { Catalog } from './items';
@@ -37,6 +37,7 @@ interface Props {
 /** Scope title and count, category chips, Filters and Sort menus, removable constraint chips. */
 export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) {
   const scope = useApp((s) => s.scope);
+  const setScope = useApp((s) => s.setScope);
   const filters = useApp((s) => s.filters);
   const setFilters = useApp((s) => s.setFilters);
   const layout = useApp((s) => s.layout);
@@ -45,6 +46,21 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
   const chips = filterChips(filters, catalog);
   const view = scope.kind === 'savedView' ? catalog.savedViews.get(scope.id) : undefined;
   const split = layout === 'split';
+  const folders = sidebar?.folders ?? [];
+
+  const folderAncestors: Folder[] = [];
+  if (scope.kind === 'folder') {
+    let cur = folders.find((f) => f.id === scope.id)?.parentId ?? null;
+    const seen = new Set<string>([scope.id]);
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const found = folders.find((f) => f.id === cur);
+      if (!found) break;
+      folderAncestors.unshift(found);
+      cur = found.parentId;
+    }
+  }
+  const subfolders = scope.kind === 'folder' && !searching ? folders.filter((f) => f.parentId === scope.id) : [];
 
   const categories = (sidebar?.categories ?? []).filter((c) => c.documentCount > 0 || filters.categoryIds.includes(c.id));
   const onlyCategory = (id: string | null) => setFilters({ ...filters, categoryIds: id && filters.categoryIds.join() !== id ? [id] : [] });
@@ -59,14 +75,29 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
     </div>
   );
 
-  const canOrganize = scope.kind === 'inbox' && (count ?? 0) > 0;
+  const canOrganizeInbox = scope.kind === 'inbox' && (count ?? 0) > 0;
+  const canReorganizeFolder = scope.kind === 'folder' && (count ?? 0) > 0;
   const sortOptions = SORTS.filter((s) => searching || s.id !== 'relevance');
   const tools = (
     <div className="lib-tools">
-      {!split && canOrganize && (
+      {!split && canOrganizeInbox && (
         <Button icon="spark" className="lib-tool lib-ai-tool" onClick={() => setOrganizing(true)}>
           Organize with AI
         </Button>
+      )}
+      {!split && canReorganizeFolder && (
+        <Button icon="spark" className="lib-tool lib-ai-tool" onClick={() => setOrganizing(true)}>
+          Reorganize with AI
+        </Button>
+      )}
+      {split && canReorganizeFolder && (
+        <IconButton
+          icon="spark"
+          size={14}
+          label="Reorganize folder with AI"
+          className="lib-ai-icon"
+          onClick={() => setOrganizing(true)}
+        />
       )}
       <FilterMenu filters={filters} onChange={setFilters} />
       <OptionMenu label="Sort by" options={sortOptions} value={[sort]} onChange={([s]) => onSort(s as SortOrder)}>
@@ -79,6 +110,18 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
 
   return (
     <div className="lib-head">
+      {folderAncestors.length > 0 && (
+        <nav className="lib-crumb" aria-label="Folder path">
+          {folderAncestors.map((a) => (
+            <span key={a.id} className="lib-crumb-part">
+              <button type="button" className="lib-crumb-btn" onClick={() => setScope({ kind: 'folder', id: a.id })}>
+                {a.name}
+              </button>
+              <span className="lib-crumb-sep" aria-hidden="true">/</span>
+            </span>
+          ))}
+        </nav>
+      )}
       <div className="lib-head-row">
         <h1 className="lib-title">
           <span className="trunc">{scopeTitle(scope, catalog)}</span>
@@ -88,7 +131,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
         {!split && categoryRow}
         {tools}
       </div>
-      {split && canOrganize && (
+      {split && canOrganizeInbox && (
         <button type="button" className="lib-ai-bar" onClick={() => setOrganizing(true)}>
           <Icon name="spark" size={14} />
           <span className="trunc grow">Organize Inbox with AI</span>
@@ -96,6 +139,32 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
         </button>
       )}
       {split && categoryRow}
+      {subfolders.length > 0 && (
+        <div className="lib-subfolders" role="list" aria-label="Subfolders">
+          {subfolders.map((sub) => (
+            <button
+              key={sub.id}
+              type="button"
+              role="listitem"
+              className="lib-sub-card"
+              onClick={() => setScope({ kind: 'folder', id: sub.id })}
+            >
+              <span className="lib-sub-stack" aria-hidden="true">
+                <span className="lib-sub-back" />
+                <span className="lib-sub-sheet s1" />
+                <span className="lib-sub-sheet s2" />
+                <span className="lib-sub-front" />
+              </span>
+              <span className="lib-sub-text">
+                <span className="lib-sub-name trunc">{sub.name}</span>
+                <span className="lib-sub-count mono">
+                  {sub.documentCount} {sub.documentCount === 1 ? 'file' : 'files'}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       {chips.length > 0 && (
         <div className="lib-constraints">
           {chips.map((c) => (
@@ -106,7 +175,13 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
           <SaveView />
         </div>
       )}
-      {organizing && <InboxOrganizer onClose={() => setOrganizing(false)} />}
+      {organizing && (
+        <InboxOrganizer
+          scope={scope.kind === 'folder' ? scope : undefined}
+          scopeLabel={scope.kind === 'folder' ? scopeTitle(scope, catalog) : undefined}
+          onClose={() => setOrganizing(false)}
+        />
+      )}
     </div>
   );
 }

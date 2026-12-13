@@ -11,12 +11,13 @@ import { closeFlow, toast, useImport, type Flow } from './actions';
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
-const SKIP_REASONS: Record<SkipReason, string> = {
-  unreadable: 'could not be read',
-  link: 'links or shortcuts',
-  tooLarge: 'too large',
-  hidden: 'hidden or system files',
-  empty: 'empty files',
+/** One and many: "1 empty file", "3 empty files". */
+const SKIP_REASONS: Record<SkipReason, [string, string]> = {
+  unreadable: ['could not be read', 'could not be read'],
+  link: ['link or shortcut', 'links or shortcuts'],
+  tooLarge: ['too large', 'too large'],
+  hidden: ['hidden or system file', 'hidden or system files'],
+  empty: ['empty file', 'empty files'],
 };
 
 const POLICIES: { id: DuplicatePolicy; label: string; text: string }[] = [
@@ -47,6 +48,8 @@ export function PreviewDialog({ flow }: { flow: Extract<Flow, { step: 'preview' 
     queryKey: ['importPreview', flow.paths],
     queryFn: () => client.previewImport({ paths: flow.paths }),
     gcTime: 0,
+    // While adding, the library changes under it: a refetch would count our own files as duplicates.
+    enabled: !busy,
   });
   const p = preview.data;
 
@@ -88,7 +91,8 @@ export function PreviewDialog({ flow }: { flow: Extract<Flow, { step: 'preview' 
       footer={
         <>
           {error && error.class !== 'outOfSpace' && <p className="imp-error grow" role="alert">Could not import: {error.message}</p>}
-          <Button onClick={closeFlow}>Cancel</Button>
+          {/* An import under way is stopped from the progress row, not by closing this. */}
+          <Button onClick={closeFlow} disabled={busy}>Cancel</Button>
           <Button variant="primary" disabled={!p || !adding || outOfSpace || busy} onClick={() => void submit()}>
             {busy ? 'Adding…' : adding ? `Add ${plural(adding, 'document')}` : 'Nothing to add'}
           </Button>
@@ -184,7 +188,7 @@ function Skipped({ preview }: { preview: ImportPreview }) {
       <p className="imp-group-title">{preview.skipped.length === 1 ? '1 item will be skipped' : `${preview.skipped.length} items will be skipped`}</p>
       {[...byReason].map(([reason, paths]) => (
         <details key={reason} className="imp-details">
-          <summary>{paths.length} {SKIP_REASONS[reason]}</summary>
+          <summary>{paths.length} {SKIP_REASONS[reason][paths.length === 1 ? 0 : 1]}</summary>
           <ul>{paths.map((path) => <li key={path} className="mono trunc" title={path}>{fileName(path)}</li>)}</ul>
         </details>
       ))}

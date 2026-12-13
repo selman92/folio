@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { App } from './App';
 import { useApp } from './app/state';
-import { ClientProvider, createMockClient, type DocumentClient } from './client';
+import { ClientProvider, createMockClient, emptyFilters, type DocumentClient } from './client';
 import { tabbables } from './ui';
 
 const initial = useApp.getState();
@@ -88,6 +88,46 @@ describe('app frame', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(card));
+  });
+});
+
+describe('selection', () => {
+  it('keeps a just-added document open when its view was cached without it (scan, receipt)', async () => {
+    const client = createMockClient();
+    renderApp(client);
+    await within(await documents()).findByText('Apartment lease'); // the Library list is now cached
+    act(() => useApp.getState().setScope({ kind: 'inbox' }));
+    await documents();
+    const r = await client.importScan({ paths: ['C:\\a.jpg'], idempotencyKey: 'k-new' });
+    const id = r.documentIds[0];
+    act(() => {
+      useApp.getState().setScope({ kind: 'library' });
+      useApp.getState().open(id);
+    });
+    await within(await documents()).findByRole('button', { name: /^Scan / });
+    await sleep(50);
+    expect(useApp.getState().selectedId).toBe(id);
+  });
+
+  it('keeps a just-added document open when it sits on a page of the view not loaded yet', async () => {
+    const mock = createMockClient();
+    // A long view: the first page holds two documents and more follow.
+    const client: DocumentClient = {
+      ...mock,
+      async listDocuments(req) {
+        const all = await mock.listDocuments({ ...req, cursor: undefined, limit: 500 });
+        return req.cursor ? { ...all, items: all.items.slice(2), nextCursor: null } : { ...all, items: all.items.slice(0, 2), nextCursor: 'more' };
+      },
+    };
+    renderApp(client);
+    await documents();
+    const loaded = useApp.getState().selectedId;
+    const all = (await mock.listDocuments({ scope: { kind: 'library' }, filters: emptyFilters(), sort: 'newest', limit: 500 })).items;
+    const deep = all[all.length - 1].id;
+    act(() => useApp.getState().open(deep));
+    await sleep(100);
+    expect(loaded).not.toBe(deep);
+    expect(useApp.getState().selectedId).toBe(deep);
   });
 });
 
@@ -276,10 +316,27 @@ describe('keyboard and batch actions', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', shiftKey: true });
     const bar = await screen.findByRole('group', { name: '2 files selected' });
 
-    fireEvent.click(within(bar).getByRole('button', { name: 'Trash' }));
+    const trash = within(bar).getByRole('button', { name: 'Trash' });
+    trash.focus(); // as a real click does
+    fireEvent.click(trash);
     const toast = await screen.findByText('2 files moved to Trash');
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(8));
+    // The bar went away with the documents: focus continues in the list, not on a header chip.
+    await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
     fireEvent.click(within(toast.closest('.app-toast') as HTMLElement).getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(10));
+  });
+
+  it('Delete on the last document keeps focus in the list', async () => {
+    renderApp();
+    const list = await documents();
+    const first = (await within(list).findAllByRole('button'))[0];
+    first.focus();
+    fireEvent.keyDown(first, { key: 'End' });
+    await waitFor(() => expect(document.activeElement).toBe(within(list).getAllByRole('listitem').at(-1)!.querySelector('[data-focus]')));
+    fireEvent.keyDown(document.activeElement!, { key: 'Delete' });
+    await screen.findByText('1 file moved to Trash');
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(9));
+    await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
   });
 });

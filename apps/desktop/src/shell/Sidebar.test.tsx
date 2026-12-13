@@ -89,6 +89,22 @@ describe('Folder context menu', () => {
     expect(await screen.findByRole('list', { name: 'Home suggestions' })).toBeTruthy();
   });
 
+  it('gives focus back to the folder row when the menu closes with Escape (keyboard and right-click)', async () => {
+    setup();
+    const homeBtn = await screen.findByRole('button', { name: /^Home/ });
+    homeBtn.focus();
+    fireEvent.keyDown(homeBtn, { key: 'ContextMenu' });
+    const menu = screen.getByRole('menu', { name: 'Home folder actions' });
+    expect(document.activeElement).toBe(menu);
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(homeBtn));
+
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.contextMenu(homeBtn, { clientX: 80, clientY: 120 });
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(homeBtn));
+  });
+
   it('opens New folder menu when right-clicking the Folders section header', async () => {
     setup();
     const header = await screen.findByText('Folders');

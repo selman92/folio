@@ -150,9 +150,11 @@ fn json_ids(ids: &[String]) -> Value {
 /// `(expression, descending)` sort keys over `document d`; `d.id` ascending always follows.
 pub(crate) fn sort_keys(sort: &SortOrder) -> &'static [(&'static str, bool)] {
     match sort {
-        // Undated documents last in both directions.
-        SortOrder::Relevance | SortOrder::Newest => &[("(d.doc_date IS NULL)", false), ("coalesce(d.doc_date, '')", true)],
-        SortOrder::Oldest => &[("(d.doc_date IS NULL)", false), ("coalesce(d.doc_date, '')", false)],
+        // Undated documents last in both directions; same date (or none, like a fresh Inbox) by when added.
+        SortOrder::Relevance | SortOrder::Newest => {
+            &[("(d.doc_date IS NULL)", false), ("coalesce(d.doc_date, '')", true), ("d.added_at", true)]
+        }
+        SortOrder::Oldest => &[("(d.doc_date IS NULL)", false), ("coalesce(d.doc_date, '')", false), ("d.added_at", false)],
         SortOrder::RecentlyAdded => &[("d.added_at", true)],
         // ponytail: NOCASE folds ASCII only; use a fold()-keyed column if Turkish titles sort oddly.
         SortOrder::Title => &[("d.title COLLATE NOCASE", false)],

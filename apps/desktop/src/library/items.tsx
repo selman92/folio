@@ -165,7 +165,7 @@ export function GalleryCard(p: ItemProps) {
           </span>
           <span className="lib-card-meta">
             <span className="mono">{doc.format} · {formatDocDate(doc.date)}</span>
-            <span className="trunc">{category ?? 'Unfiled'}</span>
+            <span className="trunc">{category ?? folderLabel(doc, catalog)}</span>
           </span>
         </span>
       </button>

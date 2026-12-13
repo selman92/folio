@@ -283,6 +283,8 @@ export function Sidebar() {
         className="shell-nav-row"
         onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
           e.preventDefault();
+          // The right-clicked row takes focus, so the menu hands it back there when it closes.
+          e.currentTarget.querySelector<HTMLElement>('.shell-nav-item')?.focus();
           openFolderMenuAt(f, e.clientX, e.clientY);
         }}
         onKeyDown={(e) => {

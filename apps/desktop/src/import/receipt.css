@@ -65,6 +65,8 @@
   grid-template-columns: minmax(0, 1.3fr) 82px minmax(0, 1fr);
   gap: 8px 10px;
 }
+/* Tax, discount and total are all amounts: equal columns, so no placeholder is clipped. */
+.rcpt-totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 .rcpt-field {
   display: flex;

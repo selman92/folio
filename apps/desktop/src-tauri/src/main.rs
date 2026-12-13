@@ -27,7 +27,11 @@ fn main() {
             let emit: host::Emit = Arc::new(move |e| {
                 let _ = handle.emit(EVENT_NAME, e);
             });
-            let host = Arc::new(Host::open(&library_dir(&data, &remember), emit, Some(remember))?);
+            let dir = library_dir(&data, &remember);
+            // A library given by FOLIO_LIBRARY_DIR (scratch, tests) is not remembered: opening
+            // another library there must not change which one a normal launch opens.
+            let remember = std::env::var_os("FOLIO_LIBRARY_DIR").is_none().then_some(remember);
+            let host = Arc::new(Host::open(&dir, emit, remember)?);
             host::clear_open_copies();
             host.start();
             app.manage(host);

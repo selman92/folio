@@ -73,6 +73,13 @@ export function createTauriClient(): DocumentClient {
     deleteEntity: (req) => call('delete_entity', { req }),
     onFileDrop: (listener) => unlistenLater(listen<FileDropEvent>(DROP_EVENT, (e) => listener(e.payload))),
     subscribe: (listener) => unlistenLater(listen<FolioEvent>(EVENT_NAME, (e) => listener(e.payload))),
+    // Mail intake
+    getMailStatus: () => call('get_mail_status'),
+    connectMail: (req) => call('connect_mail', { req }),
+    disconnectMail: () => call('disconnect_mail'),
+    setMailOptions: (options) => call('set_mail_options', { options }),
+    checkMailNow: () => call('check_mail_now'),
+    getMailSource: (documentId) => call('get_mail_source', { documentId }),
   };
 }
 

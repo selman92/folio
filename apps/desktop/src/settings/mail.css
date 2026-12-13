@@ -1,0 +1,10 @@
+/* Settings, Mail: theme colours come from the shared variables, so Vellum and Slate both work. */
+.mail-setup { display: flex; flex-direction: column; gap: 8px; }
+.mail-setup summary { cursor: pointer; }
+.mail-setup[open] summary { margin-bottom: 8px; }
+.mail-steps { margin: 6px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 0.7813rem; line-height: 1.5; color: var(--ink-2); }
+.mail-steps b { font-weight: 550; color: var(--ink); }
+.mail-senders { height: auto; padding: 8px 10px; resize: vertical; }
+
+/* Inspector: where a mailed document came from. Untrusted text, so it wraps rather than overflows. */
+.mail-source { margin: 0; font-size: 0.7188rem; color: var(--ink-2); overflow-wrap: anywhere; }

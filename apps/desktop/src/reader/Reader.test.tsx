@@ -79,6 +79,16 @@ describe('Reader', () => {
     expect(nextZoom(1.25, -1)).toBe(1);
   });
 
+  it('Enter in the page field goes to the page and closes the field for good', async () => {
+    setup({ selectedId: 'd_lease', page: 1 });
+    fireEvent.click(await screen.findByRole('button', { name: '1 / 2' }));
+    const field = screen.getByRole('spinbutton', { name: 'Go to page, 1 to 2' });
+    fireEvent.change(field, { target: { value: '2' } });
+    // Not prevented, the Enter's keypress would activate the page button that takes focus and reopen the field.
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+    expect(await screen.findByRole('button', { name: '2 / 2' })).toBeTruthy();
+  });
+
   it('a search hit keeps its own page over the remembered one', async () => {
     useReader.getState().remember('r_lease', { page: 1 });
     setup({ selectedId: 'd_lease', page: 2, query: 'deposit' });
@@ -96,6 +106,16 @@ describe('Reader', () => {
     expect(screen.getByRole('group', { name: 'Text still indexing' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Enter password' }));
     expect(useImport.getState().flow).toMatchObject({ step: 'password' });
+  });
+
+  it('a format with no pages and nothing queued says there is no preview instead of loading forever', async () => {
+    setup({ selectedId: 'd_lease' }, (c) => {
+      const getDoc = c.getDocument.bind(c);
+      c.getDocument = async (id) => ({ ...(await getDoc(id)), format: 'XYZ', pageCount: 0, flags: [] });
+    });
+    expect(await screen.findByRole('group', { name: 'No preview for this format' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open original' })).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'Loading page' })).toBeNull();
   });
 
   it('finds within the document with Ctrl+F and jumps to the matching page', async () => {

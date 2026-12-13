@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
-import { ClientProvider, createMockClient, type DocumentClient } from '../client';
+import { ClientProvider, createMockClient, emptyFilters, type DocumentClient } from '../client';
 import { SettingsHost } from '../settings/SettingsHost';
 import { InboxOrganizer } from './InboxOrganizer';
 
@@ -101,6 +101,29 @@ describe('InboxOrganizer', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
     expect(useApp.getState().toast?.message).toMatch(/Organized \d+ documents? in “Home”/);
+  });
+
+  it('shows a suggested date, and applies the row without it once removed', async () => {
+    const client = createMockClient();
+    const current = await client.getSettings();
+    await client.updateSettings({ ...current, ai: { ...current.ai, provider: 'rules' } });
+    const inbox = (await client.listDocuments({ scope: { kind: 'inbox' }, filters: emptyFilters(), sort: 'title', limit: 1 })).items[0];
+    vi.spyOn(client, 'requestSuggestion').mockResolvedValue(undefined);
+    vi.spyOn(client, 'getSuggestion').mockImplementation(async (id) => id !== inbox.id ? null : {
+      id: 's_date', documentId: id, documentVersion: inbox.version, provider: 'rules', evidence: [],
+      fields: [{ key: 'date', preselected: true, note: null, createNames: [], change: { op: 'setDate', date: { value: '2026-12-09', precision: 'day', source: 'document' } } }],
+    });
+    const review = vi.spyOn(client, 'reviewSuggestion');
+    renderOrganizer(client, vi.fn(), { scope: { kind: 'inbox' } });
+
+    // A date-only suggestion is not an invisible "Suggested": the date is on the row.
+    const remove = await screen.findByRole('button', { name: `Do not set the date of ${inbox.title}` });
+    expect(screen.getByText('Dec 9, 2026')).toBeTruthy();
+    fireEvent.click(remove);
+    const row = screen.getByRole('textbox', { name: `Suggested name for ${inbox.title}` }).closest('[role=listitem]') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
+    expect(review.mock.calls[0][0].acceptedKeys).not.toContain('date');
   });
 
   it('stops analyzing and shows No changes suggested when the queue finishes with no proposal', async () => {

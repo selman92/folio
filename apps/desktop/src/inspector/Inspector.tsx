@@ -4,7 +4,7 @@ import {
   isFolioError, mutationId, useCatalog, useClient, useDocument, useSettings, useSuggestion,
   type DocumentChange, type DocumentFlag, type DocumentRecord, type PersonLink,
 } from '../client';
-import { exportDocuments, trashOrRestore } from '../library/actions';
+import { exportDocuments, focusList, trashOrRestore } from '../library/actions';
 import { PurgeButton } from '../library/BatchBar';
 import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, formatBytes } from '../ui';
 import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions } from './names';
@@ -81,6 +81,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
       const receipt = await client.trashDocuments({ documentIds: [doc.id], mutationId: mutationId() });
       useApp.getState().showToast(`Moved "${doc.title}" to Trash`, receipt.undoId ?? undefined);
       useApp.getState().open(null);
+      focusList();
     } catch (e) {
       fail(e);
     }
@@ -215,7 +216,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
         <h3 className="insp-label">Storage &amp; integrity</h3>
         <p className="insp-integrity">
           <Icon name="shield" size={14} />
-          <span>{integrity(doc.flags)}</span>
+          <span>{integrity(doc.flags, doc.pageCount)}</span>
         </p>
         <MailSourceLine documentId={doc.id} />
         {doc.hasSourceScan && (
@@ -243,12 +244,13 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
   );
 }
 
-function integrity(flags: DocumentFlag[]): string {
+function integrity(flags: DocumentFlag[], pageCount: number): string {
   const original = flags.includes('originalMissing') ? 'Original missing' : 'Original preserved';
   const text = flags.includes('needsPassword') ? 'Locked, not indexed'
     : flags.includes('indexing') ? 'Text still indexing'
     : flags.includes('poorScan') ? 'Text partly readable'
     : flags.includes('ocrUnavailable') ? 'Text not read: OCR unavailable'
+    : pageCount === 0 ? 'No text to index'
     : 'Text indexed';
   return `${original} · ${text}`;
 }

@@ -82,6 +82,18 @@ export function VirtualItems({
     if (hasMore && lastRow >= rows - 1) loadMore?.();
   }, [hasMore, lastRow, rows, loadMore]);
 
+  // The focused item went away (its row was the last and the document left the view): focus
+  // stays at the same place in the list instead of dropping to the page.
+  const focused = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = focused.current;
+    if (!el || el.isConnected) return;
+    focused.current = null;
+    if (count > 0 && (!document.activeElement || document.activeElement === document.body)) {
+      pending.current = Math.min(active ?? initialIndex, count - 1);
+    }
+  });
+
   // Focus the item arrow keys moved to, once its row has rendered.
   useEffect(() => {
     if (pending.current === null) return;
@@ -122,6 +134,7 @@ export function VirtualItems({
       onFocus={(e) => {
         const i = (e.target as HTMLElement).closest<HTMLElement>('[data-index]')?.dataset.index;
         if (i !== undefined) setActive(Number(i));
+        focused.current = e.target as HTMLElement;
       }}
     >
       {header}

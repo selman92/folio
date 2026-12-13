@@ -3,12 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import {
   emptyFilters, isFolioError, mutationId, queryKeys, useCatalog, useClient, useSettings,
-  type DocumentChange, type DocumentRecord, type FieldKey, type Scope, type Suggestion,
+  type DocDate, type DocumentChange, type DocumentRecord, type FieldKey, type Scope, type Suggestion,
 } from '../client';
 import { categoryOptions, folderOptions, folderPath, tagOptions } from '../inspector/names';
 import { agentName, TITLE_LANGUAGES, titleLanguageLabel } from '../settings/AiSection';
 import { secureAi } from '../settings/shared';
-import { Button, CategoryPill, Checkbox, Chip, Dialog, Icon, OptionMenu } from '../ui';
+import { Button, CategoryPill, Checkbox, Chip, Dialog, Icon, OptionMenu, formatDocDate } from '../ui';
 import './organizer.css';
 
 const NONE = '__none';
@@ -28,6 +28,8 @@ interface RowDraft {
   newFolder: string | null;
   tagIds: string[];
   newTags: string[];
+  /** The suggested document date, applied with the rest unless the user removes it. */
+  date: DocDate | null;
   checked: boolean;
   error?: string;
 }
@@ -60,6 +62,12 @@ function suggestedTags(s: Suggestion | null, fallback: string[]): { ids: string[
   return { ids: merged, create: [...(f.createNames ?? [])] };
 }
 
+/** A preselected (verified) date suggestion; it is shown and applied unless removed. */
+function suggestedDate(s: Suggestion | null): DocDate | null {
+  const f = fieldOf(s, 'date');
+  return f?.preselected && f.change.op === 'setDate' ? f.change.date : null;
+}
+
 function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
@@ -80,6 +88,7 @@ function draftFrom(doc: DocumentRecord, s: Suggestion | null, state: RowState, p
     newFolder: folder.create,
     tagIds: tags.ids,
     newTags: tags.create,
+    date: suggestedDate(s),
     checked: state === 'ready',
   };
 }
@@ -347,12 +356,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
           if (addedIds.length > 0) extra.push({ op: 'addTags', tagIds: addedIds });
         }
 
-        // Preserve any preselected verified date field
-        for (const f of s.fields) {
-          if (f.key === 'date' && f.preselected && !acceptedKeys.includes('date')) {
-            acceptedKeys.push('date');
-          }
-        }
+        if (row.date) acceptedKeys.push('date');
 
         const res = await client.reviewSuggestion({
           suggestionId: s.id,
@@ -735,6 +739,15 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                               </Chip>
                             );
                           })}
+                          {row.date && (
+                            <Chip
+                              icon="clock"
+                              removeLabel={`Do not set the date of ${row.doc.title}`}
+                              onRemove={() => updateRow(row.doc.id, { date: null })}
+                            >
+                              {formatDocDate(row.date, 'long')}
+                            </Chip>
+                          )}
                           {row.newTags.map((name) => (
                             <Chip
                               key={`new:${name}`}

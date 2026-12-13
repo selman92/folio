@@ -367,9 +367,9 @@ export function createMockClient(): DocumentClient {
     const byId = (a: MockDoc, b: MockDoc) => (a.rec.id < b.rec.id ? -1 : 1);
     const date = (m: MockDoc) => m.rec.date?.value ?? '';
     const cmp: Record<SortOrder, (a: MockDoc, b: MockDoc) => number> = {
-      relevance: (a, b) => date(b).localeCompare(date(a)) || byId(a, b),
-      newest: (a, b) => date(b).localeCompare(date(a)) || byId(a, b),
-      oldest: (a, b) => date(a).localeCompare(date(b)) || byId(a, b),
+      relevance: (a, b) => date(b).localeCompare(date(a)) || b.rec.addedAt - a.rec.addedAt || byId(a, b),
+      newest: (a, b) => date(b).localeCompare(date(a)) || b.rec.addedAt - a.rec.addedAt || byId(a, b),
+      oldest: (a, b) => date(a).localeCompare(date(b)) || a.rec.addedAt - b.rec.addedAt || byId(a, b),
       recentlyAdded: (a, b) => b.rec.addedAt - a.rec.addedAt || byId(a, b),
       title: (a, b) => a.rec.title.localeCompare(b.rec.title) || byId(a, b),
     };

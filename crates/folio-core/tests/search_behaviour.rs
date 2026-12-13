@@ -460,6 +460,20 @@ fn sort_orders_put_undated_last() {
 }
 
 #[test]
+fn newest_puts_the_latest_added_first_among_undated() {
+    let t = TempLibrary::new();
+    // Ids are random, so without the added-at key a fresh Inbox (all undated) had no real order.
+    let docs: Vec<Doc> =
+        [3000, 1000, 5000, 2000, 4000].iter().map(|&at| Doc { added_at: Some(at), ..Doc::new(&format!("d{at}"), &["x"]) }).collect();
+    seed(t.lib(), &docs);
+    let titles = |sort| -> Vec<String> {
+        search::list_documents(t.lib(), list(Scope::Library, Filters::default(), sort, 50)).unwrap().items.into_iter().map(|d| d.title).collect()
+    };
+    assert_eq!(titles(SortOrder::Newest), ["d5000", "d4000", "d3000", "d2000", "d1000"]);
+    assert_eq!(titles(SortOrder::Oldest), ["d1000", "d2000", "d3000", "d4000", "d5000"]);
+}
+
+#[test]
 fn pagination_has_no_duplicates_or_gaps_under_ties() {
     let t = TempLibrary::new();
     let docs: Vec<Doc> = (0..25)

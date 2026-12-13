@@ -19,3 +19,16 @@ it('a dialog button that turns disabled after a click gives focus back to its di
   expect(document.activeElement).toBe(document.querySelector('.dialog'));
   stop();
 });
+
+it('the last row of a list that an empty state replaced gives focus to the pane, not the page', async () => {
+  document.body.innerHTML = `
+    <section class="lib"><button id="filters">Filters</button>
+      <div class="lib-body"><div role="list"><div data-index="0"><button id="row">makbuz_150</button></div></div></div>
+    </section>`;
+  const stop = installFocusRescue();
+  (document.getElementById('row') as HTMLElement).focus();
+  document.querySelector('.lib-body')!.innerHTML = '<p>No matches</p>';
+  await new Promise((r) => setTimeout(r, 10));
+  expect(document.activeElement?.id).toBe('filters');
+  stop();
+});

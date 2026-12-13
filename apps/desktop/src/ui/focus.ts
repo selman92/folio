@@ -46,9 +46,9 @@ export const modalOpen = () => !!document.querySelector('.dialog[aria-modal="tru
 
 /**
  * When the focused control leaves the DOM (a removed chip, a closed inline field, a batch bar that
- * went away) or turns disabled (a Save that just saved), focus would drop to <body>. This moves it to the first tab stop in the nearest
- * ancestor that is still there, so keyboard users keep their place. Modals and the virtual list
- * handle their own focus and are left alone.
+ * went away) or turns disabled (a Save that just saved), focus would drop to <body>. This moves it
+ * to the first tab stop in the nearest ancestor that is still there, so keyboard users keep their
+ * place. Closed modals and a virtual list still on screen handle their own focus and are left alone.
  * ponytail: "nearest surviving group, first stop"; record sibling order if users want the next item instead.
  */
 export function installFocusRescue(doc: Document = document): () => void {
@@ -72,7 +72,9 @@ export function installFocusRescue(doc: Document = document): () => void {
     const modal = lost.closest<HTMLElement>('[aria-modal="true"]');
     // A disabled control in an open dialog: back to the dialog, so Tab stays trapped inside it.
     if (modal?.isConnected && lost.isConnected) return modal.focus({ preventScroll: true });
-    if ((modal && !modal.isConnected) || lost.closest('[data-index]')) return;
+    if (modal && !modal.isConnected) return;
+    // A virtual list moves focus within itself, unless the whole list went (an empty state took its place).
+    if (lost.closest('[data-index]') && chain.some((a) => a.getAttribute('role') === 'list' && a.isConnected)) return;
     for (const a of chain) {
       if (!a.isConnected) continue;
       const stop = tabbables(a)[0];

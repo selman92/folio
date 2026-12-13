@@ -223,6 +223,8 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
     ? isFolioError(error) && error.class === 'needsPassword' ? 'needsPassword' : 'previewUnavailable'
     : undefined;
   const cardFlag = view?.imageUrl ? undefined : (blocked ?? errorFlag);
+  // A format Folio keeps but cannot draw has no pages and nothing queued: say so, not a skeleton forever.
+  const noPreview = doc.pageCount === 0 && !cardFlag && !doc.flags.includes('indexing');
   const notes = doc.flags.filter((f) => f !== cardFlag);
   const marks = evidence?.filter((e) => e.page === current && e.rect) ?? [];
   const aspect = view && view.height > 0 ? view.width / view.height : DEFAULT_ASPECT;
@@ -280,6 +282,16 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
             </div>
           ) : cardFlag ? (
             <Recovery flag={cardFlag} doc={doc} card retry={error ? () => void pageQuery.refetch() : undefined} />
+          ) : noPreview ? (
+            <div className="rd-recover rd-recover-card" role="group" aria-label="No preview for this format">
+              <div className="grow">
+                <h3 className="rd-recover-title">No preview for this format</h3>
+                <p className="rd-recover-body">Folio keeps this {doc.format} file as it is and finds it by its name and filing. Open the original to view it.</p>
+              </div>
+              <div className="rd-recover-actions">
+                <Button variant="primary" onClick={() => void actions.openOriginal(doc)}>Open original</Button>
+              </div>
+            </div>
           ) : (
             <div className="rd-paper rd-skeleton" style={paperStyle} role="img" aria-label="Loading page" />
           )}
@@ -393,6 +405,9 @@ function PageJump({ current, pages, go }: { current: number; pages: number; go: 
       onBlur={() => setEditing(false)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
+          // Focus goes back to the "2 / 2" button; without this the Enter's keypress lands on it
+          // and opens the field again.
+          e.preventDefault();
           const n = Math.round(Number(e.currentTarget.value));
           if (n) go(n);
           setEditing(false);

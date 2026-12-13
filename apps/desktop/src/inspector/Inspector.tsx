@@ -215,7 +215,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
         <h3 className="insp-label">Storage &amp; integrity</h3>
         <p className="insp-integrity">
           <Icon name="shield" size={14} />
-          <span>{integrity(doc.flags)}</span>
+          <span>{integrity(doc.flags, doc.pageCount)}</span>
         </p>
         {doc.hasSourceScan && (
           <button
@@ -242,12 +242,13 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
   );
 }
 
-function integrity(flags: DocumentFlag[]): string {
+function integrity(flags: DocumentFlag[], pageCount: number): string {
   const original = flags.includes('originalMissing') ? 'Original missing' : 'Original preserved';
   const text = flags.includes('needsPassword') ? 'Locked, not indexed'
     : flags.includes('indexing') ? 'Text still indexing'
     : flags.includes('poorScan') ? 'Text partly readable'
     : flags.includes('ocrUnavailable') ? 'Text not read: OCR unavailable'
+    : pageCount === 0 ? 'No text to index'
     : 'Text indexed';
   return `${original} · ${text}`;
 }

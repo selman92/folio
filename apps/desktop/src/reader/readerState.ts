@@ -2,17 +2,24 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Evidence } from '../client';
 
-/** A multiple of "whole page visible", or fit to the reading well's width. */
-export type Zoom = number | 'width';
+/**
+ * Zoom mode:
+ * - `number`: multiple of the default reading size (fit-page for standard pages; comfortable 460px width for tall receipts)
+ * - `'width'`: fill the reading well's full width
+ * - `'page'`: fit the entire page height into the reading well (overview mode for tall receipts)
+ */
+export type Zoom = number | 'width' | 'page';
 export const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+export type ReaderMode = 'image' | 'text';
 
 export interface ReaderView {
   page: number;
   zoom: Zoom;
+  mode?: ReaderMode;
 }
 
 interface ReaderState {
-  /** Last page and zoom per document revision. */
+  /** Last page, zoom and view mode per document revision. */
   views: Record<string, ReaderView>;
   /** Evidence the review panel is showing, drawn on the page by the reader. */
   evidence: { documentId: string; items: Evidence[] } | null;
@@ -39,7 +46,7 @@ export const useReader = create<ReaderState>()(
   ),
 );
 
-/** The next zoom step in `dir` from `current` (a multiple of fit-page). */
+/** The next zoom step in `dir` from `current` (a multiple of the default reading size). */
 export function nextZoom(current: number, dir: 1 | -1): number {
   return dir > 0
     ? (ZOOM_STEPS.find((z) => z > current + 0.01) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1])

@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, type DocumentClient } from '../client';
 import { useImport } from '../import/actions';
+import { parseStructuredReceipt, receiptToCsv } from './parseReceiptText';
 import { Reader } from './Reader';
 import { nextZoom, useReader } from './readerState';
 
@@ -128,5 +129,92 @@ describe('Reader', () => {
     await waitFor(() => expect(useApp.getState().page).toBe(2));
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByRole('textbox', { name: 'Find in document' })).toBeNull();
+  });
+
+  it('switches tall receipts to scroll-to-read width mode with Fit whole toggle and high-res x2', async () => {
+    const scales: string[] = [];
+    const { container } = setup({ selectedId: 'd_img4821', page: 1 }, (c) => {
+      const getDoc = c.getDocument.bind(c);
+      const getPage = c.getPage.bind(c);
+      c.getDocument = async (id) => ({ ...(await getDoc(id)), hasSourceScan: true });
+      c.getPage = async (r) => {
+        scales.push(r.scale);
+        return { ...(await getPage(r)), width: 340, height: 4200 };
+      };
+    });
+
+    await screen.findByAltText('Page 1 of IMG_4821');
+    const paper = container.querySelector('.rd-paper') as HTMLElement;
+    expect(paper.dataset.tall).toBe('true');
+    expect(paper.dataset.fit).toBeUndefined();
+    expect(scales).toContain('x2');
+    expect(screen.getByRole('button', { name: /Zoom 100%/ })).toBeTruthy();
+
+    // Toggle whole-receipt overview and step back in smoothly
+    fireEvent.click(screen.getByRole('button', { name: 'Fit whole receipt' }));
+    expect(paper.dataset.fit).toBe('page');
+    expect(screen.getByRole('button', { name: /Zoom Whole/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(paper.dataset.fit).toBeUndefined();
+    expect(screen.getByRole('button', { name: /Zoom 100%/ })).toBeTruthy();
+  });
+
+  it('offers an Items view for structured receipts with live filtering, filtered subtotal, and CSV copy', async () => {
+    const receiptText = [
+      'ЖАНЕТ',
+      'СВИЛЕНГРАД',
+      '2026-10-17 18:24',
+      '#04731',
+      'Бонбони Рошен асортимент  2.99',
+      'Шоколад Линдт Линдор (2 × 7.36)  14.72',
+      'Шоколад Линдт 85%  7.89',
+      'Subtotal: 25.60',
+      'TOTAL: 25.60',
+      'CARD',
+    ].join('\n');
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    setup({ selectedId: 'd_img4821', page: 1 }, (c) => {
+      const getPage = c.getPage.bind(c);
+      c.getPage = async (r) => ({ ...(await getPage(r)), width: 340, height: 3800, extractedText: receiptText });
+    });
+
+    await screen.findByAltText('Page 1 of IMG_4821');
+    fireEvent.click(screen.getByRole('tab', { name: 'Items' }));
+
+    expect(await screen.findByText('ЖАНЕТ')).toBeTruthy();
+    expect(screen.getByText('3 items')).toBeTruthy();
+    expect(screen.getByText('2 × 7.36')).toBeTruthy();
+
+    // Filter to Lindt items and check live filtered subtotal
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter receipt items' }), { target: { value: 'Линдт' } });
+    expect(screen.getByText(/Filtered subtotal: 22\.61/)).toBeTruthy();
+    expect(screen.queryByText('Бонбони Рошен асортимент')).toBeNull();
+
+    // Copy CSV
+    fireEvent.click(screen.getByRole('button', { name: 'Copy CSV' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain('Item,Quantity,Price');
+    expect(writeText.mock.calls[0][0]).toContain('Шоколад Линдт Линдор,2 × 7.36,14.72');
+  });
+
+  it('offers a Text view toggle for non-receipt documents with extracted text', async () => {
+    setup({ selectedId: 'd_lease', page: 1 });
+    await screen.findByAltText('Page 1 of Apartment lease');
+    fireEvent.click(screen.getByRole('tab', { name: 'Text' }));
+    expect(await screen.findByRole('region', { name: 'Extracted text' })).toBeTruthy();
+    expect(screen.getByText(/Residential Lease Agreement/)).toBeTruthy();
+  });
+
+  it('parseStructuredReceipt returns null for prose and formats CSV cleanly', () => {
+    expect(parseStructuredReceipt('This is an ordinary apartment lease agreement.\nSecond line.')).toBeNull();
+    const parsed = parseStructuredReceipt('MİGROS\n2026-12-12 16:42\nSüt 1L (2 × 42.50)  ₺85.00\nEkmek, Tam Buğday  ₺35.00\nTOTAL: ₺120.00');
+    expect(parsed).not.toBeNull();
+    expect(parsed!.currency).toBe('₺');
+    expect(parsed!.items).toHaveLength(2);
+    expect(receiptToCsv(parsed!)).toContain('"Ekmek, Tam Buğday",,₺35.00');
   });
 });

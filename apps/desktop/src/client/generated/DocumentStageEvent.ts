@@ -4,7 +4,7 @@ import type { JobStage } from "./JobStage";
 
 export type DocumentStageEvent = { documentId: string, stage: JobStage, state: DocumentStageState, 
 /**
- * Optional concise metric (e.g. `"3 pages · 2,184 chars"` or error message on failure).
+ * Optional concise metric (e.g. `"3 pages · OCR"` or error message on failure).
  */
 detail?: string, 
 /**

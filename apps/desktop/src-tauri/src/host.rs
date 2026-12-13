@@ -51,6 +51,8 @@ pub struct Host {
     remember: Option<PathBuf>,
     stop: AtomicBool,
     threads: Mutex<Vec<JoinHandle<()>>>,
+    /// The Gmail intake; its token lives in the OS credential store.
+    mail: folio_core::mail::Mail,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -82,6 +84,7 @@ impl Host {
             remember,
             stop: AtomicBool::new(false),
             threads: Mutex::default(),
+            mail: folio_core::mail::Mail::new(Default::default(), folio_core::mail::CREDENTIAL_SERVICE),
         })
     }
 
@@ -353,6 +356,8 @@ impl Host {
         }
         let host = Arc::clone(self);
         threads.push(spawn("folio-watch", move || host.watch_loop()));
+        let host = Arc::clone(self);
+        threads.push(spawn("folio-mail", move || host.mail_loop()));
         // Off the startup path: an unplugged network destination can take a while to fail.
         let host = Arc::clone(self);
         threads.push(spawn("folio-partials", move || {
@@ -547,6 +552,59 @@ fn safe_filename(name: &str) -> String {
         base.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
     let cleaned = cleaned.trim_end_matches(['.', ' ']).trim();
     if cleaned.is_empty() { "document".into() } else { cleaned.into() }
+}
+
+// ---------------------------------------------------------------------------------------
+// Mail intake (Gmail)
+// ---------------------------------------------------------------------------------------
+
+use folio_core::contract::{ConnectMailRequest, MailOptions, MailStatus};
+use folio_core::mail;
+
+/// How often the mail timer wakes to see whether a check is due (`mail::CHECK_INTERVAL`).
+const MAIL_TICK: Duration = Duration::from_secs(15);
+
+impl Host {
+    pub fn mail_status(&self) -> R<MailStatus> {
+        mail::status(&self.lib())
+    }
+
+    /// Only after the command's native confirmation. `open` shows Google's consent page in
+    /// the default browser; this blocks until the browser answers or the sign-in times out.
+    pub fn connect_mail(&self, req: ConnectMailRequest, open: impl FnOnce(&str) -> R<()>) -> R<MailStatus> {
+        self.mail.connect(&self.lib(), req, open)
+    }
+
+    pub fn disconnect_mail(&self) -> R<MailStatus> {
+        self.mail.disconnect(&self.lib())
+    }
+
+    pub fn set_mail_options(&self, options: MailOptions) -> R<MailStatus> {
+        mail::set_options(&self.lib(), options)
+    }
+
+    pub fn check_mail_now(&self) -> R<MailStatus> {
+        self.mail.check_now(&self.lib())
+    }
+
+    /// Checks the open library's mailbox when one is connected and a check is due; a no-op
+    /// otherwise. Starts a little after launch so opening the app stays quick.
+    fn mail_loop(&self) {
+        let mut next = Instant::now() + Duration::from_secs(10);
+        while !self.stop.load(Ordering::SeqCst) {
+            if Instant::now() >= next {
+                let lib = self.lib();
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.mail.check_if_due(&lib)));
+                match ran {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => eprintln!("folio: mail: {}", e.class()), // class only, like the other loops
+                    Err(_) => eprintln!("folio: mail: panicked"),
+                }
+                next = Instant::now() + MAIL_TICK;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -799,5 +857,20 @@ mod tests {
         // Startup removes copies left by an earlier run.
         clear_open_copies();
         assert!(!copy.exists() && !copy.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn mail_is_off_until_connected_and_filters_turn_nothing_on() {
+        use folio_core::contract::MailState;
+        let (h, _tmp) = host();
+        assert_eq!(h.mail_status().unwrap().state, MailState::Off);
+        // Nothing to check while off: no request leaves, nothing fails.
+        assert_eq!(h.check_mail_now().unwrap().state, MailState::Off);
+        let s = h.set_mail_options(MailOptions { include_images: true, ..MailOptions::default() }).unwrap();
+        assert_eq!((s.state, s.options.include_images), (MailState::Off, true));
+        // A client ID that is not Google's is refused before any browser opens.
+        let req = ConnectMailRequest { client_id: "evil.example".into(), client_secret: String::new(), backfill_days: 0 };
+        assert_eq!(h.connect_mail(req, |_| panic!("opened a browser")).unwrap_err().class(), "invalid");
+        assert_eq!(h.disconnect_mail().unwrap().state, MailState::Off);
     }
 }

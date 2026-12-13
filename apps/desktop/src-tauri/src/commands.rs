@@ -38,6 +38,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         preview_suggestion_payload, detect_cli_agents, pick_import_paths, pick_directory,
         pick_file, open_original, open_source_scan, reveal_library_folder, open_library, save_folder,
         save_category, save_tag, save_person, save_saved_view, delete_entity,
+        // Mail intake
+        get_mail_status, connect_mail, disconnect_mail, set_mail_options, check_mail_now, get_mail_source,
     ]
 }
 
@@ -448,4 +450,64 @@ pub fn render_pool() -> &'static RenderPool {
         }
         RenderPool(Mutex::new(tx))
     })
+}
+
+// Mail intake (Gmail) ---------------------------------------------------------------------
+
+#[tauri::command]
+async fn get_mail_status(h: H<'_>) -> R<MailStatus> {
+    run(&h, |h| h.mail_status()).await
+}
+
+/// Host only: the confirmation is a native dialog drawn by this process (the webview can
+/// neither draw nor click it) saying what leaves the computer; only then does Google's consent
+/// page open in the default browser. Resolves once the browser answers, or fails with
+/// `conflict` when declined either here or on Google's page.
+#[tauri::command]
+async fn connect_mail(h: H<'_>, app: AppHandle, window: WebviewWindow, req: ConnectMailRequest) -> R<MailStatus> {
+    run(&h, move |h| {
+        let yes = window
+            .dialog()
+            .message(MAIL_DISCLOSURE)
+            .title("Connect Gmail?")
+            .kind(MessageDialogKind::Info)
+            .buttons(MessageDialogButtons::OkCancelCustom("Continue in browser".into(), "Cancel".into()))
+            .parent(&window)
+            .blocking_show();
+        if !yes {
+            return Err(FolioError::Conflict("connecting Gmail was cancelled".into()));
+        }
+        h.connect_mail(req, |url| {
+            app.opener().open_url(url, None::<&str>).map_err(|e| FolioError::Io(format!("could not open the browser: {e}")))
+        })
+    })
+    .await
+}
+
+const MAIL_DISCLOSURE: &str = "Folio will open Google's sign-in page in your browser. If you allow it there, \
+Folio gets read-only access to this Gmail account.\n\n\
+While Folio is running, it asks Google's Gmail API every few minutes for new messages, reads their sender, \
+subject and date, and downloads PDF attachments (and images, if you turned that on) into your Inbox. \
+Nothing is uploaded, sent, changed or deleted in your mailbox, and message text is never imported.\n\n\
+The sign-in is kept in this computer's credential store, never in your library or its backups. \
+Disconnect any time in Settings, Mail.";
+
+#[tauri::command]
+async fn disconnect_mail(h: H<'_>) -> R<MailStatus> {
+    run(&h, |h| h.disconnect_mail()).await
+}
+
+#[tauri::command]
+async fn set_mail_options(h: H<'_>, options: MailOptions) -> R<MailStatus> {
+    run(&h, move |h| h.set_mail_options(options)).await
+}
+
+#[tauri::command]
+async fn check_mail_now(h: H<'_>) -> R<MailStatus> {
+    run(&h, |h| h.check_mail_now()).await
+}
+
+#[tauri::command]
+async fn get_mail_source(h: H<'_>, document_id: String) -> R<Option<MailSource>> {
+    run(&h, move |h| folio_core::mail::source(&h.lib(), &document_id)).await
 }

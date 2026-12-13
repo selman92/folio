@@ -2,10 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useApp } from '../app/state';
 import {
-  emptyFilters, mutationId, queryKeys, useClient, useSettings, useSidebar,
+  mutationId, queryKeys, useClient, useSettings, useSidebar,
   type AiProvider, type AiSettings, type CliPreset, type Settings,
 } from '../client';
-import { Button, Checkbox, Chip, OptionMenu, type MenuOption } from '../ui';
+import { Button, Checkbox, Chip, Icon, OptionMenu, type MenuOption } from '../ui';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
 import { findTaxonomyDuplicates, type TaxonomyDuplicateGroup } from './taxonomyDuplicates';
 
@@ -370,34 +370,20 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   const ai = settings.ai;
   const on = ai.provider === 'cli';
   const agents = useQuery({ queryKey: setKeys.agents, queryFn: () => client.detectCliAgents(), staleTime: Infinity });
-  const docs = useQuery({
-    queryKey: setKeys.previewDocs,
-    queryFn: () => client.listDocuments({ scope: { kind: 'library' }, filters: emptyFilters(), sort: 'recentlyAdded', limit: 200 }),
-  });
   const [preset, setPreset] = useState(ai.cliPreset);
   const [command, setCommand] = useState(ai.cliCommand);
-  const [docId, setDocId] = useState('');
-  const doc = docs.data?.items.find((d) => d.id === docId);
-  // ponytail: direct folder only; the core decides for subfolders. Hint only, the core enforces exclusions.
-  const keptLocal = !!doc && ((doc.categoryId !== null && ai.excludedCategoryIds.includes(doc.categoryId)) ||
-    (doc.folderId !== null && ai.excludedFolderIds.includes(doc.folderId)));
-  const preview = useQuery({
-    queryKey: ['set-preview', docId, ai.titleLanguage, ai.taxonomyLanguage, ai.taxonomyStrict, ai.excludedCategoryIds, ai.excludedFolderIds],
-    queryFn: () => client.previewSuggestionPayload(docId),
-    enabled: !!docId && !keptLocal,
-  });
 
   const name = agentName(preset, command);
   const info = (p: CliPreset) => agents.data?.find((a) => a.preset === p);
   const runnable = preset === 'custom' ? !!command.trim() : !!info(preset)?.found;
-  const canEnable = !on && runnable && !keptLocal && preview.isSuccess;
+  const canEnable = !on && runnable;
 
   /** While on, a new target is saved at once; `secureAi` then turns the provider off and clears the acceptance. */
   const retarget = (p: CliPreset, c: string) => {
     if (on && (p !== ai.cliPreset || c !== ai.cliCommand)) {
       keepOpen();
       void save('target', (s) => ({ ...s, ai: { ...s.ai, cliPreset: p, cliCommand: c } }),
-        `Suggestions are off until you review what is sent to ${agentName(p, c)}`);
+        `Suggestions are off until you confirm ${agentName(p, c)}`);
     }
   };
 
@@ -462,53 +448,26 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       )}
       <SaveNote note={note} at="target" />
 
-      <div className="set-disclosure" role="group" aria-labelledby="set-h-disclose">
-        <h4 id="set-h-disclose">{on ? `What is sent to ${name}` : 'Before you turn this on'}</h4>
-        <p>
-          {name} runs on this computer, but it usually sends what it reads to its provider’s cloud service to work out an
-          answer. For each document Folio asks about, it would send the text shown below: text from the first pages, the
-          original filename and the names of your folders, categories, tags and people. It never sends the file itself or
-          where it is stored, and the agent gets no access to your files or commands. Documents in categories and folders
-          you keep local are never sent. What the provider does with the text is governed by its own terms.
-        </p>
-        <label className="set-label-block">
-          <span className="set-label">See exactly what would be sent for</span>
-          <select className="set-input" value={docId} onChange={(e) => setDocId(e.target.value)}>
-            <option value="">Choose a document…</option>
-            {docs.data?.items.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-          </select>
-        </label>
-        {keptLocal ? (
-          <p className="set-hint">This document is kept local, so nothing from it would be sent.</p>
-        ) : preview.isError ? (
-          <p className="set-error" role="alert">{errorText(preview.error)}</p>
-        ) : preview.data ? (
-          <>
-            <span className="set-hint">
-              {preview.data.text.length.toLocaleString()} characters, including {preview.data.candidateCount} folder, category, tag and person names to choose from:
-            </span>
-            {/* Rendered as text, never markup: React escapes it. */}
-            <pre className="set-payload" tabIndex={0} aria-label="Text that would be sent">{preview.data.text}</pre>
-          </>
-        ) : docId ? (
-          <p className="subtle">Preparing preview…</p>
-        ) : null}
+      <p className="set-cli-note">
+        <Icon name="alert" size={14} />
+        <span>
+          {name} sends extracted page text and catalog names to its cloud provider; categories and folders kept local are never sent.
+        </span>
+      </p>
+      {!on && (
         <div className="set-row">
-          {!on && (
-            <Button variant="accent" disabled={!canEnable} onClick={() => void enable()}>
-              Turn on and send text to {name}
-            </Button>
-          )}
+          <Button variant="accent" disabled={!canEnable} onClick={() => void enable()}>
+            Turn on and send text to {name}
+          </Button>
           <SaveNote note={note} at="enable" />
         </div>
-        {!on && !canEnable && (
-          <span className="set-hint">
-            {!runnable
-              ? preset === 'custom' ? 'Enter the command to run.' : `${name} was not found. Install it or choose another agent.`
-              : 'Step 1: Choose any document above to preview what text is sent, then click Turn on.'}
-          </span>
-        )}
-      </div>
+      )}
+      {on && <SaveNote note={note} at="enable" />}
+      {!on && !runnable && (
+        <span className="set-hint">
+          {preset === 'custom' ? 'Enter the command to run.' : `${name} was not found. Install it or choose another agent.`}
+        </span>
+      )}
     </div>
   );
 }

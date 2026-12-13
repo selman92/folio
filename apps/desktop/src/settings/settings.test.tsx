@@ -46,29 +46,21 @@ function expectNoCliEnableThroughUpdate(update: { mock: { calls: [Settings][] } 
 }
 
 describe('AI opt-in', () => {
-  it('turns the CLI provider on only through enableCliProvider, after the disclosure', async () => {
+  it('turns the CLI provider on only through enableCliProvider, after the brief warning', async () => {
     const client = createMockClient();
-    client.previewSuggestionPayload = async () => ({ provider: 'off', text: 'Page 1: <img src=x onerror=alert(1)> deposit', candidateCount: 3 });
     const update = vi.spyOn(client, 'updateSettings');
     const enableCli = vi.spyOn(client, 'enableCliProvider');
     setup('ai', client);
 
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
     await screen.findByText(/Found at C:\\Tools\\claude.exe/);
-    expect(screen.getByText(/usually sends what it reads to its provider’s cloud service/)).toBeTruthy();
+    expect(screen.getByText(/sends extracted page text and catalog names to its cloud provider/)).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /See exactly/ })).toBeNull();
     const enable = button('Turn on and send text to Claude Code');
-    expect(enable.disabled).toBe(true);
+    await waitFor(() => expect(enable.disabled).toBe(false));
     expect(update).not.toHaveBeenCalled();
     expect(screen.getByText('Now: Off')).toBeTruthy();
 
-    // The payload preview is plain text, never markup.
-    const select = screen.getByRole('combobox', { name: /See exactly what would be sent/ });
-    fireEvent.change(select, { target: { value: 'd_lease' } });
-    const payload = await screen.findByLabelText('Text that would be sent');
-    expect(payload.textContent).toBe('Page 1: <img src=x onerror=alert(1)> deposit');
-    expect(document.querySelector('img')).toBeNull();
-
-    await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
     await waitFor(() => expect(enableCli).toHaveBeenCalledTimes(1));
     expect(enableCli.mock.calls[0][0]).toEqual({ cliPreset: 'claude', cliCommand: '' });
@@ -79,7 +71,6 @@ describe('AI opt-in', () => {
 
   it('a declined host confirmation leaves the provider off with a calm note', async () => {
     const client = createMockClient();
-    client.previewSuggestionPayload = async () => ({ provider: 'off', text: 'deposit', candidateCount: 1 });
     client.enableCliProvider = async () => {
       throw { class: 'invalid', message: 'you chose not to turn on the CLI agent' };
     };
@@ -87,8 +78,6 @@ describe('AI opt-in', () => {
     setup('ai', client);
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
     await screen.findByText(/Found at C:\\Tools\\claude.exe/);
-    fireEvent.change(screen.getByRole('combobox', { name: /See exactly/ }), { target: { value: 'd_lease' } });
-    await screen.findByLabelText('Text that would be sent');
     const enable = button('Turn on and send text to Claude Code');
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
@@ -103,8 +92,6 @@ describe('AI opt-in', () => {
     setup('ai');
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
     fireEvent.click(await screen.findByRole('radio', { name: /^Codex/ }));
-    fireEvent.change(screen.getByRole('combobox', { name: /See exactly/ }), { target: { value: 'd_lease' } });
-    await screen.findByLabelText('Text that would be sent');
     expect(button('Turn on and send text to Codex').disabled).toBe(true);
     expect(screen.getByText(/Codex was not found/)).toBeTruthy();
 
@@ -134,9 +121,8 @@ describe('AI opt-in', () => {
     fireEvent.blur(field);
     await waitFor(async () =>
       expect((await client.getSettings()).ai).toMatchObject({ provider: 'off', cliCommand: 'new-agent --json', disclosureAcceptedAt: null }));
-    // The disclosure is shown again for the new command.
-    expect(await screen.findByText(/Suggestions are off until you review what is sent to new-agent/)).toBeTruthy();
-    expect(button('Turn on and send text to new-agent').disabled).toBe(true);
+    expect(await screen.findByText(/Suggestions are off until you confirm new-agent/)).toBeTruthy();
+    expect(button('Turn on and send text to new-agent').disabled).toBe(false);
     expectNoCliEnableThroughUpdate(update, null);
 
     const other = await cliOnClient();
@@ -347,9 +333,8 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     expect(ORGANIZATION_LANGUAGES.length).toBe(TITLE_LANGUAGES.length - 1);
   });
 
-  it('persists taxonomyLanguage, taxonomyStrict, and titleLanguage and updates CliSetup preview', async () => {
+  it('persists taxonomyLanguage, taxonomyStrict, and titleLanguage and updates suggestion payloads', async () => {
     const client = createMockClient();
-    const previewSpy = vi.spyOn(client, 'previewSuggestionPayload');
     setup('ai', client);
 
     const orgSelect = await screen.findByRole<HTMLSelectElement>('combobox', { name: /Organization language/ });
@@ -361,24 +346,13 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     const titleSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: /Document title language/ });
     expect(titleSelect.value).toBe('');
 
-    // Open CLI disclosure preview so we can verify preview queryKey reacts to taxonomyLanguage & taxonomyStrict.
-    fireEvent.click(screen.getByRole('radio', { name: /Installed CLI agent/ }));
-    const docSelect = await screen.findByRole<HTMLSelectElement>('combobox', { name: /See exactly what would be sent/ });
-    await within(docSelect).findByRole('option', { name: /lease/i });
-    fireEvent.change(docSelect, { target: { value: 'd_lease' } });
-    await screen.findByLabelText('Text that would be sent');
-    const initialPreviewCalls = previewSpy.mock.calls.length;
-
     fireEvent.change(orgSelect, { target: { value: 'tr' } });
     await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
-    await waitFor(() => expect(previewSpy.mock.calls.length).toBeGreaterThan(initialPreviewCalls));
-    expect((await screen.findByLabelText('Text that would be sent')).textContent).toContain('Organization language: tr');
+    expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Organization language: tr');
 
-    const strictCalls = previewSpy.mock.calls.length;
     fireEvent.click(radio(/Strict \(existing folders & categories only\)/));
     await waitFor(async () => expect((await client.getSettings()).ai.taxonomyStrict).toBe(true));
-    await waitFor(() => expect(previewSpy.mock.calls.length).toBeGreaterThan(strictCalls));
-    expect((await screen.findByLabelText('Text that would be sent')).textContent).toContain('Taxonomy strictness: strict');
+    expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Taxonomy strictness: strict');
 
     fireEvent.change(titleSelect, { target: { value: 'de' } });
     await waitFor(async () => expect((await client.getSettings()).ai.titleLanguage).toBe('de'));

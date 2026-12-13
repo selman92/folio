@@ -78,21 +78,16 @@ p.set-error { font-size: 0.7813rem; }
 .set-state[data-tone="cloud"] .set-dot { background: var(--accent); }
 
 .set-sub { display: flex; flex-direction: column; gap: 10px; padding-left: 14px; border-left: 2px solid var(--line); }
-.set-disclosure { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; }
-.set-disclosure p { color: var(--ink); }
-.set-payload {
-  max-height: 220px;
-  overflow: auto;
+.set-cli-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
   margin: 0;
-  padding: 10px 12px;
-  font: 0.7188rem/1.55 var(--font-mono);
-  color: var(--ink);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--bg-well);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  font-size: 0.7813rem;
+  line-height: 1.45;
+  color: var(--ink-2);
 }
+.set-cli-note svg { flex: none; margin-top: 2px; color: var(--accent-ink); }
 
 .set-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .set-picker .set-label { width: 80px; }

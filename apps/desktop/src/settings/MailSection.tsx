@@ -5,6 +5,7 @@ import {
   type ConnectMailRequest, type MailOptions, type MailProgress, type MailStatus, type PastMailRequest, type PastMailStop,
 } from '../client';
 import { Button, Checkbox } from '../ui';
+import { ConfirmDialog } from './ConfirmDialog';
 import { SaveNote, errorText, when, type Note } from './shared';
 import './mail.css';
 
@@ -190,6 +191,7 @@ function ConnectForm({ status, busy, note, connect }: {
   const [password, setPassword] = useState('');
   const [server, setServer] = useState(mine ? (status.server ?? '') : '');
   const [past, setPast] = useState<Past>({ period: 'none', cap: '100' });
+  const [confirming, setConfirming] = useState(false);
   const pastReq = pastRequest(past);
   const domain = mailDomain(address);
   const microsoft = domain !== null && isMicrosoftMail(domain);
@@ -248,11 +250,25 @@ function ConnectForm({ status, busy, note, connect }: {
       </label>
       <PastFields value={past} onChange={setPast} atConnect />
       <div className="set-row">
-        <Button variant="primary" disabled={!ok || busy !== null} onClick={() => void submit()}>
+        <Button variant="primary" disabled={!ok || busy !== null} onClick={() => setConfirming(true)}>
           {busy === 'connect' ? 'Connecting…' : reconnect ? 'Reconnect' : 'Connect'}
         </Button>
         <SaveNote note={note} at="connect" />
       </div>
+      {confirming && (
+        <ConfirmDialog
+          title="Connect mailbox?"
+          body="Folio will read PDF attachments into your Inbox over an encrypted read-only connection. Your app password is stored in the OS keychain."
+          detail={`${address.trim()} · ${needServer ? server.trim() : (knownMailServer(domain!) ?? '')}`}
+          confirmLabel={reconnect ? 'Reconnect' : 'Connect'}
+          icon="mail"
+          onConfirm={() => {
+            setConfirming(false);
+            void submit();
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
       <details className="mail-advanced" open={reconnect && status.method === 'google' ? true : undefined}>
         <summary className="set-strong">Advanced: Google OAuth (read-only)</summary>
         <GoogleForm status={status} busy={busy} note={note} past={pastReq} connect={connect} />
@@ -272,6 +288,7 @@ function GoogleForm({ status, busy, note, past, connect }: {
 }) {
   const [clientId, setClientId] = useState(status.clientId ?? '');
   const [secret, setSecret] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const idOk = /^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(clientId.trim());
 
   const submit = async () => {
@@ -311,11 +328,24 @@ function GoogleForm({ status, busy, note, past, connect }: {
         <span className="set-hint">Stored in OS keychain.</span>
       </label>
       <div className="set-row">
-        <Button disabled={!idOk || past === undefined || busy !== null} onClick={() => void submit()}>
+        <Button disabled={!idOk || past === undefined || busy !== null} onClick={() => setConfirming(true)}>
           {busy === 'connect-google' ? 'Waiting for your browser…' : status.state === 'needsReconnect' && status.method === 'google' ? 'Reconnect Gmail…' : 'Connect Gmail…'}
         </Button>
         <SaveNote note={note} at="connect-google" />
       </div>
+      {confirming && (
+        <ConfirmDialog
+          title="Connect Gmail?"
+          body="Folio will open Google’s sign-in page in your browser for read-only Gmail attachment import. Credentials are stored in the OS keychain."
+          confirmLabel="Continue in browser"
+          icon="mail"
+          onConfirm={() => {
+            setConfirming(false);
+            void submit();
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
       {busy === 'connect-google' && <p className="set-hint">Finish signing in in your browser. Folio waits up to 5 minutes.</p>}
     </div>
   );

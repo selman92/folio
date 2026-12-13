@@ -62,6 +62,13 @@ describe('AI opt-in', () => {
     expect(screen.getByText('Now: Off')).toBeTruthy();
 
     fireEvent.click(enable);
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Enable Claude Code?' });
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
+    expect(enableCli).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Enable Claude Code?' })).toBeNull();
+
+    fireEvent.click(enable);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Claude Code?' })).getByRole('button', { name: 'Enable Claude Code' }));
     await waitFor(() => expect(enableCli).toHaveBeenCalledTimes(1));
     expect(enableCli.mock.calls[0][0]).toEqual({ cliPreset: 'claude', cliCommand: '' });
     expect(update).not.toHaveBeenCalled();
@@ -81,6 +88,7 @@ describe('AI opt-in', () => {
     const enable = button('Turn on and send text to Claude Code');
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Claude Code?' })).getByRole('button', { name: 'Enable Claude Code' }));
     expect(await screen.findByText(/Not turned on; suggestions stay off\. You chose not to turn on the CLI agent/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('Now: Off')).toBeTruthy();
@@ -120,6 +128,7 @@ describe('AI opt-in', () => {
     const enable = button('Turn on and send text to Gemini CLI');
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Gemini CLI?' })).getByRole('button', { name: 'Enable Gemini CLI' }));
     await waitFor(() => expect(enableCli).toHaveBeenCalledWith({ cliPreset: 'gemini', cliCommand: '' }));
     expect(await screen.findByText('Now: Sends text to Gemini CLI')).toBeTruthy();
   });

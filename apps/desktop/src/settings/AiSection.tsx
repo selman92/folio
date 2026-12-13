@@ -7,6 +7,7 @@ import {
 } from '../client';
 import { Button, Checkbox, Chip, Icon, OptionMenu, type MenuOption } from '../ui';
 import { AgentIcon } from './AgentIcon';
+import { ConfirmDialog } from './ConfirmDialog';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
 import { findTaxonomyDuplicates, type TaxonomyDuplicateGroup } from './taxonomyDuplicates';
 
@@ -366,6 +367,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   const agents = useQuery({ queryKey: setKeys.agents, queryFn: () => client.detectCliAgents(), staleTime: Infinity });
   const [preset, setPreset] = useState(ai.cliPreset);
   const [command, setCommand] = useState(ai.cliCommand);
+  const [confirming, setConfirming] = useState(false);
 
   const name = agentName(preset, command);
   const info = (p: CliPreset) => agents.data?.find((a) => a.preset === p);
@@ -451,7 +453,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       </p>
       {!on && (
         <div className="set-row">
-          <Button variant="accent" disabled={!canEnable} onClick={() => void enable()}>
+          <Button variant="accent" disabled={!canEnable} onClick={() => setConfirming(true)}>
             Turn on and send text to {name}
           </Button>
           <SaveNote note={note} at="enable" />
@@ -462,6 +464,21 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
         <span className="set-hint">
           {preset === 'custom' ? 'Enter a command to run.' : `${name} is not installed.`}
         </span>
+      )}
+      {confirming && (
+        <ConfirmDialog
+          title={`Enable ${name}?`}
+          body={`Folio will run ${name} locally and send extracted page text and catalog names to its cloud provider. Kept-local items stay local.`}
+          detail={preset === 'custom' ? command.trim() : (info(preset)?.path ?? undefined)}
+          confirmLabel={`Enable ${name}`}
+          confirmVariant="accent"
+          icon="alert"
+          onConfirm={() => {
+            setConfirming(false);
+            void enable();
+          }}
+          onCancel={() => setConfirming(false)}
+        />
       )}
     </div>
   );

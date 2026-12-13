@@ -142,3 +142,19 @@ p.set-error { font-size: 0.7813rem; }
 .set-cleanup-target { font-size: 0.7813rem; font-weight: 550; color: var(--accent-ink); overflow-wrap: anywhere; }
 .set-cleanup-done { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .set-cleanup-done-text { color: var(--ink); font-weight: 500; }
+
+/* In-app confirmation modal. */
+.set-confirm { width: min(430px, 100%); }
+.set-confirm-row { display: flex; align-items: flex-start; gap: 10px; }
+.set-confirm-row svg { flex: none; margin-top: 2px; color: var(--accent-ink); }
+.set-confirm-row p { margin: 0; color: var(--ink); }
+.set-confirm-detail {
+  margin-top: 10px;
+  padding: 8px 10px;
+  font-size: 0.7188rem;
+  color: var(--ink-2);
+  background: var(--bg-well);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}

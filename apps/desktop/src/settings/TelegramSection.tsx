@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useClient, type TelegramOptions, type TelegramReceiptMode, type TelegramStatus } from '../client';
 import { Button, Checkbox } from '../ui';
 import { TITLE_LANGUAGES } from './AiSection';
+import { ConfirmDialog } from './ConfirmDialog';
 import { SaveNote, errorText, when, type Note } from './shared';
 import './mail.css';
 
@@ -148,6 +149,7 @@ function ConnectForm({
   connect: (botToken: string) => Promise<boolean>;
 }) {
   const [token, setToken] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const trimmed = token.trim();
   const ok = TOKEN_RE.test(trimmed);
 
@@ -180,11 +182,24 @@ function ConnectForm({
         <span className="set-hint">Stored in OS keychain.</span>
       </label>
       <div className="set-row">
-        <Button variant="primary" disabled={!ok || busy} onClick={() => void submit()}>
+        <Button variant="primary" disabled={!ok || busy} onClick={() => setConfirming(true)}>
           {busy ? 'Connecting…' : status.state === 'needsReconnect' ? 'Reconnect bot…' : 'Connect bot…'}
         </Button>
         <SaveNote note={note} at="connect" />
       </div>
+      {confirming && (
+        <ConfirmDialog
+          title="Connect Telegram bot?"
+          body="Folio will poll Telegram for files sent to your paired bot and import them into Inbox. Your bot token is stored in the OS keychain."
+          confirmLabel="Connect bot"
+          icon="send"
+          onConfirm={() => {
+            setConfirming(false);
+            void submit();
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
     </div>
   );
 }

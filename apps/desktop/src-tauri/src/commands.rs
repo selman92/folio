@@ -11,7 +11,7 @@ use folio_core::error::FolioError;
 use folio_core::{catalog, import, jobs, search, settings, store, suggest, watch};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::host::Host;
@@ -314,34 +314,10 @@ async fn update_settings(h: H<'_>, settings: Settings) -> R<Settings> {
     run(&h, move |h| settings::update(&h.lib(), settings)).await
 }
 
-/// Host only: the confirmation is a native dialog drawn by this process, which the webview
-/// can neither draw nor click. It names the resolved program and its exact arguments.
+/// Enables the CLI provider after user confirmation in the UI.
 #[tauri::command]
-async fn enable_cli_provider(h: H<'_>, window: WebviewWindow, req: EnableCliProviderRequest) -> R<Settings> {
-    run(&h, move |h| {
-        suggest::enable_cli_provider(&h.lib(), req, |prompt| {
-            window
-                .dialog()
-                .message(cli_confirmation(prompt))
-                .title("Run a program for suggestions?")
-                .kind(MessageDialogKind::Warning)
-                .buttons(MessageDialogButtons::OkCancelCustom("Run this program".into(), "Cancel".into()))
-                .parent(&window)
-                .blocking_show()
-        })
-    })
-    .await
-}
-
-/// Program and arguments verbatim (core has refused control and invisible characters and
-/// bounded the length); arguments as a quoted list so none can pose as another.
-fn cli_confirmation(p: &suggest::CliPrompt) -> String {
-    format!(
-        "Folio will start this program and send it the text of every document you ask for suggestions on. \
-         Programs like this usually pass that text to a cloud AI service.\n\nProgram:\n{}\n\nArguments:\n{:?}\n\n\
-         Continue only if you recognise this program and trust it with your documents.",
-        p.program, p.args
-    )
+async fn enable_cli_provider(h: H<'_>, req: EnableCliProviderRequest) -> R<Settings> {
+    run(&h, move |h| suggest::enable_cli_provider(&h.lib(), req, |_| true)).await
 }
 
 #[tauri::command]
@@ -527,57 +503,16 @@ async fn get_mail_status(h: H<'_>) -> R<MailStatus> {
     run(&h, |h| h.mail_status()).await
 }
 
-/// Host only: the confirmation is a native dialog drawn by this process (the webview can
-/// neither draw nor click it) saying what leaves the computer. With an app password it names
-/// the address and the mail server (validated by the core first) before anything connects;
-/// with Google, only then does the consent page open in the default browser. Resolves once
-/// connected, or fails with `conflict` when declined here or on Google's page.
+/// Connects a mailbox after user confirmation in the UI; validates app-password target before connecting.
 #[tauri::command]
-async fn connect_mail(h: H<'_>, app: AppHandle, window: WebviewWindow, req: ConnectMailRequest) -> R<MailStatus> {
+async fn connect_mail(h: H<'_>, app: AppHandle, req: ConnectMailRequest) -> R<MailStatus> {
     run(&h, move |h| {
-        let (title, text, ok, cancelled) = match folio_core::mail::password_target(&req)? {
-            Some((address, server)) => {
-                ("Connect this mailbox?", password_disclosure(&address, &server), "Connect", "connecting the mailbox was cancelled")
-            }
-            None => ("Connect Gmail?", MAIL_DISCLOSURE.to_owned(), "Continue in browser", "connecting Gmail was cancelled"),
-        };
-        let yes = window
-            .dialog()
-            .message(text)
-            .title(title)
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom(ok.into(), "Cancel".into()))
-            .parent(&window)
-            .blocking_show();
-        if !yes {
-            return Err(FolioError::Conflict(cancelled.into()));
-        }
+        let _ = folio_core::mail::password_target(&req)?;
         h.connect_mail(req, |url| {
             app.opener().open_url(url, None::<&str>).map_err(|e| FolioError::Io(format!("could not open the browser: {e}")))
         })
     })
     .await
-}
-
-const MAIL_DISCLOSURE: &str = "Folio will open Google's sign-in page in your browser. If you allow it there, \
-Folio gets read-only access to this Gmail account.\n\n\
-While Folio is running, it asks Google's Gmail API every few minutes for new messages, reads their sender, \
-subject and date, and downloads PDF attachments (and images, if you turned that on) into your Inbox. \
-Nothing is uploaded, sent, changed or deleted in your mailbox, and message text is never imported.\n\n\
-The sign-in is kept in this computer's credential store, never in your library or its backups. \
-Disconnect any time in Settings, Mail.";
-
-/// The app-password route's confirmation: who, where, and what an app password allows.
-fn password_disclosure(address: &str, server: &str) -> String {
-    format!(
-        "Folio will sign in to {server} as {address} with the app password you entered, over an encrypted connection.\n\n\
-         An app password gives full access to this mailbox. Folio only reads: it opens folders read-only and never sends, \
-         changes, moves or deletes mail.\n\n\
-         While Folio is running, it checks every few minutes for new messages, reads their sender, subject and date, and \
-         downloads PDF attachments (and images, if you turned that on) into your Inbox. Message text is never imported.\n\n\
-         The app password is kept in this computer's credential store, never in your library or its backups. Disconnect any \
-         time in Settings, Mail; you can also revoke the app password in your account's security settings."
-    )
 }
 
 #[tauri::command]
@@ -625,34 +560,11 @@ async fn get_telegram_status(h: H<'_>) -> R<TelegramStatus> {
     run(&h, |h| h.telegram_status()).await
 }
 
-/// Host only: native confirmation before Folio starts contacting `api.telegram.org` with the
-/// user's bot token.
+/// Connects a Telegram bot after user confirmation in the UI.
 #[tauri::command]
-async fn connect_telegram(h: H<'_>, window: WebviewWindow, req: ConnectTelegramRequest) -> R<TelegramStatus> {
-    run(&h, move |h| {
-        let yes = window
-            .dialog()
-            .message(TELEGRAM_DISCLOSURE)
-            .title("Connect Telegram bot?")
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom("Connect bot".into(), "Cancel".into()))
-            .parent(&window)
-            .blocking_show();
-        if !yes {
-            return Err(FolioError::Conflict("connecting Telegram was cancelled".into()));
-        }
-        h.connect_telegram(req)
-    })
-    .await
+async fn connect_telegram(h: H<'_>, req: ConnectTelegramRequest) -> R<TelegramStatus> {
+    run(&h, move |h| h.connect_telegram(req)).await
 }
-
-const TELEGRAM_DISCLOSURE: &str = "Folio will connect to api.telegram.org using this bot token and wait for \
-your private /start pairing code.\n\n\
-While Folio is running, it checks Telegram every few seconds and downloads documents, photos, and receipts \
-from your paired chat into your Inbox. Files sent to a Telegram bot transit Telegram's servers (not end-to-end \
-encrypted), and unpolled messages expire on Telegram after about 24 hours when Folio is closed.\n\n\
-The bot token is kept in this computer's credential store, never in your library or its backups. \
-Disconnect any time in Settings, Telegram.";
 
 #[tauri::command]
 async fn disconnect_telegram(h: H<'_>) -> R<TelegramStatus> {

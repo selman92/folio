@@ -639,6 +639,10 @@ fn taxonomy_language_and_strict_mode_affect_payload_engine_tag_and_validation() 
     let preview = suggest::preview_payload(lib, &doc).unwrap();
     assert!(preview.text.contains("Organization language:"));
     assert!(preview.text.contains("strictly in Turkish"));
+    assert!(preview.text.contains("Organization examples (Turkish):"));
+    assert!(preview.text.contains("Receipt -> Fiş"));
+    assert!(!preview.text.contains("Fiş -> Receipt"));
+    assert!(!preview.text.contains("Receipts / Groceries"));
     assert!(preview.text.contains(r#""taxonomyLanguage":"Turkish""#));
     assert!(preview.text.contains(r#""taxonomyStrict":true"#));
 

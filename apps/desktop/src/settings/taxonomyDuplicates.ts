@@ -14,48 +14,105 @@ export interface TaxonomyDuplicateGroup {
   depth: number;
 }
 
-interface SynonymGroup {
-  key: string;
-  terms: readonly (readonly [lang: string, term: string])[];
+export type SupportedTranslationLang = 'en' | 'tr' | 'de' | 'fr' | 'es';
+
+export interface CatalogTranslationStep {
+  id: string;
+  kind: 'category' | 'tag' | 'folder';
+  action: 'rename' | 'merge';
+  source: {
+    id: string;
+    name: string;
+    displayPath: string;
+    documentCount: number;
+    parentId: string | null;
+    color: string | null;
+  };
+  targetName: string;
+  targetDisplay?: string;
+  targetId?: string;
+  targetDocumentCount?: number;
+  depth: number;
 }
 
-/** Shared bilingual synonym groups mirroring `crates/folio-core/src/suggest/rules.rs`. */
+interface DisplayForm {
+  singular: string;
+  plural?: string;
+}
+
+interface SynonymGroup {
+  key: string;
+  display: Record<SupportedTranslationLang, DisplayForm>;
+  terms: readonly (readonly [lang: SupportedTranslationLang, term: string, plural?: true])[];
+}
+
+const SUPPORTED_LANGS: readonly SupportedTranslationLang[] = ['en', 'tr', 'de', 'fr', 'es'];
+
+/** Shared bilingual synonym groups mirroring `crates/folio-core/src/suggest/rules.rs`, with canonical display forms. */
 const SYNONYMS: readonly SynonymGroup[] = [
   {
     key: 'receipt',
+    display: {
+      en: { singular: 'Receipt', plural: 'Receipts' },
+      tr: { singular: 'Fiş', plural: 'Fişler' },
+      de: { singular: 'Beleg', plural: 'Belege' },
+      fr: { singular: 'Reçu', plural: 'Reçus' },
+      es: { singular: 'Recibo', plural: 'Recibos' },
+    },
     terms: [
-      ['en', 'receipt'], ['en', 'receipts'],
-      ['tr', 'fis'], ['tr', 'fisler'], ['tr', 'makbuz'], ['tr', 'makbuzlar'],
-      ['de', 'beleg'], ['de', 'belege'], ['de', 'quittung'], ['de', 'quittungen'],
-      ['fr', 'recu'], ['fr', 'recus'],
-      ['es', 'recibo'], ['es', 'recibos'],
+      ['en', 'receipt'], ['en', 'receipts', true],
+      ['tr', 'fis'], ['tr', 'fisler', true], ['tr', 'makbuz'], ['tr', 'makbuzlar', true],
+      ['de', 'beleg'], ['de', 'belege', true], ['de', 'quittung'], ['de', 'quittungen', true],
+      ['fr', 'recu'], ['fr', 'recus', true],
+      ['es', 'recibo'], ['es', 'recibos', true],
     ],
   },
   {
     key: 'invoice',
+    display: {
+      en: { singular: 'Invoice', plural: 'Invoices' },
+      tr: { singular: 'Fatura', plural: 'Faturalar' },
+      de: { singular: 'Rechnung', plural: 'Rechnungen' },
+      fr: { singular: 'Facture', plural: 'Factures' },
+      es: { singular: 'Factura', plural: 'Facturas' },
+    },
     terms: [
-      ['en', 'invoice'], ['en', 'invoices'],
-      ['tr', 'fatura'], ['tr', 'faturalar'],
-      ['de', 'rechnung'], ['de', 'rechnungen'],
-      ['fr', 'facture'], ['fr', 'factures'],
-      ['es', 'factura'], ['es', 'facturas'],
+      ['en', 'invoice'], ['en', 'invoices', true],
+      ['tr', 'fatura'], ['tr', 'faturalar', true],
+      ['de', 'rechnung'], ['de', 'rechnungen', true],
+      ['fr', 'facture'], ['fr', 'factures', true],
+      ['es', 'factura'], ['es', 'facturas', true],
     ],
   },
   {
     key: 'contract',
+    display: {
+      en: { singular: 'Contract', plural: 'Contracts' },
+      tr: { singular: 'Sözleşme', plural: 'Sözleşmeler' },
+      de: { singular: 'Vertrag', plural: 'Verträge' },
+      fr: { singular: 'Contrat', plural: 'Contrats' },
+      es: { singular: 'Contrato', plural: 'Contratos' },
+    },
     terms: [
-      ['en', 'contract'], ['en', 'contracts'], ['en', 'agreement'], ['en', 'agreements'], ['en', 'lease'], ['en', 'leases'],
-      ['tr', 'sozlesme'], ['tr', 'sozlesmeler'], ['tr', 'kira sozlesmesi'],
-      ['de', 'vertrag'], ['de', 'vertrage'], ['de', 'mietvertrag'],
-      ['fr', 'contrat'], ['fr', 'contrats'],
-      ['es', 'contrato'], ['es', 'contratos'],
+      ['en', 'contract'], ['en', 'contracts', true], ['en', 'agreement'], ['en', 'agreements', true], ['en', 'lease'], ['en', 'leases', true],
+      ['tr', 'sozlesme'], ['tr', 'sozlesmeler', true], ['tr', 'kira sozlesmesi'],
+      ['de', 'vertrag'], ['de', 'vertrage', true], ['de', 'mietvertrag'],
+      ['fr', 'contrat'], ['fr', 'contrats', true],
+      ['es', 'contrato'], ['es', 'contratos', true],
     ],
   },
   {
     key: 'statement',
+    display: {
+      en: { singular: 'Statement', plural: 'Statements' },
+      tr: { singular: 'Ekstre', plural: 'Ekstreler' },
+      de: { singular: 'Kontoauszug', plural: 'Kontoauszüge' },
+      fr: { singular: 'Relevé', plural: 'Relevés' },
+      es: { singular: 'Extracto', plural: 'Extractos' },
+    },
     terms: [
-      ['en', 'statement'], ['en', 'statements'],
-      ['tr', 'ekstre'], ['tr', 'ekstreler'], ['tr', 'hesap ozeti'],
+      ['en', 'statement'], ['en', 'statements', true],
+      ['tr', 'ekstre'], ['tr', 'ekstreler', true], ['tr', 'hesap ozeti'],
       ['de', 'kontoauszug'],
       ['fr', 'releve'],
       ['es', 'extracto'],
@@ -63,9 +120,16 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'policy',
+    display: {
+      en: { singular: 'Policy', plural: 'Policies' },
+      tr: { singular: 'Poliçe', plural: 'Poliçeler' },
+      de: { singular: 'Versicherung', plural: 'Versicherungen' },
+      fr: { singular: 'Assurance', plural: 'Assurances' },
+      es: { singular: 'Póliza', plural: 'Pólizas' },
+    },
     terms: [
-      ['en', 'policy'], ['en', 'policies'], ['en', 'insurance'],
-      ['tr', 'police'], ['tr', 'policeler'], ['tr', 'sigorta'],
+      ['en', 'policy'], ['en', 'policies', true], ['en', 'insurance'],
+      ['tr', 'police'], ['tr', 'policeler', true], ['tr', 'sigorta'],
       ['de', 'versicherung'],
       ['fr', 'assurance'],
       ['es', 'poliza'], ['es', 'seguro'],
@@ -73,6 +137,13 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'travel',
+    display: {
+      en: { singular: 'Travel' },
+      tr: { singular: 'Seyahat' },
+      de: { singular: 'Reise' },
+      fr: { singular: 'Voyage' },
+      es: { singular: 'Viaje' },
+    },
     terms: [
       ['en', 'travel'],
       ['tr', 'seyahat'], ['tr', 'yolculuk'],
@@ -83,9 +154,16 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'report',
+    display: {
+      en: { singular: 'Report', plural: 'Reports' },
+      tr: { singular: 'Rapor', plural: 'Raporlar' },
+      de: { singular: 'Bericht', plural: 'Berichte' },
+      fr: { singular: 'Rapport', plural: 'Rapports' },
+      es: { singular: 'Informe', plural: 'Informes' },
+    },
     terms: [
-      ['en', 'report'], ['en', 'reports'],
-      ['tr', 'rapor'], ['tr', 'raporlar'],
+      ['en', 'report'], ['en', 'reports', true],
+      ['tr', 'rapor'], ['tr', 'raporlar', true],
       ['de', 'bericht'],
       ['fr', 'rapport'],
       ['es', 'informe'],
@@ -93,16 +171,30 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'tax',
+    display: {
+      en: { singular: 'Tax', plural: 'Taxes' },
+      tr: { singular: 'Vergi', plural: 'Vergiler' },
+      de: { singular: 'Steuer', plural: 'Steuern' },
+      fr: { singular: 'Impôt', plural: 'Impôts' },
+      es: { singular: 'Impuesto', plural: 'Impuestos' },
+    },
     terms: [
-      ['en', 'tax'], ['en', 'taxes'],
-      ['tr', 'vergi'], ['tr', 'vergiler'],
-      ['de', 'steuer'], ['de', 'steuern'],
-      ['fr', 'impot'], ['fr', 'impots'],
-      ['es', 'impuesto'], ['es', 'impuestos'],
+      ['en', 'tax'], ['en', 'taxes', true],
+      ['tr', 'vergi'], ['tr', 'vergiler', true],
+      ['de', 'steuer'], ['de', 'steuern', true],
+      ['fr', 'impot'], ['fr', 'impots', true],
+      ['es', 'impuesto'], ['es', 'impuestos', true],
     ],
   },
   {
     key: 'medical',
+    display: {
+      en: { singular: 'Medical' },
+      tr: { singular: 'Sağlık' },
+      de: { singular: 'Medizin' },
+      fr: { singular: 'Santé' },
+      es: { singular: 'Salud' },
+    },
     terms: [
       ['en', 'medical'], ['en', 'health'], ['en', 'healthcare'],
       ['tr', 'saglik'], ['tr', 'tip'], ['tr', 'tibbi'],
@@ -113,6 +205,13 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'home',
+    display: {
+      en: { singular: 'Home' },
+      tr: { singular: 'Ev' },
+      de: { singular: 'Zuhause' },
+      fr: { singular: 'Maison' },
+      es: { singular: 'Hogar' },
+    },
     terms: [
       ['en', 'home'], ['en', 'house'], ['en', 'household'],
       ['tr', 'ev'], ['tr', 'konut'],
@@ -123,6 +222,13 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'work',
+    display: {
+      en: { singular: 'Work' },
+      tr: { singular: 'İş' },
+      de: { singular: 'Arbeit' },
+      fr: { singular: 'Travail' },
+      es: { singular: 'Trabajo' },
+    },
     terms: [
       ['en', 'work'], ['en', 'job'], ['en', 'employment'],
       ['tr', 'is'], ['tr', 'meslek'],
@@ -133,25 +239,47 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'finance',
+    display: {
+      en: { singular: 'Finance' },
+      tr: { singular: 'Finans' },
+      de: { singular: 'Finanzen' },
+      fr: { singular: 'Finances' },
+      es: { singular: 'Finanzas' },
+    },
     terms: [
       ['en', 'finance'], ['en', 'financial'], ['en', 'banking'], ['en', 'bank'],
       ['tr', 'finans'], ['tr', 'mali'], ['tr', 'banka'],
       ['de', 'finanzen'],
-      ['fr', 'banque'],
-      ['es', 'finanzas'],
+      ['fr', 'banque'], ['fr', 'finances'],
+      ['es', 'finanzas'], ['es', 'banco'],
     ],
   },
   {
     key: 'legal',
+    display: {
+      en: { singular: 'Legal' },
+      tr: { singular: 'Hukuk' },
+      de: { singular: 'Recht' },
+      fr: { singular: 'Juridique' },
+      es: { singular: 'Legal' },
+    },
     terms: [
       ['en', 'legal'], ['en', 'law'],
       ['tr', 'hukuk'], ['tr', 'yasal'],
       ['de', 'recht'],
       ['fr', 'juridique'],
+      ['es', 'legal'],
     ],
   },
   {
     key: 'education',
+    display: {
+      en: { singular: 'Education' },
+      tr: { singular: 'Eğitim' },
+      de: { singular: 'Bildung' },
+      fr: { singular: 'Éducation' },
+      es: { singular: 'Educación' },
+    },
     terms: [
       ['en', 'education'], ['en', 'school'],
       ['tr', 'egitim'], ['tr', 'okul'],
@@ -162,16 +290,30 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'warranty',
+    display: {
+      en: { singular: 'Warranty', plural: 'Warranties' },
+      tr: { singular: 'Garanti', plural: 'Garantiler' },
+      de: { singular: 'Garantie', plural: 'Garantien' },
+      fr: { singular: 'Garantie', plural: 'Garanties' },
+      es: { singular: 'Garantía', plural: 'Garantías' },
+    },
     terms: [
-      ['en', 'warranty'], ['en', 'warranties'], ['en', 'guarantee'],
-      ['tr', 'garanti'], ['tr', 'garantiler'],
-      ['de', 'garantie'],
-      ['fr', 'garantie'],
-      ['es', 'garantia'],
+      ['en', 'warranty'], ['en', 'warranties', true], ['en', 'guarantee'],
+      ['tr', 'garanti'], ['tr', 'garantiler', true],
+      ['de', 'garantie'], ['de', 'garantien', true],
+      ['fr', 'garantie'], ['fr', 'garanties', true],
+      ['es', 'garantia'], ['es', 'garantias', true],
     ],
   },
   {
     key: 'paid',
+    display: {
+      en: { singular: 'Paid' },
+      tr: { singular: 'Ödendi' },
+      de: { singular: 'Bezahlt' },
+      fr: { singular: 'Payé' },
+      es: { singular: 'Pagado' },
+    },
     terms: [
       ['en', 'paid'],
       ['tr', 'odendi'],
@@ -182,6 +324,13 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'rent',
+    display: {
+      en: { singular: 'Rent' },
+      tr: { singular: 'Kira' },
+      de: { singular: 'Miete' },
+      fr: { singular: 'Loyer' },
+      es: { singular: 'Alquiler' },
+    },
     terms: [
       ['en', 'rent'], ['en', 'rental'],
       ['tr', 'kira'],
@@ -192,29 +341,206 @@ const SYNONYMS: readonly SynonymGroup[] = [
   },
   {
     key: 'groceries',
+    display: {
+      en: { singular: 'Groceries' },
+      tr: { singular: 'Market' },
+      de: { singular: 'Lebensmittel' },
+      fr: { singular: 'Courses' },
+      es: { singular: 'Supermercado' },
+    },
     terms: [
       ['en', 'groceries'], ['en', 'grocery'], ['en', 'supermarket'],
       ['tr', 'market'], ['tr', 'supermarket'],
       ['de', 'lebensmittel'],
-      ['fr', 'epicerie'],
+      ['fr', 'epicerie'], ['fr', 'courses'],
       ['es', 'supermercado'],
     ],
   },
   {
     key: 'utilities',
+    display: {
+      en: { singular: 'Utilities' },
+      tr: { singular: 'Abonelikler' },
+      de: { singular: 'Nebenkosten' },
+      fr: { singular: 'Services' },
+      es: { singular: 'Servicios' },
+    },
     terms: [
-      ['en', 'utility'], ['en', 'utilities'],
-      ['tr', 'abonelik'],
+      ['en', 'utility'], ['en', 'utilities', true],
+      ['tr', 'abonelik'], ['tr', 'abonelikler', true],
       ['de', 'nebenkosten'],
+      ['fr', 'services'],
       ['es', 'servicios'],
     ],
   },
   {
     key: 'architecture',
+    display: {
+      en: { singular: 'Architecture' },
+      tr: { singular: 'Mimari' },
+      de: { singular: 'Architektur' },
+      fr: { singular: 'Architecture' },
+      es: { singular: 'Arquitectura' },
+    },
     terms: [
       ['en', 'architecture'],
       ['tr', 'mimari'],
       ['de', 'architektur'],
+      ['fr', 'architecture'],
+      ['es', 'arquitectura'],
+    ],
+  },
+  {
+    key: 'personal',
+    display: {
+      en: { singular: 'Personal' },
+      tr: { singular: 'Kişisel' },
+      de: { singular: 'Persönlich' },
+      fr: { singular: 'Personnel' },
+      es: { singular: 'Personal' },
+    },
+    terms: [
+      ['en', 'personal'],
+      ['tr', 'kisisel'],
+      ['de', 'personlich'],
+      ['fr', 'personnel'],
+      ['es', 'personal'],
+    ],
+  },
+  {
+    key: 'vehicle',
+    display: {
+      en: { singular: 'Vehicle', plural: 'Vehicles' },
+      tr: { singular: 'Araç', plural: 'Araçlar' },
+      de: { singular: 'Fahrzeug', plural: 'Fahrzeuge' },
+      fr: { singular: 'Véhicule', plural: 'Véhicules' },
+      es: { singular: 'Vehículo', plural: 'Vehículos' },
+    },
+    terms: [
+      ['en', 'vehicle'], ['en', 'vehicles', true], ['en', 'car'], ['en', 'cars', true],
+      ['tr', 'arac'], ['tr', 'araclar', true], ['tr', 'araba'], ['tr', 'arabalar', true],
+      ['de', 'fahrzeug'], ['de', 'fahrzeuge', true], ['de', 'auto'],
+      ['fr', 'vehicule'], ['fr', 'vehicules', true], ['fr', 'voiture'],
+      ['es', 'vehiculo'], ['es', 'vehiculos', true], ['es', 'coche'],
+    ],
+  },
+  {
+    key: 'identity',
+    display: {
+      en: { singular: 'Identity' },
+      tr: { singular: 'Kimlik' },
+      de: { singular: 'Ausweis' },
+      fr: { singular: 'Identité' },
+      es: { singular: 'Identidad' },
+    },
+    terms: [
+      ['en', 'identity'], ['en', 'id card'],
+      ['tr', 'kimlik'],
+      ['de', 'ausweis'],
+      ['fr', 'identite'],
+      ['es', 'identidad'],
+    ],
+  },
+  {
+    key: 'visa',
+    display: {
+      en: { singular: 'Visa' },
+      tr: { singular: 'Vize' },
+      de: { singular: 'Visum' },
+      fr: { singular: 'Visa' },
+      es: { singular: 'Visado' },
+    },
+    terms: [
+      ['en', 'visa'],
+      ['tr', 'vize'],
+      ['de', 'visum'],
+      ['fr', 'visa'],
+      ['es', 'visado'],
+    ],
+  },
+  {
+    key: 'shopping',
+    display: {
+      en: { singular: 'Shopping' },
+      tr: { singular: 'Alışveriş' },
+      de: { singular: 'Einkauf' },
+      fr: { singular: 'Achats' },
+      es: { singular: 'Compras' },
+    },
+    terms: [
+      ['en', 'shopping'],
+      ['tr', 'alisveris'],
+      ['de', 'einkauf'],
+      ['fr', 'achats'],
+      ['es', 'compras'],
+    ],
+  },
+  {
+    key: 'salary',
+    display: {
+      en: { singular: 'Salary' },
+      tr: { singular: 'Maaş' },
+      de: { singular: 'Gehalt' },
+      fr: { singular: 'Salaire' },
+      es: { singular: 'Salario' },
+    },
+    terms: [
+      ['en', 'salary'], ['en', 'payroll'], ['en', 'payslip'],
+      ['tr', 'maas'], ['tr', 'bordro'],
+      ['de', 'gehalt'],
+      ['fr', 'salaire'],
+      ['es', 'salario'],
+    ],
+  },
+  {
+    key: 'company',
+    display: {
+      en: { singular: 'Company', plural: 'Companies' },
+      tr: { singular: 'Şirket', plural: 'Şirketler' },
+      de: { singular: 'Firma', plural: 'Firmen' },
+      fr: { singular: 'Entreprise', plural: 'Entreprises' },
+      es: { singular: 'Empresa', plural: 'Empresas' },
+    },
+    terms: [
+      ['en', 'company'], ['en', 'companies', true],
+      ['tr', 'sirket'], ['tr', 'sirketler', true],
+      ['de', 'firma'], ['de', 'firmen', true],
+      ['fr', 'entreprise'], ['fr', 'entreprises', true],
+      ['es', 'empresa'], ['es', 'empresas', true],
+    ],
+  },
+  {
+    key: 'signed',
+    display: {
+      en: { singular: 'Signed' },
+      tr: { singular: 'İmzalı' },
+      de: { singular: 'Unterschrieben' },
+      fr: { singular: 'Signé' },
+      es: { singular: 'Firmado' },
+    },
+    terms: [
+      ['en', 'signed'],
+      ['tr', 'imzali'],
+      ['de', 'unterschrieben'],
+      ['fr', 'signe'],
+      ['es', 'firmado'],
+    ],
+  },
+  {
+    key: 'active',
+    display: {
+      en: { singular: 'Active' },
+      tr: { singular: 'Aktif' },
+      de: { singular: 'Aktiv' },
+      fr: { singular: 'Actif' },
+      es: { singular: 'Activo' },
+    },
+    terms: [
+      ['en', 'active'],
+      ['tr', 'aktif'],
+      ['de', 'aktiv'],
+      ['fr', 'actif'],
+      ['es', 'activo'],
     ],
   },
 ];
@@ -267,17 +593,79 @@ function singularVariants(folded: string): string[] {
   return out;
 }
 
-function findConcept(label: string): { group: SynonymGroup; lang: string } | null {
+function findConcept(label: string): { group: SynonymGroup; lang: SupportedTranslationLang; isPlural: boolean } | null {
   const fk = foldKey(label);
+  if (!fk) return null;
+  for (const group of SYNONYMS) {
+    for (const [lang, term, plural] of group.terms) {
+      if (fk === term) {
+        return { group, lang, isPlural: Boolean(plural) };
+      }
+    }
+  }
   const vars = singularVariants(fk);
   for (const group of SYNONYMS) {
     for (const [lang, term] of group.terms) {
       if (vars.includes(term)) {
-        return { group, lang };
+        return { group, lang, isPlural: true };
       }
     }
   }
   return null;
+}
+
+function asSupportedLang(code: string): SupportedTranslationLang | null {
+  const norm = code.trim().toLowerCase();
+  return (SUPPORTED_LANGS as readonly string[]).includes(norm) ? (norm as SupportedTranslationLang) : null;
+}
+
+function nameKey(s: string): string {
+  return s.trim().split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+}
+
+/**
+ * Translates a single category, tag, or folder-segment label into `targetLang` when it is
+ * a known concept in another language. Returns `null` if already in `targetLang`, unknown,
+ * or identical after whitespace/case normalization.
+ */
+export function translateConceptLabel(
+  name: string,
+  kind: 'category' | 'tag' | 'folder',
+  targetLangCode: string,
+): string | null {
+  const targetLang = asSupportedLang(targetLangCode);
+  if (!targetLang) return null;
+  const fk = foldKey(name);
+  if (!fk) return null;
+
+  const concept = findConcept(name);
+  if (!concept) return null;
+
+  const vars = singularVariants(fk);
+  if (concept.group.terms.some(([lang, term]) => lang === targetLang && vars.includes(term))) {
+    return null;
+  }
+
+  const form = concept.group.display[targetLang];
+  let translated = concept.isPlural && form.plural ? form.plural : form.singular;
+
+  if (kind === 'tag' && name === name.toLocaleLowerCase(concept.lang)) {
+    translated = translated.toLocaleLowerCase(targetLang);
+  }
+
+  if (nameKey(translated) === nameKey(name)) {
+    return null;
+  }
+  return translated;
+}
+
+function sharesConceptInTarget(a: string, b: string, targetLang: SupportedTranslationLang): boolean {
+  const ca = findConcept(a);
+  const cb = findConcept(b);
+  if (!ca || !cb || ca.group.key !== cb.group.key) return false;
+  const fb = foldKey(b);
+  const varsB = singularVariants(fb);
+  return cb.group.terms.some(([lang, term]) => lang === targetLang && varsB.includes(term));
 }
 
 export function canonicalKey(s: string): string {
@@ -535,4 +923,257 @@ export function findTaxonomyDuplicates(
   const tags = groupFlatEntities('tag', sidebar.tags, taxonomyLanguage);
   const folders = groupFolders(sidebar.folders, taxonomyLanguage);
   return [...categories, ...tags, ...folders];
+}
+
+function planFlatTranslation(
+  kind: 'category' | 'tag',
+  items: readonly { id: string; name: string; documentCount: number; color?: string | null }[],
+  targetLang: SupportedTranslationLang,
+): CatalogTranslationStep[] {
+  type PlannedItem = {
+    item: (typeof items)[number];
+    targetName: string;
+    targetKey: string;
+  };
+  const candidates: PlannedItem[] = [];
+  const fixed: (typeof items)[number][] = [];
+
+  for (const item of items) {
+    const targetName = translateConceptLabel(item.name, kind, targetLang);
+    if (targetName) {
+      candidates.push({ item, targetName, targetKey: nameKey(targetName) });
+    } else {
+      fixed.push(item);
+    }
+  }
+
+  const steps: CatalogTranslationStep[] = [];
+  const unresolvedByKey = new Map<string, PlannedItem[]>();
+
+  for (const c of candidates) {
+    const existing =
+      fixed.find((f) => nameKey(f.name) === c.targetKey) ??
+      fixed.find((f) => sharesConceptInTarget(c.item.name, f.name, targetLang));
+    if (existing) {
+      steps.push({
+        id: `${kind}:${c.item.id}`,
+        kind,
+        action: 'merge',
+        source: {
+          id: c.item.id,
+          name: c.item.name,
+          displayPath: c.item.name,
+          documentCount: c.item.documentCount,
+          parentId: null,
+          color: c.item.color ?? null,
+        },
+        targetName: existing.name,
+        targetDisplay: existing.name,
+        targetId: existing.id,
+        targetDocumentCount: existing.documentCount,
+        depth: 0,
+      });
+    } else {
+      const bucket = unresolvedByKey.get(c.targetKey) ?? [];
+      bucket.push(c);
+      unresolvedByKey.set(c.targetKey, bucket);
+    }
+  }
+
+  for (const bucket of unresolvedByKey.values()) {
+    bucket.sort((a, b) => b.item.documentCount - a.item.documentCount || a.item.id.localeCompare(b.item.id));
+    const [survivor, ...rest] = bucket;
+    steps.push({
+      id: `${kind}:${survivor.item.id}`,
+      kind,
+      action: 'rename',
+      source: {
+        id: survivor.item.id,
+        name: survivor.item.name,
+        displayPath: survivor.item.name,
+        documentCount: survivor.item.documentCount,
+        parentId: null,
+        color: survivor.item.color ?? null,
+      },
+      targetName: survivor.targetName,
+      targetDisplay: survivor.targetName,
+      depth: 0,
+    });
+    for (const dup of rest) {
+      steps.push({
+        id: `${kind}:${dup.item.id}`,
+        kind,
+        action: 'merge',
+        source: {
+          id: dup.item.id,
+          name: dup.item.name,
+          displayPath: dup.item.name,
+          documentCount: dup.item.documentCount,
+          parentId: null,
+          color: dup.item.color ?? null,
+        },
+        targetName: survivor.targetName,
+        targetDisplay: survivor.targetName,
+        targetId: survivor.item.id,
+        targetDocumentCount: survivor.item.documentCount,
+        depth: 0,
+      });
+    }
+  }
+
+  return steps.sort((a, b) => a.source.displayPath.localeCompare(b.source.displayPath));
+}
+
+function planFolderTranslation(
+  folders: readonly Folder[],
+  targetLang: SupportedTranslationLang,
+): CatalogTranslationStep[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const infoById = new Map<string, { depth: number; displayPath: string }>();
+  let maxDepth = 0;
+
+  for (const f of folders) {
+    const chain = folderChain(f, byId);
+    const depth = chain.length - 1;
+    maxDepth = Math.max(maxDepth, depth);
+    infoById.set(f.id, { depth, displayPath: chain.map((c) => c.name).join(' / ') });
+  }
+
+  const mergedInto = new Map<string, string>();
+  const steps: CatalogTranslationStep[] = [];
+
+  for (let depth = 0; depth <= maxDepth; depth++) {
+    const atDepth = folders.filter((f) => infoById.get(f.id)!.depth === depth);
+    const byEffectiveParent = new Map<string, Folder[]>();
+    for (const f of atDepth) {
+      const effParent = f.parentId ? (mergedInto.get(f.parentId) ?? f.parentId) : '__root__';
+      const group = byEffectiveParent.get(effParent) ?? [];
+      group.push(f);
+      byEffectiveParent.set(effParent, group);
+    }
+
+    for (const siblings of byEffectiveParent.values()) {
+      const candidates: { folder: Folder; targetName: string; targetKey: string }[] = [];
+      const fixed: Folder[] = [];
+      for (const f of siblings) {
+        const targetName = translateConceptLabel(f.name, 'folder', targetLang);
+        if (targetName) {
+          candidates.push({ folder: f, targetName, targetKey: nameKey(targetName) });
+        } else {
+          fixed.push(f);
+        }
+      }
+
+      const unresolvedByKey = new Map<string, typeof candidates>();
+      for (const c of candidates) {
+        const info = infoById.get(c.folder.id)!;
+        const existing =
+          fixed.find((sib) => nameKey(sib.name) === c.targetKey) ??
+          fixed.find((sib) => sharesConceptInTarget(c.folder.name, sib.name, targetLang));
+        if (existing) {
+          mergedInto.set(c.folder.id, existing.id);
+          steps.push({
+            id: `folder:${c.folder.id}`,
+            kind: 'folder',
+            action: 'merge',
+            source: {
+              id: c.folder.id,
+              name: c.folder.name,
+              displayPath: info.displayPath,
+              documentCount: c.folder.documentCount,
+              parentId: c.folder.parentId,
+              color: null,
+            },
+            targetName: existing.name,
+            targetDisplay: infoById.get(existing.id)!.displayPath,
+            targetId: existing.id,
+            targetDocumentCount: existing.documentCount,
+            depth,
+          });
+        } else {
+          const bucket = unresolvedByKey.get(c.targetKey) ?? [];
+          bucket.push(c);
+          unresolvedByKey.set(c.targetKey, bucket);
+        }
+      }
+
+      for (const bucket of unresolvedByKey.values()) {
+        bucket.sort((a, b) => b.folder.documentCount - a.folder.documentCount || a.folder.id.localeCompare(b.folder.id));
+        const [survivor, ...rest] = bucket;
+        const survInfo = infoById.get(survivor.folder.id)!;
+        steps.push({
+          id: `folder:${survivor.folder.id}`,
+          kind: 'folder',
+          action: 'rename',
+          source: {
+            id: survivor.folder.id,
+            name: survivor.folder.name,
+            displayPath: survInfo.displayPath,
+            documentCount: survivor.folder.documentCount,
+            parentId: survivor.folder.parentId,
+            color: null,
+          },
+          targetName: survivor.targetName,
+          targetDisplay: survivor.targetName,
+          depth,
+        });
+        for (const dup of rest) {
+          mergedInto.set(dup.folder.id, survivor.folder.id);
+          const dupInfo = infoById.get(dup.folder.id)!;
+          steps.push({
+            id: `folder:${dup.folder.id}`,
+            kind: 'folder',
+            action: 'merge',
+            source: {
+              id: dup.folder.id,
+              name: dup.folder.name,
+              displayPath: dupInfo.displayPath,
+              documentCount: dup.folder.documentCount,
+              parentId: dup.folder.parentId,
+              color: null,
+            },
+            targetName: survivor.targetName,
+            targetDisplay: survivor.targetName,
+            targetId: survivor.folder.id,
+            targetDocumentCount: survivor.folder.documentCount,
+            depth,
+          });
+        }
+      }
+    }
+  }
+
+  return steps.sort((a, b) => a.depth - b.depth || a.source.displayPath.localeCompare(b.source.displayPath));
+}
+
+/**
+ * Plans 1-click translation of existing folders, categories, and tags into `taxonomyLanguage`.
+ * Renames unique items in place and merges into existing target-language items when both exist.
+ */
+export function planCatalogTranslation(
+  sidebar: SidebarSummary,
+  taxonomyLanguage: string,
+): CatalogTranslationStep[] {
+  const targetLang = asSupportedLang(taxonomyLanguage);
+  if (!targetLang) return [];
+  const folders = planFolderTranslation(sidebar.folders, targetLang);
+  const categories = planFlatTranslation('category', sidebar.categories, targetLang);
+  const tags = planFlatTranslation('tag', sidebar.tags, targetLang);
+  return [...folders, ...categories, ...tags];
+}
+
+/**
+ * Orders translation steps safely for execution: deepest folders first, merges before renames
+ * within each kind/depth so collisions vacate cleanly before survivors are renamed.
+ */
+export function orderTranslationStepsForExecution(
+  steps: readonly CatalogTranslationStep[],
+): CatalogTranslationStep[] {
+  const kindOrder: Record<CatalogTranslationStep['kind'], number> = { folder: 0, category: 1, tag: 2 };
+  return [...steps].sort((a, b) => {
+    if (a.kind !== b.kind) return kindOrder[a.kind] - kindOrder[b.kind];
+    if (a.kind === 'folder' && a.depth !== b.depth) return b.depth - a.depth;
+    if (a.action !== b.action) return a.action === 'merge' ? -1 : 1;
+    return a.source.displayPath.localeCompare(b.source.displayPath);
+  });
 }

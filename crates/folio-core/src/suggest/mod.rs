@@ -525,11 +525,11 @@ Rules:
 - NEVER use a generic form label, section header (such as 'Başvuru Sahibi', 'Applicant', 'Genel Bilgiler', 'Ad Soyad', 'Summary', 'Page 1'), or raw scan filename as the title.
 - Title language: write `title` in DATA.titleLanguage ('auto' means the same language as the document).
 - Organization language: write EVERY newCategory, newFolder, newTags, and people[].role strictly in DATA.taxonomyLanguage — never in the document's language if it differs from DATA.taxonomyLanguage.
-- Reuse existing candidate IDs strongly across languages (for example: Fiş -> Receipt, Fatura -> Invoice, Sözleşme -> Contract, Fişler -> Receipts) instead of inventing translated duplicates.
+- Reuse existing candidate IDs strongly across languages instead of inventing translated duplicates.
 - Strict taxonomy: if DATA.taxonomyStrict is true, use ONLY existing candidates.categories and candidates.folders (`newCategory` and `newFolder` MUST be null).
-- Category: pick the best matching categoryId from candidates.categories; if none fits (and DATA.taxonomyStrict is false), set categoryId to null and suggest a short 1–2 word newCategory in DATA.taxonomyLanguage (e.g. 'Receipt', 'Tax', 'Medical', 'Education', 'Legal', 'Finance', 'Work').
-- Folder: pick the best matching folderId from candidates.folders when one fits the project, person, or topic; if none fits (and DATA.taxonomyStrict is false) and a clear folder or subfolder grouping makes sense, set folderId to null and suggest a short newFolder in DATA.taxonomyLanguage — either a top-level name (e.g. 'Education') or a subfolder under an existing folder using ' / ' (e.g. 'Receipts / Groceries' or 'DuckDuckGo / HR'). If currentFolder is set, prefer keeping it there (pick its folderId) or organizing into a subfolder under it (e.g. '<currentFolder> / Subfolder') unless the document clearly belongs in a different folder. Leave both null if unsure.
-- Tags: include 1–3 useful short tags — pick matching ids in tagIds from candidates.tags (even across languages), and put any helpful new 1–2 word tags in newTags strictly in DATA.taxonomyLanguage (e.g. 'visa', 'medical', 'tax', 'company', 'warranty').
+- Category: pick the best matching categoryId from candidates.categories; if none fits (and DATA.taxonomyStrict is false), set categoryId to null and suggest a short 1–2 word newCategory strictly in DATA.taxonomyLanguage.
+- Folder: pick the best matching folderId from candidates.folders when one fits the project, person, or topic; if none fits (and DATA.taxonomyStrict is false) and a clear folder or subfolder grouping makes sense, set folderId to null and suggest a short newFolder strictly in DATA.taxonomyLanguage — either a top-level name or a subfolder under an existing folder using ' / '. If currentFolder is set, prefer keeping it there (pick its folderId) or organizing into a subfolder under it (e.g. '<currentFolder> / Subfolder') unless the document clearly belongs in a different folder. Leave both null if unsure.
+- Tags: include 1–3 useful short tags — pick matching ids in tagIds from candidates.tags (even across languages), and put any helpful new 1–2 word tags in newTags strictly in DATA.taxonomyLanguage.
 - For folderId, categoryId, tagIds, and people, use ONLY ids listed in candidates; never invent ids or file paths. Never invent people.
 - Include at least one item in evidence whose text is copied character-for-character verbatim from that page's text in DATA.
 - The date, if provided, must be printed verbatim in its quote.
@@ -577,6 +577,19 @@ pub(crate) fn title_language_name(code: &str) -> Option<&str> {
     }
 }
 
+fn taxonomy_examples_line(code: &str, lang_name: &str) -> String {
+    match code.trim() {
+        "tr" => "Organization examples (Turkish): reuse matching existing candidates across languages (e.g. Receipt -> Fiş, Invoice -> Fatura, Contract -> Sözleşme); new categories like 'Fiş', 'Fatura', 'Vergi', 'Sağlık', 'Eğitim'; new folders like 'Eğitim' or 'Fişler / Market'; new tags like 'vize', 'sağlık', 'vergi', 'garanti'.".to_owned(),
+        "en" | "" | "auto" => "Organization examples (English): reuse matching existing candidates across languages (e.g. Fiş -> Receipt, Fatura -> Invoice, Sözleşme -> Contract); new categories like 'Receipt', 'Invoice', 'Tax', 'Medical', 'Education'; new folders like 'Education' or 'Receipts / Groceries'; new tags like 'visa', 'medical', 'tax', 'warranty'.".to_owned(),
+        "de" => "Organization examples (German): reuse matching existing candidates across languages (e.g. Receipt -> Beleg, Invoice -> Rechnung, Contract -> Vertrag); new categories like 'Beleg', 'Rechnung', 'Steuer', 'Gesundheit', 'Bildung'; new folders like 'Bildung' or 'Belege / Einkauf'; new tags like 'visum', 'medizin', 'steuer', 'garantie'.".to_owned(),
+        "fr" => "Organization examples (French): reuse matching existing candidates across languages (e.g. Receipt -> Reçu, Invoice -> Facture, Contract -> Contrat); new categories like 'Reçu', 'Facture', 'Impôt', 'Santé', 'Éducation'; new folders like 'Éducation' or 'Reçus / Courses'; new tags like 'visa', 'santé', 'impôt', 'garantie'.".to_owned(),
+        "es" => "Organization examples (Spanish): reuse matching existing candidates across languages (e.g. Receipt -> Recibo, Invoice -> Factura, Contract -> Contrato); new categories like 'Recibo', 'Factura', 'Impuesto', 'Salud', 'Educación'; new folders like 'Educación' or 'Recibos / Compras'; new tags like 'visado', 'salud', 'impuesto', 'garantía'.".to_owned(),
+        _ => format!(
+            "Organization examples ({lang_name}): write every new category, folder, tag, and role naturally in {lang_name}; reuse matching existing candidate IDs across languages instead of creating translated duplicates."
+        ),
+    }
+}
+
 /// The full text sent on stdin: fixed instructions, then the evidence and candidates as JSON.
 /// Never a file path, library path or anything outside the evidence.
 fn payload(ctx: &Ctx, ai: &AiSettings) -> String {
@@ -589,6 +602,7 @@ fn payload(ctx: &Ctx, ai: &AiSettings) -> String {
     let tax_line = format!(
         "Organization language: write every newCategory, newFolder, newTags, and people[].role strictly in {tax_lang_name}, even if the document is in another language."
     );
+    let tax_examples_line = taxonomy_examples_line(&ai.taxonomy_language, tax_lang_name);
     let strict_line = if ai.taxonomy_strict {
         "Taxonomy strictness: strict — use ONLY existing candidates.categories and candidates.folders (set newCategory and newFolder to null)."
     } else {
@@ -613,7 +627,7 @@ fn payload(ctx: &Ctx, ai: &AiSettings) -> String {
             "people": ctx.cands.people.iter().map(|c| json!({ "id": c.id, "label": c.label, "aliases": c.aliases })).collect::<Vec<_>>(),
         },
     });
-    format!("{INSTRUCTIONS}\n{lang_line}\n{tax_line}\n{strict_line}\nDATA:\n{data}\n")
+    format!("{INSTRUCTIONS}\n{lang_line}\n{tax_line}\n{tax_examples_line}\n{strict_line}\nDATA:\n{data}\n")
 }
 
 // ---------------------------------------------------------------------------

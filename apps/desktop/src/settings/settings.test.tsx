@@ -503,4 +503,52 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(1));
     await waitFor(async () => expect((await client.getSidebar()).categories.some((c) => c.id === fisCat.id)).toBe(true));
   });
+
+  it('translates existing folders, categories & tags in 1 click (renaming & merging) with full reverse Undo', async () => {
+    const client = createMockClient();
+    const fisCat = await client.saveCategory({ name: 'Fiş', color: '#C67D24' });
+    const sidebarBefore = await client.getSidebar();
+    const rcptCat = sidebarBefore.categories.find((c) => c.name === 'Receipt')!;
+    const invCat = sidebarBefore.categories.find((c) => c.name === 'Invoice')!;
+    const homeFld = sidebarBefore.folders.find((f) => f.name === 'Home')!;
+
+    const delSpy = vi.spyOn(client, 'deleteEntity');
+    const undoSpy = vi.spyOn(client, 'undo');
+    setup('ai', client);
+
+    // Default English catalog has no English-to-English translations (Fiş is Turkish, Wait -> in EN mode Fiş translates Fiş -> Receipt!).
+    // Switch Organization language to Turkish.
+    fireEvent.change(await screen.findByLabelText(/Organization language/), { target: { value: 'tr' } });
+    await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
+
+    const translateRegion = await screen.findByRole('region', { name: 'Translate existing catalog' });
+    expect(within(translateRegion).getByText('Translate existing folders, categories & tags')).toBeTruthy();
+    expect(within(translateRegion).getByText('→ Fatura')).toBeTruthy();
+    expect(within(translateRegion).getByText('→ Ev')).toBeTruthy();
+    expect(within(translateRegion).getByText(/→ Merge into Fiş/)).toBeTruthy();
+
+    const boxes = within(translateRegion).getAllByRole<HTMLInputElement>('checkbox');
+    expect(boxes.length).toBeGreaterThan(5);
+    const translateBtn = within(translateRegion).getByRole('button', { name: new RegExp(`Translate ${boxes.length} items to Türkçe`) });
+    fireEvent.click(translateBtn);
+
+    const undoBtn = await within(translateRegion).findByRole('button', { name: 'Undo' });
+    expect(within(translateRegion).getByText(new RegExp(`Translated ${boxes.length} items to Türkçe\\.`))).toBeTruthy();
+    expect(delSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: 'category', id: rcptCat.id, replaceWith: fisCat.id }));
+
+    const sidebarAfter = await client.getSidebar();
+    expect(sidebarAfter.categories.find((c) => c.id === invCat.id)).toMatchObject({ name: 'Fatura', color: invCat.color });
+    expect(sidebarAfter.folders.find((f) => f.id === homeFld.id)).toMatchObject({ name: 'Ev' });
+    expect(sidebarAfter.categories.some((c) => c.id === rcptCat.id)).toBe(false);
+
+    // Undo restores both in-place renames (preserving color/id) and merged entities.
+    fireEvent.click(undoBtn);
+    await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(1));
+    await waitFor(async () => {
+      const restored = await client.getSidebar();
+      expect(restored.categories.find((c) => c.id === invCat.id)).toMatchObject({ name: 'Invoice', color: invCat.color });
+      expect(restored.folders.find((f) => f.id === homeFld.id)).toMatchObject({ name: 'Home' });
+      expect(restored.categories.some((c) => c.id === rcptCat.id)).toBe(true);
+    });
+  });
 });

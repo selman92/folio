@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { SidebarSummary } from '../client';
-import { canonicalKey, findTaxonomyDuplicates, fold, foldKey, sameTerm } from './taxonomyDuplicates';
+import {
+  canonicalKey,
+  findTaxonomyDuplicates,
+  fold,
+  foldKey,
+  orderTranslationStepsForExecution,
+  planCatalogTranslation,
+  sameTerm,
+  translateConceptLabel,
+} from './taxonomyDuplicates';
 
 function makeSidebar(partial: Partial<SidebarSummary> = {}): SidebarSummary {
   return {
@@ -190,5 +199,110 @@ describe('findTaxonomyDuplicates', () => {
       ],
     });
     expect(() => findTaxonomyDuplicates(sidebar, 'en')).not.toThrow();
+  });
+});
+
+describe('planCatalogTranslation', () => {
+  it('translates folders, categories, and tags with proper diacritics and casing', () => {
+    const sidebar = makeSidebar({
+      folders: [
+        { id: 'f_rcpts', name: 'Receipts', parentId: null, documentCount: 5 },
+        { id: 'f_groc', name: 'Groceries', parentId: 'f_rcpts', documentCount: 3 },
+        { id: 'f_work', name: 'Work', parentId: null, documentCount: 4 },
+        { id: 'f_custom', name: 'DuckDuckGo', parentId: null, documentCount: 2 },
+      ],
+      categories: [
+        { id: 'c_inv', name: 'Invoice', color: '#3B6CB7', documentCount: 10 },
+        { id: 'c_con', name: 'Contract', color: '#B84A27', documentCount: 6 },
+        { id: 'c_med', name: 'Medical', color: '#2D6A4F', documentCount: 2 },
+        { id: 'c_edu', name: 'Education', color: '#6B5B95', documentCount: 1 },
+      ],
+      tags: [
+        { id: 't_paid', name: 'Paid', documentCount: 8 },
+        { id: 't_rcpt_lower', name: 'receipt', documentCount: 3 },
+        { id: 't_work_lower', name: 'work', documentCount: 2 },
+        { id: 't_year', name: 'Tax 2026', documentCount: 4 },
+      ],
+    });
+
+    expect(translateConceptLabel('Receipts', 'folder', 'tr')).toBe('Fişler');
+    expect(translateConceptLabel('Receipt', 'category', 'tr')).toBe('Fiş');
+    expect(translateConceptLabel('receipt', 'tag', 'tr')).toBe('fiş');
+    expect(translateConceptLabel('work', 'tag', 'tr')).toBe('iş');
+    expect(translateConceptLabel('signed', 'tag', 'tr')).toBe('imzalı');
+
+    const steps = planCatalogTranslation(sidebar, 'tr');
+    const summary = steps.map((s) => `${s.kind}:${s.action}:${s.source.displayPath}->${s.targetName}`);
+    expect(summary).toEqual([
+      'folder:rename:Receipts->Fişler',
+      'folder:rename:Work->İş',
+      'folder:rename:Receipts / Groceries->Market',
+      'category:rename:Contract->Sözleşme',
+      'category:rename:Education->Eğitim',
+      'category:rename:Invoice->Fatura',
+      'category:rename:Medical->Sağlık',
+      'tag:rename:Paid->Ödendi',
+      'tag:rename:receipt->fiş',
+      'tag:rename:work->iş',
+    ]);
+    expect(steps.find((s) => s.source.id === 'c_inv')?.source.color).toBe('#3B6CB7');
+    expect(steps.find((s) => s.source.id === 'f_groc')?.source.parentId).toBe('f_rcpts');
+  });
+
+  it('merges into existing target items and deduplicates collapsing synonyms deepest-first', () => {
+    const sidebar = makeSidebar({
+      folders: [
+        { id: 'f_fisler', name: 'Fişler', parentId: null, documentCount: 10 },
+        { id: 'f_market', name: 'Market', parentId: 'f_fisler', documentCount: 5 },
+        { id: 'f_rcpts', name: 'Receipts', parentId: null, documentCount: 3 },
+        { id: 'f_groc', name: 'Groceries', parentId: 'f_rcpts', documentCount: 2 },
+      ],
+      categories: [
+        { id: 'c_fis', name: 'Fiş', color: '#C67D24', documentCount: 7 },
+        { id: 'c_rcpt', name: 'Receipt', color: '#C67D24', documentCount: 4 },
+        { id: 'c_home', name: 'Home', color: null, documentCount: 6 },
+        { id: 'c_house', name: 'House', color: null, documentCount: 1 },
+      ],
+      tags: [
+        { id: 't_makbuz', name: 'Makbuz', documentCount: 2 },
+      ],
+    });
+
+    const steps = planCatalogTranslation(sidebar, 'tr');
+    // Makbuz is already Turkish so it stays put; Receipts/Groceries collide with Fişler/Market -> both merge.
+    expect(steps.some((s) => s.source.id === 't_makbuz')).toBe(false);
+    expect(steps.find((s) => s.source.id === 'c_rcpt')).toMatchObject({
+      action: 'merge',
+      targetId: 'c_fis',
+      targetName: 'Fiş',
+    });
+    // Home (6 docs) vs House (1 doc) both translate to Ev -> rename Home, merge House into Home.
+    expect(steps.find((s) => s.source.id === 'c_home')).toMatchObject({
+      action: 'rename',
+      targetName: 'Ev',
+    });
+    expect(steps.find((s) => s.source.id === 'c_house')).toMatchObject({
+      action: 'merge',
+      targetId: 'c_home',
+      targetName: 'Ev',
+    });
+
+    const ordered = orderTranslationStepsForExecution(steps);
+    const folderIds = ordered.filter((s) => s.kind === 'folder').map((s) => s.source.id);
+    // Child folder (Groceries) merges before parent folder (Receipts).
+    expect(folderIds).toEqual(['f_groc', 'f_rcpts']);
+    const catOps = ordered.filter((s) => s.kind === 'category').map((s) => `${s.source.id}:${s.action}`);
+    // Merges precede renames.
+    expect(catOps.indexOf('c_house:merge')).toBeLessThan(catOps.indexOf('c_home:rename'));
+  });
+
+  it('returns empty plan for unsupported target languages or already-unified catalogs', () => {
+    const trSidebar = makeSidebar({
+      folders: [{ id: 'f_ev', name: 'Ev', parentId: null, documentCount: 3 }],
+      categories: [{ id: 'c_fat', name: 'Fatura', color: null, documentCount: 5 }],
+      tags: [{ id: 't_odendi', name: 'Ödendi', documentCount: 1 }],
+    });
+    expect(planCatalogTranslation(trSidebar, 'tr')).toEqual([]);
+    expect(planCatalogTranslation(trSidebar, 'ja')).toEqual([]);
   });
 });

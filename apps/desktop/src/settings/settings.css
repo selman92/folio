@@ -143,6 +143,39 @@ p.set-error { font-size: 0.7813rem; }
 .set-cleanup-done { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .set-cleanup-done-text { color: var(--ink); font-weight: 500; }
 
+/* 1-click catalog translation. */
+.set-translate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-rail);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.set-translate-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.set-translate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.set-translate-row {
+  padding: 7px 10px;
+  background: var(--bg-well);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.set-translate-row .checkbox { width: 100%; align-items: center; }
+.set-translate-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 /* In-app confirmation modal. */
 .set-confirm { width: min(430px, 100%); }
 .set-confirm-row { display: flex; align-items: flex-start; gap: 10px; }

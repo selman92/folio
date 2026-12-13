@@ -9,7 +9,13 @@ import { Button, Checkbox, Chip, Icon, OptionMenu, type MenuOption } from '../ui
 import { AgentIcon } from './AgentIcon';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
-import { findTaxonomyDuplicates, type TaxonomyDuplicateGroup } from './taxonomyDuplicates';
+import {
+  findTaxonomyDuplicates,
+  orderTranslationStepsForExecution,
+  planCatalogTranslation,
+  type CatalogTranslationStep,
+  type TaxonomyDuplicateGroup,
+} from './taxonomyDuplicates';
 
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'No automatic suggestions.' },
@@ -52,6 +58,10 @@ export const ORGANIZATION_LANGUAGES: { code: string; label: string }[] =
 export function titleLanguageLabel(code: string): string {
   const norm = code === 'auto' ? '' : code;
   return TITLE_LANGUAGES.find((l) => l.code === norm)?.label ?? code;
+}
+
+function shortLanguageLabel(code: string): string {
+  return titleLanguageLabel(code).replace(/\s*\([^)]*\)$/, '');
 }
 
 /** What the user sees as the receiving agent: a preset's name or the custom command's program. */
@@ -123,6 +133,7 @@ export function AiSection() {
           <span className="set-hint">Used for all suggested folders, categories, tags, and roles.</span>
         </label>
         <SaveNote note={note} at="taxonomyLanguage" />
+        <TranslateCatalog taxonomyLanguage={ai.taxonomyLanguage || 'en'} />
 
         <fieldset className="set-field">
           <legend>Taxonomy strictness</legend>
@@ -195,6 +206,188 @@ const KIND_LABEL: Record<TaxonomyDuplicateGroup['kind'], string> = {
   tag: 'Tag',
   folder: 'Folder',
 };
+
+type ExecutedTranslationOp =
+  | { op: 'merge'; undoId: string }
+  | {
+      op: 'rename';
+      kind: CatalogTranslationStep['kind'];
+      id: string;
+      previousName: string;
+      parentId: string | null;
+      color: string | null;
+    };
+
+function TranslateCatalog({ taxonomyLanguage }: { taxonomyLanguage: string }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const showToast = useApp((s) => s.showToast);
+  const sidebar = useSidebar().data;
+  const steps = useMemo(
+    () => (sidebar ? planCatalogTranslation(sidebar, taxonomyLanguage) : []),
+    [sidebar, taxonomyLanguage],
+  );
+  const [unchecked, setUnchecked] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastRun, setLastRun] = useState<{
+    ops: ExecutedTranslationOp[];
+    count: number;
+    langLabel: string;
+    partial: boolean;
+  } | null>(null);
+
+  if (steps.length === 0 && !lastRun && !error) return null;
+
+  const langLabel = shortLanguageLabel(taxonomyLanguage);
+  const stepKey = (id: string) => `${taxonomyLanguage}:${id}`;
+  const checkedSteps = steps.filter((s) => !unchecked[stepKey(s.id)]);
+  const selectedCount = checkedSteps.length;
+
+  const renameEntity = async (
+    kind: CatalogTranslationStep['kind'],
+    id: string,
+    name: string,
+    parentId: string | null,
+    color: string | null,
+  ) => {
+    if (kind === 'folder') {
+      await client.saveFolder({ id, name, parentId: parentId ?? undefined });
+    } else if (kind === 'category') {
+      await client.saveCategory({ id, name, color: color ?? undefined });
+    } else {
+      await client.saveTag({ id, name });
+    }
+  };
+
+  const runTranslate = async () => {
+    if (checkedSteps.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const ops: ExecutedTranslationOp[] = [];
+    let count = 0;
+    const ordered = orderTranslationStepsForExecution(checkedSteps);
+    try {
+      for (const step of ordered) {
+        if (step.action === 'merge') {
+          const receipt = await client.deleteEntity({
+            kind: step.kind,
+            id: step.source.id,
+            replaceWith: step.targetId!,
+            dryRun: false,
+            mutationId: mutationId(),
+          });
+          if (receipt.undoId) ops.push({ op: 'merge', undoId: receipt.undoId });
+        } else {
+          await renameEntity(step.kind, step.source.id, step.targetName, step.source.parentId, step.source.color);
+          ops.push({
+            op: 'rename',
+            kind: step.kind,
+            id: step.source.id,
+            previousName: step.source.name,
+            parentId: step.source.parentId,
+            color: step.source.color,
+          });
+        }
+        count++;
+      }
+      setLastRun({ ops, count, langLabel, partial: false });
+      await qc.invalidateQueries();
+      showToast(`Translated ${count} catalog ${count === 1 ? 'item' : 'items'} to ${langLabel}`);
+    } catch (e) {
+      if (ops.length > 0) {
+        setLastRun({ ops, count, langLabel, partial: true });
+      }
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoTranslate = async () => {
+    if (!lastRun || lastRun.ops.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const remaining = [...lastRun.ops];
+    try {
+      while (remaining.length > 0) {
+        const op = remaining[remaining.length - 1];
+        if (op.op === 'merge') {
+          await client.undo(op.undoId);
+        } else {
+          await renameEntity(op.kind, op.id, op.previousName, op.parentId, op.color);
+        }
+        remaining.pop();
+      }
+      setLastRun(null);
+      await qc.invalidateQueries();
+      showToast('Catalog translation undone');
+    } catch (e) {
+      setLastRun(remaining.length > 0 ? { ...lastRun, ops: remaining } : null);
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="set-translate" role="region" aria-label="Translate existing catalog">
+      <div className="set-translate-head">
+        <span className="set-strong">Translate existing folders, categories &amp; tags</span>
+      </div>
+
+      {error && (
+        <p className="set-error" role="alert">{error}</p>
+      )}
+
+      {lastRun && (
+        <div className="set-result set-cleanup-done" role="status">
+          <span className="set-cleanup-done-text">
+            {lastRun.partial
+              ? `Translated ${lastRun.count} ${lastRun.count === 1 ? 'item' : 'items'} before an error occurred.`
+              : `Translated ${lastRun.count} ${lastRun.count === 1 ? 'item' : 'items'} to ${lastRun.langLabel}.`}
+          </span>
+          <Button onClick={() => void undoTranslate()} disabled={busy}>
+            Undo
+          </Button>
+        </div>
+      )}
+
+      {steps.length > 0 && (
+        <>
+          <div className="set-translate-list">
+            {steps.map((step) => (
+              <div key={step.id} className="set-translate-row">
+                <Checkbox
+                  checked={!unchecked[stepKey(step.id)]}
+                  disabled={busy}
+                  onChange={(e) => setUnchecked((prev) => ({ ...prev, [stepKey(step.id)]: !e.target.checked }))}
+                >
+                  <span className="set-translate-meta">
+                    <span className="set-cleanup-kind">{KIND_LABEL[step.kind]}</span>
+                    <span className="set-cleanup-sources">{step.source.displayPath}</span>
+                    <span className="set-cleanup-target">
+                      {step.action === 'merge'
+                        ? `→ Merge into ${step.targetDisplay ?? step.targetName}`
+                        : `→ ${step.targetName}`}
+                    </span>
+                  </span>
+                </Checkbox>
+              </div>
+            ))}
+          </div>
+          <div className="set-row">
+            <Button variant="accent" disabled={selectedCount === 0 || busy} onClick={() => void runTranslate()}>
+              Translate {selectedCount} {selectedCount === 1 ? 'item' : 'items'} to {langLabel}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
   const client = useClient();

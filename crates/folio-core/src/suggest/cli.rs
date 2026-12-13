@@ -88,6 +88,18 @@ const CODEX_ARGS: &[&str] = &[
     "-",
 ];
 
+/// Antigravity CLI (`agy`), print mode: plain text output, read-only plan mode,
+/// slash commands/skills disabled, terminal sandbox enabled.
+const AGY_ARGS: &[&str] = &[
+    "--print",
+    "--output-format",
+    "text",
+    "--mode",
+    "plan",
+    "--disable-slash-commands",
+    "--sandbox",
+];
+
 /// Gemini CLI, non-interactive print mode (`-p ""` reads stdin), text output, read-only plan mode.
 const GEMINI_ARGS: &[&str] = &["-p", "", "--output-format", "text", "--approval-mode", "plan"];
 
@@ -134,6 +146,7 @@ pub(super) fn call(ai: &AiSettings) -> Option<Call> {
     let (name, argv, env): (&str, Vec<String>, &'static [&'static str]) = match ai.cli_preset {
         CliPreset::Claude => ("claude", preset("claude", CLAUDE_ARGS)?, &["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"]),
         CliPreset::Codex => ("codex", preset("codex", CODEX_ARGS)?, &["OPENAI_API_KEY", "CODEX_HOME"]),
+        CliPreset::Agy => ("agy", preset("agy", AGY_ARGS)?, &["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTIGRAVITY_API_KEY", "AGY_CONFIG_DIR", "XDG_CONFIG_HOME"]),
         CliPreset::Gemini => ("gemini", preset("gemini", GEMINI_ARGS)?, &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "GEMINI_CLI_HOME"]),
         CliPreset::Opencode => ("opencode", preset("opencode", OPENCODE_ARGS)?, &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG"]),
         CliPreset::Copilot => ("copilot", preset("copilot", COPILOT_ARGS)?, &["GITHUB_TOKEN", "GH_TOKEN", "COPILOT_GITHUB_TOKEN", "XDG_CONFIG_HOME"]),

@@ -908,6 +908,7 @@ contract! {
         #[default]
         Claude,
         Codex,
+        Agy,
         Gemini,
         Opencode,
         Copilot,

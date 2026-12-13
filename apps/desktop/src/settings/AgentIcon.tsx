@@ -43,6 +43,26 @@ function AgentMark({ preset, size }: { preset: CliPreset; size: number }) {
     );
   }
 
+  if (preset === 'agy') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <path
+          d="M5.2 18.8L11.2 4.6a.9.9 0 0 1 1.6 0l6 14.2"
+          stroke="currentColor"
+          strokeWidth="1.95"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M4.2 15.2c4.4-2.8 11.2-2.8 15.6 0"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
   if (preset === 'gemini') {
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="none">

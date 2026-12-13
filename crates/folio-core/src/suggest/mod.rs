@@ -120,6 +120,7 @@ fn preset_label(ai: &AiSettings) -> String {
     match ai.cli_preset {
         CliPreset::Claude => "Claude Code".into(),
         CliPreset::Codex => "Codex".into(),
+        CliPreset::Agy => "Antigravity (agy)".into(),
         CliPreset::Gemini => "Gemini CLI".into(),
         CliPreset::Opencode => "OpenCode".into(),
         CliPreset::Copilot => "GitHub Copilot".into(),
@@ -348,6 +349,7 @@ pub fn detect_cli_agents() -> Result<Vec<CliAgentInfo>, FolioError> {
     let probes = [
         (CliPreset::Claude, "claude"),
         (CliPreset::Codex, "codex"),
+        (CliPreset::Agy, "agy"),
         (CliPreset::Gemini, "gemini"),
         (CliPreset::Opencode, "opencode"),
         (CliPreset::Copilot, "copilot"),

@@ -109,9 +109,10 @@ describe('AI opt-in', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
     await screen.findByText(/Found at C:\\Tools\\gemini\.cmd/);
 
-    for (const preset of ['claude', 'codex', 'gemini', 'opencode', 'copilot', 'custom']) {
+    for (const preset of ['claude', 'codex', 'agy', 'gemini', 'opencode', 'copilot', 'custom']) {
       expect(document.querySelector(`.set-agent-icon[data-agent="${preset}"] svg`)).toBeTruthy();
     }
+    expect(screen.getByRole('radio', { name: /^Antigravity \(agy\).*1\.5\.30/ })).toBeTruthy();
     expect(screen.getByRole('radio', { name: /^OpenCode/ })).toBeTruthy();
     expect(screen.getByRole('radio', { name: /^GitHub Copilot/ })).toBeTruthy();
 

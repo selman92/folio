@@ -13,12 +13,13 @@ import { findTaxonomyDuplicates, type TaxonomyDuplicateGroup } from './taxonomyD
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'Folio makes no filing suggestions.' },
   { id: 'rules', label: 'Rules only (on this device)', hint: 'Basic keyword & date rules (not an AI model). Cannot understand document meaning or write descriptive titles. Nothing leaves this computer.' },
-  { id: 'cli', label: 'Installed CLI agent', hint: 'Real AI (Claude Code, Codex, Gemini CLI, OpenCode, GitHub Copilot, or a custom command) that reads and understands each document. Usually sends extracted text to the cloud.' },
+  { id: 'cli', label: 'Installed CLI agent', hint: 'Real AI (Claude Code, Codex, Antigravity, Gemini CLI, OpenCode, GitHub Copilot, or a custom command) that reads and understands each document. Usually sends extracted text to the cloud.' },
 ];
 
 const PRESETS: { id: CliPreset; label: string }[] = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
+  { id: 'agy', label: 'Antigravity (agy)' },
   { id: 'gemini', label: 'Gemini CLI' },
   { id: 'opencode', label: 'OpenCode' },
   { id: 'copilot', label: 'GitHub Copilot' },

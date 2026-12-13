@@ -389,7 +389,7 @@ fn detect_reports_both_presets() {
     let found = suggest::detect_cli_agents().unwrap();
     assert_eq!(
         found.iter().map(|a| a.preset.clone()).collect::<Vec<_>>(),
-        [CliPreset::Claude, CliPreset::Codex, CliPreset::Gemini, CliPreset::Opencode, CliPreset::Copilot]
+        [CliPreset::Claude, CliPreset::Codex, CliPreset::Agy, CliPreset::Gemini, CliPreset::Opencode, CliPreset::Copilot]
     );
     for a in &found {
         assert_eq!(a.found, a.path.is_some());

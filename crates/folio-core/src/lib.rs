@@ -31,3 +31,5 @@ pub mod suggest;
 pub mod watch;
 /// Gmail intake: new mail's attachments into the Inbox.
 pub mod mail;
+/// Telegram bot intake: documents and receipt photos sent to a paired bot into the Inbox.
+pub mod telegram;

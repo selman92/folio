@@ -28,7 +28,7 @@ import type {
   Tag,
   WatchFolderStatus,
 } from './generated';
-import type { MailSource, MailStatus } from './generated';
+import type { MailSource, MailStatus, TelegramSource, TelegramStatus } from './generated';
 
 /**
  * In-memory library seeded from the mockup (Design studies/Folio-Refined.html). Implements
@@ -982,6 +982,20 @@ export function createMockClient(): DocumentClient {
       });
     },
 
+    async listPendingReceiptRenders() {
+      return [];
+    },
+
+    async finalizeReceiptRender(req) {
+      const m = docs.get(req.documentId);
+      if (!m) return;
+      m.rec.hasSourceScan = true;
+      m.rec.originalFilename = `${m.rec.title}.png`;
+      m.rec.mediaType = 'image/png';
+      m.rec.format = 'PNG';
+      docsChanged([req.documentId]);
+    },
+
     // No phone ever connects to the mock: a fake link and a placeholder code.
     async startPhoneCapture() {
       return { url: 'https://192.168.1.23:49213/c/3f9a6c0e8b7d4e21a5c9f0b1d2e3a4b5/', qrSvg: MOCK_QR };
@@ -1273,6 +1287,12 @@ export function createMockClient(): DocumentClient {
       docsChanged([id]);
       return id;
     }),
+    // Telegram intake
+    ...mockTelegram((name, media) => {
+      const id = newDoc(name, 1, null, media);
+      docsChanged([id]);
+      return id;
+    }),
   };
 }
 
@@ -1332,6 +1352,117 @@ function mockMail(addPdf: (name: string) => string): MailOps {
       return now();
     },
     async getMailSource(documentId) {
+      return clone(sources.get(documentId) ?? null);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Telegram intake: pretend bot connection + pairing + Inbox import.
+// ---------------------------------------------------------------------------
+
+type TelegramOps = Pick<
+  DocumentClient,
+  'getTelegramStatus' | 'connectTelegram' | 'disconnectTelegram' | 'setTelegramOptions' | 'checkTelegramNow' | 'getTelegramSource'
+>;
+
+function mockTelegram(addDoc: (name: string, media: string) => string): TelegramOps {
+  let status: TelegramStatus = {
+    state: 'off',
+    botUsername: null,
+    pairCode: null,
+    pairedUser: null,
+    lastCheckAt: null,
+    lastError: null,
+    imported: 0,
+    receipts: 0,
+    duplicates: 0,
+    failed: 0,
+    options: { receiptMode: 'auto', replyConfirmations: true, translateReceiptsTo: '' },
+  };
+  const sources = new Map<string, TelegramSource>();
+  const now = () => clone(status);
+  return {
+    async getTelegramStatus() {
+      return now();
+    },
+    async connectTelegram(req) {
+      const token = req.botToken.trim();
+      if (!/^\d{6,15}:[A-Za-z0-9_-]{20,128}$/.test(token)) {
+        throw fail('invalid', 'that does not look like a Telegram bot token from @BotFather (123456789:ABC…)');
+      }
+      status = {
+        ...status,
+        state: 'pairing',
+        botUsername: 'my_folio_bot',
+        pairCode: 'F7K2-9P4M',
+        pairedUser: null,
+        lastCheckAt: Date.now(),
+        lastError: null,
+      };
+      return now();
+    },
+    async disconnectTelegram() {
+      status = {
+        ...status,
+        state: 'off',
+        botUsername: null,
+        pairCode: null,
+        pairedUser: null,
+        lastCheckAt: null,
+        lastError: null,
+      };
+      return now();
+    },
+    async setTelegramOptions(options) {
+      const lang = options.translateReceiptsTo.trim().toLowerCase();
+      if (lang && !/^[a-z]{2,8}$/.test(lang)) {
+        throw fail('invalid', `"${lang}" is not a language code`);
+      }
+      status = {
+        ...status,
+        options: {
+          receiptMode: options.receiptMode,
+          replyConfirmations: options.replyConfirmations,
+          translateReceiptsTo: lang,
+        },
+      };
+      return now();
+    },
+    async checkTelegramNow() {
+      if (status.state === 'pairing') {
+        status = {
+          ...status,
+          state: 'connected',
+          pairCode: null,
+          pairedUser: '@selman',
+          lastCheckAt: Date.now(),
+          lastError: null,
+        };
+        return now();
+      }
+      if (status.state !== 'connected') return now();
+      const n = status.imported;
+      const isReceipt = n % 2 === 0;
+      const id = addDoc(
+        isReceipt ? `2026-12-13 Migros Receipt ${n + 1}.jpg` : `Telegram_Document_${n + 1}.pdf`,
+        isReceipt ? 'image/jpeg' : 'application/pdf',
+      );
+      sources.set(id, {
+        sender: '@selman',
+        caption: isReceipt ? 'Weekly groceries' : '',
+        receivedAt: Date.now(),
+        isReceipt,
+      });
+      status = {
+        ...status,
+        imported: n + 1,
+        receipts: status.receipts + (isReceipt ? 1 : 0),
+        lastCheckAt: Date.now(),
+      };
+      return now();
+    },
+    async getTelegramSource(documentId) {
       return clone(sources.get(documentId) ?? null);
     },
   };

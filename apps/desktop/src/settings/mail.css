@@ -6,5 +6,12 @@
 .mail-steps b { font-weight: 550; color: var(--ink); }
 .mail-senders { height: auto; padding: 8px 10px; resize: vertical; }
 
-/* Inspector: where a mailed document came from. Untrusted text, so it wraps rather than overflows. */
+/* Inspector: where a mailed or Telegram-imported document came from. Untrusted text, so it wraps rather than overflows. */
 .mail-source { margin: 0; font-size: 0.7188rem; color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* Settings, Telegram: pairing code row and caption tips. */
+.tg-pair-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tg-code { font-size: 0.875rem; font-weight: 600; padding: 5px 10px; border-radius: var(--r-sm); background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); user-select: all; }
+.tg-link { font-size: 0.7813rem; color: var(--accent); text-decoration: none; }
+.tg-link:hover { text-decoration: underline; }
+.tg-tips { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 0.75rem; color: var(--ink-2); }

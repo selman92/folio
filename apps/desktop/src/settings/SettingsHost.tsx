@@ -5,6 +5,7 @@ import { AiSection } from './AiSection';
 import { BackupSection } from './BackupSection';
 import { GeneralSection, ImportSection } from './sections';
 import { MailSection } from './MailSection';
+import { TelegramSection } from './TelegramSection';
 import './settings.css';
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
@@ -13,6 +14,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: 'ai', label: 'AI suggestions', icon: 'spark' },
   { id: 'backup', label: 'Backup and export', icon: 'shield' },
   { id: 'mail', label: 'Mail', icon: 'inbox' },
+  { id: 'telegram', label: 'Telegram', icon: 'send' },
 ];
 
 const tabId = (id: SettingsSection) => `set-tab-${id}`;
@@ -73,6 +75,7 @@ export function SettingsHost() {
           {section === 'ai' && <AiSection />}
           {section === 'backup' && <BackupSection />}
           {section === 'mail' && <MailSection />}
+          {section === 'telegram' && <TelegramSection />}
         </div>
       </div>
     </Dialog>

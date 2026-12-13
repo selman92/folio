@@ -6,7 +6,10 @@
 mod receipt;
 pub(crate) mod worker;
 
-pub use receipt::{import_receipt, parse_receipt};
+pub use receipt::{
+    finalize_receipt_render, import_receipt, import_receipt_to_inbox, list_pending_receipt_renders, looks_like_receipt,
+    parse_receipt, parse_receipt_auto,
+};
 
 use std::fs::{self, File};
 use std::io::{Read, Write};

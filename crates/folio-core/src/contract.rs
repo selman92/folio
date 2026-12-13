@@ -696,6 +696,20 @@ contract! {
         pub idempotency_key: String,
     }
 
+    /// A parsed receipt imported headlessly (e.g. from Telegram) waiting for the desktop UI to
+    /// render its archival PNG receipt image.
+    pub struct PendingReceiptRender {
+        pub document_id: String,
+        pub receipt: ParsedReceipt,
+    }
+
+    /// Promotes a UI-rendered archival receipt PNG as the visible revision of a pending receipt
+    /// while preserving the original photo(s) as its hidden predecessor.
+    pub struct FinalizeReceiptRenderRequest {
+        pub document_id: String,
+        pub rendered_png_base64: String,
+    }
+
     /// The opt-in watch folder: stable new files are imported once, originals stay in place.
     pub struct WatchFolderStatus {
         pub path: String,
@@ -966,6 +980,7 @@ contract! {
         DocumentStage(DocumentStageEvent),
         LibraryStatus(LibraryStatus),
         ReceiptProgress(ReceiptProgress),
+        ReceiptNeedsRender(PendingReceiptRender),
     }
 
     pub struct JobProgress {
@@ -1070,6 +1085,90 @@ impl std::fmt::Debug for ConnectMailRequest {
             .field("client_id", &self.client_id)
             .field("client_secret", &"<redacted>")
             .field("backfill_days", &self.backfill_days)
+            .finish()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Telegram intake
+// ---------------------------------------------------------------------------
+
+contract! {
+    /// The Telegram bot intake: off until paired via `connectTelegram` + `/start <code>`.
+    /// While connected, documents and receipt photos sent to the bot are imported into the Inbox.
+    pub struct TelegramStatus {
+        pub state: TelegramState,
+        /// Bot handle without `@`, e.g. `my_folio_bot`.
+        pub bot_username: Option<String>,
+        /// One-time `/start <code>` pairing code shown while `state` is `pairing`.
+        pub pair_code: Option<String>,
+        /// Paired user display handle (e.g. `@selman`).
+        pub paired_user: Option<String>,
+        pub last_check_at: Option<i64>,
+        /// Why the last poll failed or why reconnecting is needed; never bot token material.
+        pub last_error: Option<String>,
+        /// All-time counts: `imported` includes `receipts`.
+        pub imported: u32,
+        pub receipts: u32,
+        pub duplicates: u32,
+        pub failed: u32,
+        pub options: TelegramOptions,
+    }
+
+    pub enum TelegramState {
+        Off,
+        Pairing,
+        Connected,
+        NeedsReconnect,
+    }
+
+    #[derive(Default)]
+    pub enum TelegramReceiptMode {
+        #[default]
+        Auto,
+        Always,
+        Command,
+    }
+
+    /// How incoming Telegram files are handled; none of it turns polling on or changes the bot.
+    #[serde(default)]
+    pub struct TelegramOptions {
+        pub receipt_mode: TelegramReceiptMode,
+        pub reply_confirmations: bool,
+        pub translate_receipts_to: String,
+    }
+
+    /// Provenance for a document that arrived via Telegram. Sender and caption are untrusted text.
+    pub struct TelegramSource {
+        pub sender: String,
+        pub caption: String,
+        pub received_at: Option<i64>,
+        pub is_receipt: bool,
+    }
+}
+
+impl Default for TelegramOptions {
+    fn default() -> Self {
+        Self {
+            receipt_mode: TelegramReceiptMode::Auto,
+            reply_confirmations: true,
+            translate_receipts_to: String::new(),
+        }
+    }
+}
+
+/// `connectTelegram`: verifies a `@BotFather` bot token and generates a one-time pairing code.
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ConnectTelegramRequest {
+    pub bot_token: String,
+}
+
+impl std::fmt::Debug for ConnectTelegramRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectTelegramRequest")
+            .field("bot_token", &"<redacted>")
             .finish()
     }
 }

@@ -158,6 +158,16 @@ fn export_hostile_titles_manifest_and_conflicts() {
         Ok(())
     })
     .unwrap();
+    // Notes on the lease: a formula-shaped one (the newer) and one with line breaks.
+    let note = |body: &str, created_at: i64| {
+        let req = AddNoteRequest { document_id: lease.clone(), body: body.into(), mutation_id: new_id("m") };
+        let id = catalog::add_note(&lib, req).unwrap().note.id;
+        lib.write(|tx| Ok(tx.execute("UPDATE document_note SET created_at = ?2 WHERE id = ?1", (&id, created_at))?)).unwrap();
+    };
+    note("Keys returned\r\n\r\nto the \"agent\"", 951_782_400_000); // 2000-02-29
+    note("=HYPERLINK(\"http://x\") is what the landlord owes", 1_797_115_815_000); // 2026-12-12
+    let lease_notes = catalog::list_notes(&lib, &lease).unwrap();
+    assert_eq!(lease_notes.len(), 2);
 
     // Hostile titles.
     let long = "x".repeat(300);
@@ -237,6 +247,16 @@ fn export_hostile_titles_manifest_and_conflicts() {
     assert_eq!(l["date"]["value"], "2026-03-01");
     assert_eq!(l["corrections"][0]["replacement"], "deposit");
     assert_eq!(l["corrections"][0]["page"], 2);
+    // Notes as written (line breaks and all), newest first; none on the other documents.
+    let want: Vec<serde_json::Value> = lease_notes
+        .iter()
+        .map(|n| serde_json::json!({ "id": n.id, "body": n.body, "createdAt": n.created_at, "updatedAt": n.updated_at }))
+        .collect();
+    assert_eq!(l["notes"], serde_json::Value::Array(want));
+    assert_eq!(l["notes"][0]["body"], "=HYPERLINK(\"http://x\") is what the landlord owes");
+    assert_eq!(l["notes"][1]["body"], "Keys returned\r\n\r\nto the \"agent\"");
+    assert_eq!(l["notes"][1]["createdAt"], 951_782_400_000i64);
+    assert!(docs.iter().filter(|d| d["id"] != lease.as_str()).all(|d| d["notes"] == serde_json::json!([])));
 
     // CSV: one header plus a row per document, same facts.
     let rows = parse_csv(std::str::from_utf8(&files["folio-export.csv"]).unwrap());
@@ -250,6 +270,18 @@ fn export_hostile_titles_manifest_and_conflicts() {
     assert_eq!(row[col("category")], "Contract");
     assert_eq!(row[col("date")], "2026-03-01");
     assert_eq!(row[col("corrections")], "p2: deposlt -> deposit");
+    // Notes: the last column, dated, one line each; the date in front keeps a note that
+    // starts with `=` from ever opening the cell as a formula.
+    assert_eq!(header.last().map(String::as_str), Some("notes"));
+    assert_eq!(
+        row[col("notes")],
+        "2026-12-12: =HYPERLINK(\"http://x\") is what the landlord owes; 2000-02-29: Keys returned to the \"agent\""
+    );
+    for r in &rows[1..] {
+        assert_eq!(r.len(), header.len(), "{r:?}");
+        assert!(!r[col("notes")].starts_with(['=', '+', '-', '@', '\t', '\r']), "{}", r[col("notes")]);
+        assert!(r[col("notes")].is_empty() || r[col("file")] == "Home/Apartment/Apartment lease.pdf");
+    }
     let formula = rows.iter().find(|r| r[col("title")].contains("HYPERLINK")).unwrap();
     assert!(formula[col("title")].starts_with("'="), "formula neutralised: {}", formula[col("title")]);
 

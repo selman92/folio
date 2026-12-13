@@ -1,6 +1,6 @@
 //! Catalog (track D): document metadata edits with expected versions, bulk edits, trash
 //! and restore, the change log and undo, folders, categories, tags, people, saved views,
-//! the sidebar summary and suggestion review. Every edit records `change` rows under one
+//! the sidebar summary, suggestion review and document notes. Every edit records `change` rows under one
 //! `group_id` (the undo ID), refreshes `search::index_metadata` in the same transaction and
 //! emits `DocumentsChanged` / `CatalogChanged` after commit.
 //!
@@ -16,10 +16,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::contract::{
-    BulkUpdateRequest, Category, CategoryInput, ChangeReceipt, DatePrecision, DeleteEntityRequest, DocDate,
-    DocumentChange, DocumentIdsRequest, DocumentRecord, FieldKey, Filters, Folder, FolderInput, Person,
-    PersonInput, ReviewState, ReviewSuggestionRequest, SavedView, SavedViewInput, SidebarSummary, SuggestedField,
-    Suggestion, Tag, TagInput, UndoReport, UpdateDocumentRequest, UpdateOutcome,
+    AddNoteRequest, BulkUpdateRequest, Category, CategoryInput, ChangeReceipt, DatePrecision, DeleteEntityRequest,
+    DeleteNoteRequest, DocDate, DocumentChange, DocumentIdsRequest, DocumentNote, DocumentRecord, FieldKey, Filters,
+    Folder, FolderInput, NoteOutcome, Person, PersonInput, ReviewState, ReviewSuggestionRequest, SavedView,
+    SavedViewInput, SidebarSummary, SuggestedField, Suggestion, Tag, TagInput, UndoReport, UpdateDocumentRequest,
+    UpdateNoteRequest, UpdateOutcome,
 };
 use crate::db::{Library, enum_to_sql, load_documents, name_key, new_id, now_ms};
 use crate::error::FolioError;
@@ -674,6 +675,100 @@ pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<
 }
 
 // ---------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------
+
+const MAX_NOTE_BYTES: usize = 16_384;
+
+/// Trimmed at both ends; line breaks and spacing inside the note are kept.
+fn validate_note_body(body: &str) -> Result<String, FolioError> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(FolioError::Invalid("note cannot be empty".into()));
+    }
+    if body.len() > MAX_NOTE_BYTES {
+        return Err(FolioError::Invalid("note is too long (maximum 16 KB)".into()));
+    }
+    Ok(body.to_owned())
+}
+
+/// A document's notes, newest first.
+pub fn list_notes(lib: &Library, document_id: &str) -> Result<Vec<DocumentNote>, FolioError> {
+    lib.read(|c| {
+        if !exists(c, lib.id(), "document", document_id)? {
+            return Err(FolioError::NotFound(format!("document {document_id}")));
+        }
+        let notes = c
+            .prepare_cached(
+                "SELECT id, document_id, body, created_at, updated_at FROM document_note
+                 WHERE document_id = ?1 AND library_id = ?2 ORDER BY created_at DESC, id DESC",
+            )?
+            .query_map((document_id, lib.id()), |r| {
+                Ok(DocumentNote { id: r.get(0)?, document_id: r.get(1)?, body: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)? })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(notes)
+    })
+}
+
+/// Notes are searchable and undoable but are not document fields: the document's `version`
+/// stays as it is, so a note never conflicts with a metadata edit.
+pub fn add_note(lib: &Library, req: AddNoteRequest) -> Result<NoteOutcome, FolioError> {
+    let body = validate_note_body(&req.body)?;
+    run(lib, request(&req.mutation_id, &req)?, |tx, log| {
+        if !exists(tx, &log.lib, "document", &req.document_id)? {
+            return Err(FolioError::NotFound(format!("document {}", req.document_id)));
+        }
+        let (id, now) = (new_id("n"), now_ms());
+        let f = fields([
+            ("documentId", json!(req.document_id)),
+            ("body", json!(body)),
+            ("createdAt", json!(now)),
+            ("updatedAt", json!(now)),
+        ]);
+        if !create_entity(tx, log, "documentNote", &id, &f)? {
+            return Err(FolioError::Invalid("cannot add this note".into()));
+        }
+        log.finish(tx)?;
+        let note = DocumentNote { id, document_id: req.document_id.clone(), body, created_at: now, updated_at: now };
+        Ok(NoteOutcome { note, undo_id: log.group.clone() })
+    })
+}
+
+/// Saving the text a note already has changes nothing, `updatedAt` included.
+pub fn update_note(lib: &Library, req: UpdateNoteRequest) -> Result<NoteOutcome, FolioError> {
+    let body = validate_note_body(&req.body)?;
+    run(lib, request(&req.mutation_id, &req)?, |tx, log| {
+        let (document_id, current, created_at, mut updated_at): (String, String, i64, i64) = tx
+            .query_row(
+                "SELECT document_id, body, created_at, updated_at FROM document_note WHERE id = ?1 AND library_id = ?2",
+                (&req.note_id, &log.lib),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+            .ok_or_else(|| FolioError::NotFound(format!("note {}", req.note_id)))?;
+        if current != body {
+            updated_at = now_ms();
+            let patch = fields([("body", json!(body)), ("updatedAt", json!(updated_at))]);
+            if !update_entity(tx, log, "documentNote", &req.note_id, &patch)? {
+                return Err(FolioError::Invalid("cannot save this note".into()));
+            }
+        }
+        log.finish(tx)?;
+        let note = DocumentNote { id: req.note_id.clone(), document_id, body, created_at, updated_at };
+        Ok(NoteOutcome { note, undo_id: log.group.clone() })
+    })
+}
+
+pub fn delete_note(lib: &Library, req: DeleteNoteRequest) -> Result<ChangeReceipt, FolioError> {
+    run(lib, request(&req.mutation_id, &req)?, |tx, log| {
+        remove_entity(tx, log, "documentNote", &req.note_id)?;
+        log.finish(tx)?;
+        Ok(log.receipt())
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
 
@@ -783,4 +878,137 @@ fn validate_date(d: &DocDate) -> Result<(), FolioError> {
         DatePrecision::Day => true,
     });
     if ok { Ok(()) } else { Err(FolioError::Invalid(format!("invalid date {} for its precision", d.value))) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::contract::{FolioEvent, Scope, SearchHit, SearchRequest, SortOrder};
+    use crate::search;
+
+    fn find(lib: &Library, text: &str) -> Vec<SearchHit> {
+        let req = SearchRequest {
+            request_id: "t".into(),
+            text: text.into(),
+            scope: Scope::Library,
+            filters: Filters::default(),
+            sort: SortOrder::Relevance,
+            cursor: None,
+            limit: 10,
+        };
+        search::search(lib, req).unwrap().hits
+    }
+
+    #[test]
+    fn notes_are_searchable_undoable_and_purged_with_their_document() {
+        let dir = std::env::temp_dir().join(new_id("folio-notes-test"));
+        let lib = Library::open(&dir).unwrap();
+        let l = lib.id().to_owned();
+        let doc = lib
+            .write(|c| {
+                let (blob, doc, rev) = (new_id("b"), new_id("d"), new_id("r"));
+                c.execute(
+                    "INSERT INTO blob (id, library_id, sha256, size, media_type, created_at)
+                     VALUES (?1, ?2, ?3, 10, 'application/pdf', 0)",
+                    (&blob, &l, blob[2..].repeat(2)),
+                )?;
+                c.execute(
+                    "INSERT INTO document (id, library_id, title, added_at, current_revision_id) VALUES (?1, ?2, 'Lease', 0, ?3)",
+                    (&doc, &l, &rev),
+                )?;
+                c.execute(
+                    "INSERT INTO revision (id, library_id, document_id, blob_id, original_filename, capture_source, created_at)
+                     VALUES (?1, ?2, ?3, ?4, 'lease.pdf', 'import', 0)",
+                    (&rev, &l, &doc, &blob),
+                )?;
+                c.execute("INSERT INTO page (revision_id, ordinal, text) VALUES (?1, 1, 'Rent is due monthly.')", [&rev])?;
+                search::index_metadata(c, std::slice::from_ref(&doc))?;
+                Ok(doc)
+            })
+            .unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        lib.set_event_sink(move |e| sink.lock().unwrap().push(e.clone()));
+        let add = |body: &str, mutation: &str| {
+            add_note(&lib, AddNoteRequest { document_id: doc.clone(), body: body.into(), mutation_id: mutation.into() })
+        };
+        let bodies = || list_notes(&lib, &doc).unwrap().into_iter().map(|n| n.body).collect::<Vec<_>>();
+
+        assert!(matches!(add(" \n ", "m0"), Err(FolioError::Invalid(_))));
+        assert!(matches!(add(&"x".repeat(MAX_NOTE_BYTES + 1), "m0"), Err(FolioError::Invalid(_))));
+        assert!(matches!(list_notes(&lib, "d_missing"), Err(FolioError::NotFound(_))));
+        assert!(events.lock().unwrap().is_empty());
+
+        // Adding: counted, searchable, an event for the document, and no version bump.
+        let version = get_document(&lib, &doc).unwrap().version;
+        let added = add("  Ask about the boiler\nbefore Mart ayı  ", "m1").unwrap();
+        assert_eq!(added.note.body, "Ask about the boiler\nbefore Mart ayı");
+        assert_eq!(add("  Ask about the boiler\nbefore Mart ayı  ", "m1").unwrap(), added, "a retry applies once");
+        let record = get_document(&lib, &doc).unwrap();
+        assert_eq!((record.note_count, record.version), (1, version));
+        let want = FolioEvent::DocumentsChanged { seq: 1, document_ids: vec![doc.clone()] };
+        assert_eq!(*events.lock().unwrap(), [want]);
+
+        let hits = find(&lib, "boiler");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].matched_note && hits[0].page.is_none());
+        assert_eq!(hits[0].excerpt, "Ask about the boiler before Mart ayı");
+        assert_eq!(hits[0].match_offsets, [(14, 20)]);
+        assert!(find(&lib, "ayi")[0].matched_note, "Turkish ı folds in notes too");
+        assert!(!find(&lib, "rent")[0].matched_note);
+
+        // Editing, and undoing the edit: text and timestamp come back.
+        let edit = |body: &str, mutation: &str| {
+            update_note(&lib, UpdateNoteRequest { note_id: added.note.id.clone(), body: body.into(), mutation_id: mutation.into() })
+        };
+        assert_eq!(edit("Ask about the boiler\nbefore Mart ayı", "m2").unwrap().note, added.note, "same text: no change");
+        let edited = edit("Radiator fixed", "m3").unwrap();
+        assert!(find(&lib, "boiler").is_empty() && find(&lib, "radiator")[0].matched_note);
+        assert!(undo(&lib, &edited.undo_id).unwrap().skipped.is_empty());
+        assert_eq!(list_notes(&lib, &doc).unwrap(), std::slice::from_ref(&added.note));
+
+        // Deleting, and undoing the delete: the same note, findable again.
+        let deleted = delete_note(&lib, DeleteNoteRequest { note_id: added.note.id.clone(), mutation_id: "m4".into() }).unwrap();
+        assert_eq!(deleted.document_ids, std::slice::from_ref(&doc));
+        assert!(find(&lib, "boiler").is_empty());
+        assert_eq!(get_document(&lib, &doc).unwrap().note_count, 0);
+        undo(&lib, deleted.undo_id.as_deref().unwrap()).unwrap();
+        assert_eq!(list_notes(&lib, &doc).unwrap(), std::slice::from_ref(&added.note));
+        assert_eq!(find(&lib, "boiler").len(), 1);
+
+        // Undoing the add removes it; redo brings it back.
+        let undone = undo(&lib, &added.undo_id).unwrap();
+        assert!(undone.skipped.is_empty() && bodies().is_empty());
+        let redo = undo(&lib, undone.receipt.undo_id.as_deref().unwrap()).unwrap();
+        assert_eq!(bodies(), ["Ask about the boiler\nbefore Mart ayı"]);
+        assert_eq!(get_document(&lib, &doc).unwrap().version, version, "notes never bump the version");
+
+        // Purge takes the notes and their history (an edit of a note deleted since does not name
+        // the document); a later undo reports the document as gone.
+        let gone = add("Deposit paid", "m7").unwrap().note.id;
+        update_note(&lib, UpdateNoteRequest { note_id: gone.clone(), body: "Deposit returned".into(), mutation_id: "m8".into() }).unwrap();
+        delete_note(&lib, DeleteNoteRequest { note_id: gone, mutation_id: "m9".into() }).unwrap();
+        let ids = |mutation: &str| DocumentIdsRequest { document_ids: vec![doc.clone()], mutation_id: mutation.into() };
+        trash_documents(&lib, ids("m5")).unwrap();
+        store::purge_documents(&lib, ids("m6")).unwrap();
+        let left: (u32, u32) = lib
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT count(*) FROM document_note),
+                            (SELECT count(*) FROM change WHERE entity_kind = 'documentNote')",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(left, (0, 0));
+        let report = undo(&lib, redo.receipt.undo_id.as_deref().unwrap()).unwrap();
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!((report.skipped[0].entity_id.as_str(), report.skipped[0].field.as_str()), (doc.as_str(), "*"));
+
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

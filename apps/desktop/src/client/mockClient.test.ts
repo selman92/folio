@@ -178,3 +178,150 @@ describe('mock client', () => {
     expect((await c.updateSettings({ ...on, ai: { ...on.ai, provider: 'rules' } })).ai.disclosureAcceptedAt).toBeNull();
   });
 });
+
+describe('mock client notes', () => {
+  const EFT = 'Paid via EFT ref #99412 on Dec 4';
+
+  it('lists seeded notes newest first and counts them on the record', async () => {
+    const c = createMockClient();
+    const notes = await c.listNotes('d_invoice');
+    expect(notes.map((n) => n.body)).toEqual([EFT, 'Accountant asked to keep original invoice for Q4 VAT return.']);
+    expect(notes[0].createdAt).toBeGreaterThan(notes[1].createdAt);
+    expect(notes.every((n) => n.documentId === 'd_invoice')).toBe(true);
+    expect((await c.getDocument('d_invoice')).noteCount).toBe(2);
+    expect((await c.getDocument('d_lease')).noteCount).toBe(1);
+    expect((await c.getDocument('d_flight')).noteCount).toBe(0);
+    expect(await c.listNotes('d_flight')).toEqual([]);
+    await expect(c.listNotes('d_missing')).rejects.toMatchObject({ class: 'notFound' });
+  });
+
+  it('adds a trimmed note, keeps its line breaks, and leaves the document version alone', async () => {
+    const c = createMockClient();
+    const events: FolioEvent[] = [];
+    c.subscribe((e) => events.push(e));
+    const before = await c.getDocument('d_flight');
+
+    const res = await c.addNote({ documentId: 'd_flight', body: '  \n Gate moved to B12\n\n  boarding 09:40 \t\n', mutationId: 'n1' });
+    expect(res.note).toMatchObject({ documentId: 'd_flight', body: 'Gate moved to B12\n\n  boarding 09:40' });
+    expect(res.note.updatedAt).toBe(res.note.createdAt);
+    expect(res.undoId).toEqual(expect.any(String));
+    expect(await c.listNotes('d_flight')).toEqual([res.note]);
+
+    const after = await c.getDocument('d_flight');
+    expect(after.noteCount).toBe(before.noteCount + 1);
+    expect(after.version).toBe(before.version);
+    await Promise.resolve();
+    expect(events).toContainEqual(expect.objectContaining({ type: 'documentsChanged', documentIds: ['d_flight'] }));
+
+    // The same mutation again answers with the first result and adds nothing.
+    expect(await c.addNote({ documentId: 'd_flight', body: 'Gate moved to B12', mutationId: 'n1' })).toEqual(res);
+    expect((await c.getDocument('d_flight')).noteCount).toBe(1);
+  });
+
+  it('refuses an empty, an oversized, or an orphan note', async () => {
+    const c = createMockClient();
+    const add = (body: string, documentId = 'd_flight') => c.addNote({ documentId, body, mutationId: crypto.randomUUID() });
+    await expect(add('')).rejects.toMatchObject({ class: 'invalid' });
+    await expect(add(' \n\t ')).rejects.toMatchObject({ class: 'invalid' });
+    await expect(add('x'.repeat(16_385))).rejects.toMatchObject({ class: 'invalid' });
+    // The limit is bytes of UTF-8, not characters: 8,193 two-byte letters are over it.
+    await expect(add('ü'.repeat(8_193))).rejects.toMatchObject({ class: 'invalid' });
+    await expect(add('fine', 'd_missing')).rejects.toMatchObject({ class: 'notFound' });
+    expect((await c.addNote({ documentId: 'd_flight', body: 'x'.repeat(16_384), mutationId: 'max' })).note.body).toHaveLength(16_384);
+    expect((await c.getDocument('d_flight')).noteCount).toBe(1);
+
+    const [note] = await c.listNotes('d_invoice');
+    await expect(c.updateNote({ noteId: note.id, body: '   ', mutationId: 'u1' })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.updateNote({ noteId: 'n_missing', body: 'x', mutationId: 'u2' })).rejects.toMatchObject({ class: 'notFound' });
+    await expect(c.deleteNote({ noteId: 'n_missing', mutationId: 'x1' })).rejects.toMatchObject({ class: 'notFound' });
+    expect((await c.listNotes('d_invoice'))[0]).toEqual(note);
+  });
+
+  it('edits a note in place and deletes it, without touching the document version', async () => {
+    const c = createMockClient();
+    const doc = await c.getDocument('d_invoice');
+    const [note, older] = await c.listNotes('d_invoice');
+
+    const same = await c.updateNote({ noteId: note.id, body: ` ${EFT} `, mutationId: 'u0' });
+    expect(same.note).toEqual(note);
+
+    const res = await c.updateNote({ noteId: note.id, body: ' Paid via EFT ref #99412 on Dec 5\n', mutationId: 'u1' });
+    expect(res.note).toMatchObject({ id: note.id, documentId: 'd_invoice', body: 'Paid via EFT ref #99412 on Dec 5', createdAt: note.createdAt });
+    expect(res.note.updatedAt).not.toBe(note.updatedAt);
+    // Still ordered by when it was written, not by when it was edited.
+    expect(await c.listNotes('d_invoice')).toEqual([res.note, older]);
+
+    const gone = await c.deleteNote({ noteId: note.id, mutationId: 'x1' });
+    expect(gone).toMatchObject({ documentIds: ['d_invoice'], affected: 1, undoId: expect.any(String) });
+    expect(await c.deleteNote({ noteId: note.id, mutationId: 'x1' })).toEqual(gone);
+    expect(await c.listNotes('d_invoice')).toEqual([older]);
+    const after = await c.getDocument('d_invoice');
+    expect(after.noteCount).toBe(doc.noteCount - 1);
+    expect(after.version).toBe(doc.version);
+  });
+
+  it('finds a document by its note and excerpts the note when no page matches', async () => {
+    const c = createMockClient();
+    const res = await c.search(searchReq('EFT 99412'));
+    expect(res.hits.map((h) => h.document.id)).toEqual(['d_invoice']);
+    const hit = res.hits[0];
+    expect(hit).toMatchObject({ matchedNote: true, page: null, excerpt: EFT, titleMatchOffsets: [] });
+    expect(hit.matchOffsets.map(([a, b]) => hit.excerpt.slice(a, b))).toEqual(['EFT', '99412']);
+
+    // A page match wins over the note, and other hits are never marked.
+    const paid = (await c.search(searchReq('paid'))).hits.find((h) => h.document.id === 'd_invoice')!;
+    expect(paid).toMatchObject({ matchedNote: false, page: 1 });
+    expect((await c.search(searchReq('zurich'))).hits.every((h) => !h.matchedNote)).toBe(true);
+    // A metadata-only hit with no matching note keeps the first page's opening.
+    const byTag = (await c.search(searchReq('renovation'))).hits[0];
+    expect(byTag).toMatchObject({ matchedNote: false, page: null, matchOffsets: [] });
+
+    // Search follows the notes as they change.
+    const added = await c.addNote({ documentId: 'd_flight', body: 'Upgraded to business, voucher KX7731', mutationId: 'n1' });
+    expect((await c.search(searchReq('kx7731'))).hits[0]).toMatchObject({ document: { id: 'd_flight', noteCount: 1 }, matchedNote: true });
+    await c.deleteNote({ noteId: added.note.id, mutationId: 'x1' });
+    expect((await c.search(searchReq('kx7731'))).hits).toHaveLength(0);
+  });
+
+  it('undoes adding, editing and deleting a note', async () => {
+    const c = createMockClient();
+    const seeded = await c.listNotes('d_invoice');
+    const version = (await c.getDocument('d_invoice')).version;
+    const state = async () => ({ notes: await c.listNotes('d_invoice'), doc: await c.getDocument('d_invoice') });
+
+    const added = await c.addNote({ documentId: 'd_invoice', body: 'Refund pending', mutationId: 'n1' });
+    expect((await state()).doc.noteCount).toBe(3);
+    expect((await c.undo(added.undoId)).receipt.documentIds).toEqual(['d_invoice']);
+    expect(await state()).toMatchObject({ notes: seeded, doc: { noteCount: 2, version } });
+    expect((await c.search(searchReq('refund'))).hits).toHaveLength(0);
+
+    const edited = await c.updateNote({ noteId: seeded[0].id, body: 'Paid in cash', mutationId: 'u1' });
+    expect((await c.search(searchReq('EFT 99412'))).hits).toHaveLength(0);
+    await c.undo(edited.undoId);
+    // The old text and the old `updatedAt` both come back.
+    expect(await state()).toMatchObject({ notes: seeded, doc: { noteCount: 2, version } });
+
+    const events: FolioEvent[] = [];
+    c.subscribe((e) => events.push(e));
+    const deleted = await c.deleteNote({ noteId: seeded[0].id, mutationId: 'x1' });
+    expect((await state()).doc.noteCount).toBe(1);
+    await c.undo(deleted.undoId!);
+    expect(await state()).toMatchObject({ notes: seeded, doc: { noteCount: 2, version } });
+    expect((await c.search(searchReq('EFT 99412'))).hits[0]).toMatchObject({ matchedNote: true });
+    await Promise.resolve();
+    expect(events.filter((e) => e.type === 'documentsChanged')).toHaveLength(2);
+    await expect(c.undo(deleted.undoId!)).rejects.toMatchObject({ class: 'notFound' });
+  });
+
+  it('undoing a metadata edit keeps a note written after it', async () => {
+    const c = createMockClient();
+    const doc = await c.getDocument('d_flight');
+    const res = await c.updateDocument({ documentId: 'd_flight', expectedVersion: doc.version, changes: [{ op: 'setTitle', title: 'LX 1805' }], mutationId: 'm1' });
+    if (res.status !== 'updated') throw new Error('expected update');
+    const added = await c.addNote({ documentId: 'd_flight', body: 'Seat changed to 14C', mutationId: 'n1' });
+
+    await c.undo(res.undoId);
+    expect(await c.getDocument('d_flight')).toMatchObject({ title: 'Flight to Zürich', noteCount: 1 });
+    expect(await c.listNotes('d_flight')).toEqual([added.note]);
+  });
+});

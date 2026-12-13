@@ -13,7 +13,8 @@ pub fn load_documents(conn: &Connection, ids: &[String]) -> Result<Vec<DocumentR
         "SELECT d.id, d.current_revision_id, d.title, r.original_filename, b.media_type, b.size,
                 coalesce(r.page_count, 0), d.doc_date, d.doc_date_precision, d.doc_date_source,
                 d.added_at, d.folder_id, d.category_id, d.starred, d.review_state, d.version,
-                d.trashed_at, b.missing_at IS NOT NULL, r.predecessor_id IS NOT NULL
+                d.trashed_at, b.missing_at IS NOT NULL, r.predecessor_id IS NOT NULL,
+                (SELECT count(*) FROM document_note n WHERE n.document_id = d.id)
          FROM document d
          JOIN revision r ON r.id = d.current_revision_id
          JOIN blob b ON b.id = r.blob_id
@@ -58,6 +59,7 @@ pub fn load_documents(conn: &Connection, ids: &[String]) -> Result<Vec<DocumentR
                         thumbnail_url: None, // ponytail: filled by the host once it serves page images (Wave 2)
                         trashed_at: r.get(16)?,
                         has_source_scan: r.get(18)?,
+                        note_count: r.get(19)?,
                     },
                     r.get::<_, Option<String>>(7)?,
                     r.get::<_, Option<String>>(8)?,

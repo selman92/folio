@@ -1,4 +1,5 @@
 import type {
+  AddNoteRequest,
   BackupReceipt,
   BackupRequest,
   BackupStatus,
@@ -8,7 +9,9 @@ import type {
   ChangeReceipt,
   CliAgentInfo,
   DeleteEntityRequest,
+  DeleteNoteRequest,
   DocumentIdsRequest,
+  DocumentNote,
   DocumentPage,
   DocumentRecord,
   EnableCliProviderRequest,
@@ -29,6 +32,7 @@ import type {
   JobFailure,
   LibraryStatus,
   ListDocumentsRequest,
+  NoteOutcome,
   PageView,
   ParseReceiptRequest,
   ParsedReceipt,
@@ -53,6 +57,7 @@ import type {
   UndoReport,
   UnlockRequest,
   UpdateDocumentRequest,
+  UpdateNoteRequest,
   UpdateOutcome,
   WatchFolderStatus,
 } from './generated';
@@ -98,6 +103,13 @@ export interface DocumentClient {
   reviewSuggestion(req: ReviewSuggestionRequest): Promise<UpdateOutcome>;
   /** Re-extracts a locked PDF. A wrong password rejects with `needsPassword`; nothing is kept. */
   unlockDocument(req: UnlockRequest): Promise<DocumentRecord>;
+
+  // Notes: searchable and undoable, but never bump the document's `version`.
+  /** Newest first. */
+  listNotes(documentId: string): Promise<DocumentNote[]>;
+  addNote(req: AddNoteRequest): Promise<NoteOutcome>;
+  updateNote(req: UpdateNoteRequest): Promise<NoteOutcome>;
+  deleteNote(req: DeleteNoteRequest): Promise<ChangeReceipt>;
 
   // Import and processing
   importBatch(req: ImportBatchRequest): Promise<ImportBatchReceipt>;

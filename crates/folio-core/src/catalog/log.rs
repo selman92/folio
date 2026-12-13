@@ -3,7 +3,8 @@
 //! Every change row describes one entity as field maps: `old_json` before, `new_json` after,
 //! NULL meaning "did not exist". Document rows hold only the fields that changed; links are
 //! fields too (`tag/<tagId>`, `person/<personId>/<role>`, value = linked). Catalog rows hold
-//! the changed fields, or the full snapshot when the entity was created or deleted.
+//! the changed fields, or the full snapshot when the entity was created or deleted. Document
+//! notes are logged the same way (`documentNote`) but count as document changes for events.
 //!
 //! Undo walks a group newest-first and reverts a field only while it still holds the value
 //! the action set; anything changed since is left alone and reported as skipped.
@@ -40,6 +41,8 @@ pub(super) struct Log {
     pub docs: BTreeSet<String>,
     /// Documents whose search labels changed through a renamed catalog entity.
     reindex: BTreeSet<String>,
+    /// Documents whose notes changed: reindex and `DocumentsChanged`, but no version bump.
+    note_docs: BTreeSet<String>,
     doc_seq: i64,
     cat_seq: i64,
     /// Store the response for replay (false for conflicts, which applied nothing).
@@ -56,6 +59,7 @@ impl Log {
             group,
             docs: BTreeSet::new(),
             reindex: BTreeSet::new(),
+            note_docs: BTreeSet::new(),
             doc_seq: 0,
             cat_seq: 0,
             keep: true,
@@ -77,6 +81,21 @@ impl Log {
                 self.doc_seq = seq;
             }
             "suggestion" => {}
+            "documentNote" => {
+                // An edit records only the changed fields; the note's row names its document.
+                let doc = [new, old].into_iter().flatten().find_map(|f| f.get("documentId")?.as_str()).map(str::to_owned);
+                let doc = match doc {
+                    Some(doc) => Some(doc),
+                    None => tx
+                        .query_row("SELECT document_id FROM document_note WHERE id = ?1", [id], |r| r.get(0))
+                        .optional()?,
+                };
+                if let Some(doc) = doc {
+                    self.reindex.insert(doc.clone());
+                    self.note_docs.insert(doc);
+                }
+                self.doc_seq = seq;
+            }
             _ => {
                 self.cat_seq = seq;
                 self.reindex.extend(referencing_docs(tx, kind, id)?);
@@ -104,18 +123,20 @@ impl Log {
         prune(tx, &self.group)
     }
 
+    /// Documents changed themselves or through their notes.
+    fn changed_docs(&self) -> Vec<String> {
+        self.docs.union(&self.note_docs).cloned().collect()
+    }
+
     pub fn receipt(&self) -> ChangeReceipt {
-        ChangeReceipt {
-            document_ids: self.docs.iter().cloned().collect(),
-            affected: self.docs.len() as u32,
-            undo_id: Some(self.group.clone()),
-        }
+        let document_ids = self.changed_docs();
+        ChangeReceipt { affected: document_ids.len() as u32, document_ids, undo_id: Some(self.group.clone()) }
     }
 
     fn emit(&self, lib: &Library) {
         let mut events = Vec::new();
-        if !self.docs.is_empty() {
-            let document_ids = self.docs.iter().cloned().collect();
+        let document_ids = self.changed_docs();
+        if !document_ids.is_empty() {
             events.push((self.doc_seq, FolioEvent::DocumentsChanged { seq: self.doc_seq as u64, document_ids }));
         }
         if self.cat_seq > 0 {
@@ -348,6 +369,7 @@ pub(super) fn table(kind: &str) -> Result<&'static str, FolioError> {
         "person" => "person",
         "savedView" => "saved_view",
         "suggestion" => "suggestion",
+        "documentNote" => "document_note",
         _ => return Err(FolioError::Internal(format!("unknown entity kind {kind}"))),
     })
 }
@@ -414,6 +436,17 @@ pub(super) fn read_entity(tx: &Connection, lib: &str, kind: &str, id: &str) -> R
         "suggestion" => one("SELECT state FROM suggestion WHERE id = ?1 AND library_id = ?2", &|r| {
             Ok(json!({ "state": r.get::<_, String>(0)? }))
         })?,
+        "documentNote" => one(
+            "SELECT document_id, body, created_at, updated_at FROM document_note WHERE id = ?1 AND library_id = ?2",
+            &|r| {
+                Ok(json!({
+                    "documentId": r.get::<_, String>(0)?,
+                    "body": r.get::<_, String>(1)?,
+                    "createdAt": r.get::<_, i64>(2)?,
+                    "updatedAt": r.get::<_, i64>(3)?,
+                }))
+            },
+        )?,
         _ => return Err(FolioError::Internal(format!("unknown entity kind {kind}"))),
     };
     Ok(v.map(|v| match v {
@@ -466,6 +499,17 @@ fn write_entity(tx: &Connection, lib: &str, kind: &str, id: &str, f: &Fields) ->
             (id, lib, s("name"), f.get("filters").map(Value::to_string), now),
         ),
         "suggestion" => tx.execute("UPDATE suggestion SET state = ?2 WHERE id = ?1", (id, s("state"))),
+        "documentNote" => {
+            // Timestamps are fields, so undoing a delete or an edit brings the old ones back.
+            let created = f.get("createdAt").and_then(Value::as_i64).unwrap_or(now);
+            let updated = f.get("updatedAt").and_then(Value::as_i64).unwrap_or(created);
+            tx.execute(
+                "INSERT INTO document_note (id, library_id, document_id, body, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
+                (id, lib, s("documentId"), s("body"), created, updated),
+            )
+        }
         _ => return Err(FolioError::Internal(format!("unknown entity kind {kind}"))),
     };
     constraint_ok(r)
@@ -562,7 +606,8 @@ fn refresh_saved_views(tx: &Connection, lib: &str) -> Result<(), FolioError> {
 
 type ChangeRow = (String, String, Option<String>, Option<String>, Option<i64>);
 
-/// Documents named in a stored response (`documentIds`, `receipt.documentIds`, `document.id`).
+/// Documents named in a stored response (`documentIds`, `receipt.documentIds`, `document.id`,
+/// `note.documentId`).
 fn response_docs(response: &str) -> Result<BTreeSet<String>, FolioError> {
     let v: Value = serde_json::from_str(response)?;
     let mut out: BTreeSet<String> = [&v["documentIds"], &v["receipt"]["documentIds"]]
@@ -573,6 +618,7 @@ fn response_docs(response: &str) -> Result<BTreeSet<String>, FolioError> {
         .map(str::to_owned)
         .collect();
     out.extend(v["document"]["id"].as_str().map(str::to_owned));
+    out.extend(v["note"]["documentId"].as_str().map(str::to_owned));
     Ok(out)
 }
 

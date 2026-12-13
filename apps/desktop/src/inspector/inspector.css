@@ -103,6 +103,124 @@
   border-radius: 10px;
 }
 
+/* Notes. Ported from document-notes-mockup.html. */
+.insp-notes-head { display: flex; align-items: center; gap: 6px; }
+.insp-note-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.6563rem;
+  font-weight: 550;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-2);
+  background: var(--badge-bg);
+}
+
+.insp-note-composer {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.insp-note-composer:hover { border-color: color-mix(in srgb, var(--ink-3) 55%, var(--line)); }
+.insp-note-composer:focus-within,
+.insp-note-composer.is-active {
+  background: var(--bg-card);
+  border-color: var(--line-field);
+  box-shadow: 0 0 0 3px var(--bg-hover);
+}
+.insp-note-input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  resize: none;
+  field-sizing: content;
+  font-size: 0.7813rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+/* The frame's ring is the focus indicator, as in the mockup. */
+.insp-note-input:focus-visible { outline: none; }
+.insp-note-input::placeholder { color: var(--ink-3); }
+
+.insp-note-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line-subtle);
+  background: color-mix(in srgb, var(--bg-well) 38%, var(--bg-card));
+}
+.insp-note-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 0.6563rem; color: var(--ink-3); }
+.insp-note-hint .kbd { font-size: 0.625rem; padding: 2px 4px; border-radius: 4px; }
+.insp-note-bar-btns { display: inline-flex; align-items: center; gap: 4px; }
+.insp-note-cancel { height: 24px; padding: 0 8px; font-size: 0.7188rem; font-weight: 500; color: var(--ink-3); border-radius: 6px; }
+.insp-note-cancel:hover { color: var(--ink); background: var(--bg-hover); }
+.insp-note-save {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 0.7188rem;
+  font-weight: 550;
+  color: var(--accent-on);
+  background: var(--accent);
+  border-radius: 6px;
+}
+/* background: base.css gives every hovered button --bg-hover. */
+.insp-note-save:hover { background: var(--accent); filter: brightness(.93); }
+.insp-note-save:disabled { opacity: .45; cursor: default; filter: none; }
+
+.insp-notes-list { display: flex; flex-direction: column; gap: 7px; list-style: none; margin: 0; padding: 0; }
+.insp-note {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 11px;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.insp-note:hover { border-color: color-mix(in srgb, var(--ink-3) 55%, var(--line)); }
+.insp-note.is-match {
+  background: color-mix(in srgb, var(--accent-soft) 32%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+.insp-note.is-editing {
+  padding: 0;
+  border-color: var(--line-field);
+  box-shadow: 0 0 0 3px var(--bg-hover);
+  overflow: hidden;
+}
+
+.insp-note-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 20px; margin-bottom: 3px; }
+.insp-note-time { font-size: 0.6563rem; color: var(--ink-3); }
+.insp-note-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -4px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.insp-note:hover .insp-note-actions,
+.insp-note:focus-within .insp-note-actions { opacity: 1; }
+.insp-note-act { width: 22px; height: 22px; border-radius: 5px; color: var(--ink-3); }
+.insp-note-act:hover { color: var(--ink); background: var(--bg-hover); }
+.insp-note-act.is-danger:hover { color: var(--accent-ink); background: var(--accent-soft); }
+
+.insp-note-body { font-size: 0.7813rem; line-height: 1.48; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .insp-storage { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
 .insp-integrity { display: flex; align-items: center; gap: 6px; font-size: 0.7188rem; color: var(--ink-2); }
 .insp-actions { display: flex; gap: 8px; margin-top: 4px; }

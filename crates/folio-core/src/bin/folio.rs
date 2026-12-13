@@ -7,21 +7,23 @@
 //!   folio import   <library-dir> <path...>
 //!   folio work     <library-dir>                       run queued jobs until idle
 //!   folio get-page <library-dir> <revision-id> <page> [highlight text...]
+//!   folio notes    <library-dir> <document-id>
+//!   folio add-note <library-dir> <document-id> <text...>
 //!   folio backup   <library-dir> <destination-dir>     passphrase from FOLIO_PASSPHRASE
 //!   folio restore  <archive> <empty-target-dir>        passphrase from FOLIO_PASSPHRASE
 
 use std::process::ExitCode;
 
 use folio_core::contract::{
-    BackupRequest, DuplicatePolicy, Filters, GetPageRequest, ImportBatchRequest, ListDocumentsRequest, RestoreRequest,
-    ScaleBucket, Scope, SearchRequest, SortOrder,
+    AddNoteRequest, BackupRequest, DuplicatePolicy, Filters, GetPageRequest, ImportBatchRequest, ListDocumentsRequest,
+    RestoreRequest, ScaleBucket, Scope, SearchRequest, SortOrder,
 };
 use folio_core::db::{Library, new_id};
 use folio_core::error::FolioError;
-use folio_core::{backup, extract, import, jobs, search, store};
+use folio_core::{backup, catalog, extract, import, jobs, search, store};
 use serde::Serialize;
 
-const USAGE: &str = "usage: folio <status|list|search|import|work|get-page|backup|restore> <library-dir|archive> [args...]";
+const USAGE: &str = "usage: folio <status|list|search|import|work|get-page|notes|add-note|backup|restore> <library-dir|archive> [args...]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -108,6 +110,15 @@ fn run(command: &str, dir: &str, rest: &[String]) -> Result<String, FolioError> 
             let page = page.parse().map_err(|_| FolioError::Invalid(format!("{page} is not a page number")))?;
             let highlight = (!highlight.is_empty()).then(|| highlight.join(" "));
             json(&extract::get_page(&lib, GetPageRequest { revision_id: revision_id.clone(), page, scale: ScaleBucket::X1, highlight })?)
+        }
+        "notes" => {
+            let [document_id] = rest else { return Err(FolioError::Invalid(USAGE.into())) };
+            json(&catalog::list_notes(&lib, document_id)?)
+        }
+        "add-note" => {
+            let [document_id, text @ ..] = rest else { return Err(FolioError::Invalid(USAGE.into())) };
+            let req = AddNoteRequest { document_id: document_id.clone(), body: text.join(" "), mutation_id: new_id("cli") };
+            json(&catalog::add_note(&lib, req)?)
         }
         "backup" => {
             let [destination_dir] = rest else { return Err(FolioError::Invalid(USAGE.into())) };

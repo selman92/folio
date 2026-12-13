@@ -8,6 +8,7 @@ import { exportDocuments, focusList, trashOrRestore } from '../library/actions';
 import { PurgeButton } from '../library/BatchBar';
 import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, formatBytes } from '../ui';
 import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions } from './names';
+import { NotesSection } from './NotesSection';
 import { Review } from './Review';
 import { useUpdateDocument } from './useUpdateDocument';
 import './inspector.css';
@@ -211,6 +212,9 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           </OptionMenu>
         </div>
       </section>
+
+      {/* Keyed: a draft or open editor belongs to one document. */}
+      <NotesSection key={doc.id} documentId={doc.id} noteCount={doc.noteCount} readOnly={doc.trashedAt !== null} />
 
       <section className="insp-group insp-storage" aria-label="Storage and integrity">
         <h3 className="insp-label">Storage &amp; integrity</h3>

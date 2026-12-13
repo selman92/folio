@@ -128,8 +128,21 @@ pub fn purge_documents(lib: &Library, req: DocumentIdsRequest) -> Result<ChangeR
             artifacts.extend(q.query_map([id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?);
             // History payloads go with the document; a tombstone row (no payload) replaces them.
             tx.execute("DELETE FROM change WHERE entity_id = ?1", [id])?;
+            // So do its notes' payloads, for notes still there and for ones deleted earlier. By
+            // note ID: an edit's row holds only the text, the add and delete rows name the document.
+            tx.execute(
+                "DELETE FROM change
+                 WHERE entity_kind = 'documentNote'
+                   AND entity_id IN (
+                     SELECT id FROM document_note WHERE document_id = ?1
+                     UNION
+                     SELECT entity_id FROM change
+                      WHERE entity_kind = 'documentNote'
+                        AND (json_extract(old_json, '$.documentId') = ?1 OR json_extract(new_json, '$.documentId') = ?1))",
+                [id],
+            )?;
             // Cascades to revisions, import sources, pages (and page_fts via triggers), spans,
-            // corrections, artifacts, jobs, suggestions, tag and person links.
+            // corrections, artifacts, jobs, suggestions, notes, tag and person links.
             tx.execute("DELETE FROM document WHERE id = ?1", [id])?;
         }
         search::index_metadata(tx, &purged)?;

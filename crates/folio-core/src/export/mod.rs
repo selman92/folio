@@ -67,6 +67,17 @@ struct Doc {
     tags: Vec<String>,
     people: Vec<PersonEntry>,
     corrections: Vec<Correction>,
+    /// Newest first.
+    notes: Vec<NoteEntry>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NoteEntry {
+    id: String,
+    body: String,
+    created_at: i64,
+    updated_at: i64,
 }
 
 #[derive(Serialize)]
@@ -116,6 +127,9 @@ fn load(c: &Connection, lib_id: &str, ids: Option<&[String]>) -> Result<Vec<Doc>
         "SELECT ordinal, start_offset, end_offset, original, replacement FROM text_correction
          WHERE revision_id = ?1 ORDER BY ordinal, start_offset, id",
     )?;
+    let mut notes = c.prepare_cached(
+        "SELECT id, body, created_at, updated_at FROM document_note WHERE document_id = ?1 ORDER BY created_at DESC, id DESC",
+    )?;
 
     let mut out = Vec::with_capacity(ids.len());
     for record in load_documents(c, &ids)? {
@@ -151,6 +165,11 @@ fn load(c: &Connection, lib_id: &str, ids: Option<&[String]>) -> Result<Vec<Doc>
                         original: r.get(3)?,
                         replacement: r.get(4)?,
                     })
+                })?
+                .collect::<Result<_, _>>()?,
+            notes: notes
+                .query_map([&record.id], |r| {
+                    Ok(NoteEntry { id: r.get(0)?, body: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)? })
                 })?
                 .collect::<Result<_, _>>()?,
             record,
@@ -352,6 +371,7 @@ struct Entry {
     review_state: ReviewState,
     trashed_at: Option<i64>,
     corrections: Vec<Correction>,
+    notes: Vec<NoteEntry>,
 }
 
 impl Entry {
@@ -376,6 +396,7 @@ impl Entry {
             review_state: r.review_state,
             trashed_at: r.trashed_at,
             corrections: doc.corrections,
+            notes: doc.notes,
         }
     }
 }
@@ -422,11 +443,11 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), FolioError> {
 
 const CSV_COLUMNS: &[&str] = &[
     "file", "status", "title", "original_filename", "sha256", "size_bytes", "media_type", "date", "date_precision",
-    "added_at_utc", "folder", "category", "tags", "people", "starred", "review_state", "corrections",
+    "added_at_utc", "folder", "category", "tags", "people", "starred", "review_state", "corrections", "notes",
 ];
 
 /// UTF-8 with BOM (so spreadsheet apps detect it), CRLF, every field quoted. Lists are
-/// `; `-separated; people read `Name (Role)`.
+/// `; `-separated; people read `Name (Role)`, notes `YYYY-MM-DD: text` on one line each.
 fn csv(entries: &[Entry]) -> String {
     let mut out = String::from("\u{feff}");
     push_row(&mut out, CSV_COLUMNS.iter().map(|c| c.to_string()));
@@ -463,6 +484,15 @@ fn csv(entries: &[Entry]) -> String {
                 e.corrections
                     .iter()
                     .map(|c| format!("p{}: {} -> {}", c.page, c.original, c.replacement))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                e.notes
+                    .iter()
+                    .map(|n| {
+                        let (y, mo, d, ..) = utc_parts(n.created_at);
+                        let line = n.body.split(['\r', '\n']).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+                        format!("{y:04}-{mo:02}-{d:02}: {line}")
+                    })
                     .collect::<Vec<_>>()
                     .join("; "),
             ]

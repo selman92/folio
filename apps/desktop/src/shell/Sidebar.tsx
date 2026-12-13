@@ -17,6 +17,8 @@ const scopeKey = (s: Scope) => ('id' in s ? `${s.kind}:${s.id}` : s.kind);
 export function Sidebar() {
   const client = useClient();
   const { data } = useSidebar();
+  const view = useApp((s) => s.view);
+  const setView = useApp((s) => s.setView);
   const scope = useApp((s) => s.scope);
   const current = scopeKey(scope);
   const setScope = useApp((s) => s.setScope);
@@ -76,7 +78,7 @@ export function Sidebar() {
     // Re-measure after folder accordion animation settles so the pill tracks cleanly.
     const t = setTimeout(measurePill, 240);
     return () => clearTimeout(t);
-  }, [measurePill, current, collapsedFolders, folders.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId]);
+  }, [measurePill, view, current, collapsedFolders, folders.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId]);
 
   useEffect(() => {
     const wrap = navWrapRef.current;
@@ -86,10 +88,10 @@ export function Sidebar() {
     return () => ro.disconnect();
   }, [measurePill]);
 
-  // Roving tab stop: Tab enters at the current scope (Library until it is on screen), arrows move.
-  const shown = new Set(['library', 'inbox', 'starred', 'recent', 'trash',
+  // Roving tab stop: Tab enters at the current view/scope (Home at startup, or Library until a scope is on screen), arrows move.
+  const shown = new Set(['home', 'library', 'inbox', 'starred', 'recent', 'trash',
     ...folders.map((f) => `folder:${f.id}`), ...people.map((p) => `person:${p.id}`), ...(data?.savedViews ?? []).map((v) => `savedView:${v.id}`)]);
-  const stop = shown.has(current) ? current : 'library';
+  const stop = view === 'home' ? 'home' : (shown.has(current) ? current : 'library');
 
   const openFolderMenuAt = (folder: Folder | null, x: number, y: number) => {
     setMenu({ folder, x, y });
@@ -224,7 +226,7 @@ export function Sidebar() {
       className="shell-nav-item"
       style={paddingLeft !== undefined ? { paddingLeft } : undefined}
       tabIndex={scopeKey(target) === stop ? 0 : -1}
-      aria-current={current === scopeKey(target) ? 'page' : undefined}
+      aria-current={view === 'library' && current === scopeKey(target) ? 'page' : undefined}
       onClick={() => setScope(target)}
     >
       {lead}
@@ -254,6 +256,7 @@ export function Sidebar() {
   );
 
   const branchHasActive = (folderId: string): boolean => {
+    if (view !== 'library') return false;
     if (current === `folder:${folderId}`) return true;
     return folders.some((c) => c.parentId === folderId && branchHasActive(c.id));
   };
@@ -276,7 +279,7 @@ export function Sidebar() {
       );
     }
     const target: Scope & { id: string } = { kind: 'folder', id: f.id };
-    const isActive = current === scopeKey(target);
+    const isActive = view === 'library' && current === scopeKey(target);
     return (
       <div
         key={scopeKey(target)}
@@ -363,15 +366,25 @@ export function Sidebar() {
           aria-hidden="true"
           style={pill ? { transform: `translateY(${pill.top}px)`, height: pill.height, opacity: 1 } : { opacity: 0 }}
         />
-        {nav({ kind: 'library' }, 'Library', <NavIcon name="library" active={current === 'library'} />, data?.status.documentCount)}
-        {nav({ kind: 'inbox' }, 'Inbox', <NavIcon name="inbox" active={current === 'inbox' || (data?.inboxCount ?? 0) > 0} />, data?.inboxCount, true)}
-        {nav({ kind: 'starred' }, 'Starred', <NavIcon name="starred" active={current === 'starred'} />)}
-        {nav({ kind: 'recent' }, 'Recent', <NavIcon name="recent" active={current === 'recent'} />)}
+        <button
+          type="button"
+          className="shell-nav-item"
+          tabIndex={stop === 'home' ? 0 : -1}
+          aria-current={view === 'home' ? 'page' : undefined}
+          onClick={() => setView('home')}
+        >
+          <NavIcon name="home" active={view === 'home'} />
+          <span className="trunc grow">Home</span>
+        </button>
+        {nav({ kind: 'library' }, 'Library', <NavIcon name="library" active={view === 'library' && current === 'library'} />, data?.status.documentCount)}
+        {nav({ kind: 'inbox' }, 'Inbox', <NavIcon name="inbox" active={(view === 'library' && current === 'inbox') || (data?.inboxCount ?? 0) > 0} />, data?.inboxCount, true)}
+        {nav({ kind: 'starred' }, 'Starred', <NavIcon name="starred" active={view === 'library' && current === 'starred'} />)}
+        {nav({ kind: 'recent' }, 'Recent', <NavIcon name="recent" active={view === 'library' && current === 'recent'} />)}
 
         <div className="shell-divider" aria-hidden="true" />
         <Section
           title="Folders"
-          addLabel={scope.kind === 'folder' ? 'New folder inside this one' : 'New folder'}
+          addLabel={view === 'library' && scope.kind === 'folder' ? 'New folder inside this one' : 'New folder'}
           onAdd={() => {
             setSubfolderOf(null);
             setNaming('folder');
@@ -381,7 +394,7 @@ export function Sidebar() {
             openFolderMenuAt(null, e.clientX, e.clientY);
           }}
         />
-        {naming === 'folder' && <NewFolder parent={scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined} onDone={() => setNaming(null)} />}
+        {naming === 'folder' && <NewFolder parent={view === 'library' && scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined} onDone={() => setNaming(null)} />}
         {tree(null, 0)}
 
         <div className="shell-divider" aria-hidden="true" />
@@ -405,10 +418,10 @@ export function Sidebar() {
           type="button"
           className="shell-nav-item shell-trash-btn"
           tabIndex={'trash' === stop ? 0 : -1}
-          aria-current={current === 'trash' ? 'page' : undefined}
+          aria-current={view === 'library' && current === 'trash' ? 'page' : undefined}
           onClick={() => setScope({ kind: 'trash' })}
         >
-          <NavIcon name="trash" active={current === 'trash'} size={14} />
+          <NavIcon name="trash" active={view === 'library' && current === 'trash'} size={14} />
           <span>Trash</span>
           <CountBadge value={data?.trashCount} />
         </button>

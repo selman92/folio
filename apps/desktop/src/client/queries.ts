@@ -12,6 +12,11 @@ export const queryKeys = {
   suggestion: (documentId: string) => ['suggestion', documentId] as const,
   notes: (documentId: string) => ['notes', documentId] as const,
   sidebar: ['sidebar'] as const,
+  homeSummary: ['homeSummary'] as const,
+  backupStatus: ['set-backup'] as const,
+  watchFolder: ['set-watch'] as const,
+  mailStatus: ['set-mail'] as const,
+  telegramStatus: ['set-telegram'] as const,
   jobProgress: ['jobProgress'] as const,
   /** Fetched once, then set from `mailProgress` events (see ClientProvider). */
   mailProgress: ['mailProgress'] as const,
@@ -69,6 +74,11 @@ export function useNotes(documentId: string | null) {
 export function useSidebar() {
   const client = useClient();
   return useQuery({ queryKey: queryKeys.sidebar, queryFn: () => client.getSidebar() });
+}
+
+export function useHomeSummary() {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.homeSummary, queryFn: () => client.getHomeSummary() });
 }
 
 export function useSettings() {

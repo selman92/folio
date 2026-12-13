@@ -1,5 +1,6 @@
 /** Icon paths from the mockup: 24px grid, 1.65px stroke. */
 export const ICONS = {
+  home: 'M3 10L12 3l9 7M5 8.5V19.5a1 1 0 001 1h3.8v-5.5a1 1 0 011-1h2.4a1 1 0 011 1v5.5H18a1 1 0 001-1V8.5',
   lib: 'M4 5v14M9 5v14M14 6v13M18 5l3 14',
   inbox: 'M3 12l3-8h12l3 8v7a1 1 0 01-1 1H4a1 1 0 01-1-1z M3 13h5l2 3h4l2-3h5',
   star: 'M12 3l2.8 5.8 6.4.9-4.6 4.5 1.1 6.4L12 17.6 6.3 20.6l1.1-6.4-4.6-4.5 6.4-.9z',
@@ -41,6 +42,10 @@ export const ICONS = {
   edit: 'M16.5 3.5a2.1 2.1 0 013 3L8 18l-4 1 1-4z',
   note: 'M5 4h14a1 1 0 011 1v10.5L15.5 20H5a1 1 0 01-1-1V5a1 1 0 011-1zM15 20v-4.5H19.5M8 9h8M8 13h5',
   send: 'M21 3L14 21l-3.5-7.5L3 10zM21 3l-10.5 10.5',
+  receipt: 'M5 3.5h14v17l-2.33-1.4-2.34 1.4-2.33-1.4-2.33 1.4-2.34-1.4L5 20.5zM8.5 8.5h7M8.5 12h7M8.5 15.5h4.5',
+  calendar: 'M4 6.5a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2zM8 2.5v3M16 2.5v3M4 9.5h16',
+  mail: 'M3.5 6.5A1.5 1.5 0 015 5h14a1.5 1.5 0 011.5 1.5v11A1.5 1.5 0 0119 19H5a1.5 1.5 0 01-1.5-1.5zM4.2 6.5L12 12.5l7.8-6',
+  sliders: 'M4 6.5h4m4 0h8M10 4v5M4 12h2m4 0h10M8 9.5v5M4 17.5h10m4 0h2M16 15v5',
 } as const;
 
 export type IconName = keyof typeof ICONS;
@@ -71,7 +76,7 @@ export function Icon({ name, size = 16, filled = false }: IconProps) {
   );
 }
 
-export type NavIconName = 'library' | 'inbox' | 'starred' | 'recent' | 'trash';
+export type NavIconName = 'home' | 'library' | 'inbox' | 'starred' | 'recent' | 'trash';
 
 /**
  * Primary sidebar icons: airy 1.6px strokes at rest that fill cleanly in the theme accent
@@ -81,6 +86,29 @@ export function NavIcon({ name, active = false, size = 16 }: { name: NavIconName
   const accent = 'var(--accent)';
   const cut = 'var(--pill-bg)';
   const rest = 'currentColor';
+
+  if (name === 'home') {
+    return active ? (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 3.1L3.3 10.1a.9.9 0 00-.3.7v.1c0 .5.4.9.9.9H5V19a1.8 1.8 0 001.8 1.8h10.4A1.8 1.8 0 0019 19v-7.2h1.1c.5 0 .9-.4.9-.9v-.1a.9.9 0 00-.3-.7L12 3.1z"
+          fill={accent}
+        />
+        <path d="M9.8 20.8v-5.5a1.2 1.2 0 011.2-1.2h2a1.2 1.2 0 011.2 1.2v5.5" fill={cut} />
+      </svg>
+    ) : (
+      <svg className="nav-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M3.2 10.2L12 3.2l8.8 7" stroke={rest} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d="M5.2 8.7V19a1.5 1.5 0 001.5 1.5h3.5v-5.2a1 1 0 011-1h1.6a1 1 0 011 1v5.2h3.5A1.5 1.5 0 0018.8 19V8.7"
+          stroke={rest}
+          strokeWidth={1.6}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
 
   if (name === 'library') {
     return active ? (

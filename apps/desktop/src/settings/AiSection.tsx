@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApp } from '../app/state';
 import {
-  emptyFilters, queryKeys, useClient, useSettings, useSidebar,
+  emptyFilters, mutationId, queryKeys, useClient, useSettings, useSidebar,
   type AiProvider, type AiSettings, type CliPreset, type Settings,
 } from '../client';
-import { Button, Chip, OptionMenu, type MenuOption } from '../ui';
+import { Button, Checkbox, Chip, OptionMenu, type MenuOption } from '../ui';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
+import { findTaxonomyDuplicates, type TaxonomyDuplicateGroup } from './taxonomyDuplicates';
 
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'Folio makes no filing suggestions.' },
@@ -36,6 +38,10 @@ export const TITLE_LANGUAGES: { code: string; label: string }[] = [
   { code: 'ko', label: '한국어 (Korean)' },
   { code: 'zh', label: '中文 (Chinese)' },
 ];
+
+/** Single fixed organization language options (never `"auto"` or empty). */
+export const ORGANIZATION_LANGUAGES: { code: string; label: string }[] =
+  TITLE_LANGUAGES.filter((l) => l.code !== '');
 
 export function titleLanguageLabel(code: string): string {
   const norm = code === 'auto' ? '' : code;
@@ -85,10 +91,83 @@ export function AiSection() {
           ))}
         </fieldset>
         <SaveNote note={note} at="provider" />
+        {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} setNote={setNote} keepOpen={() => setChoice('cli')} />}
+      </section>
+
+      <section className="set-group" aria-labelledby="set-h-lang">
+        <h3 id="set-h-lang">Organization &amp; title language</h3>
+        <p>Keep folders, categories, tags and person roles in one unified language even when importing multi-language documents.</p>
         <label className="set-label-block">
-          <span className="set-label">Suggested name language</span>
+          <span className="set-label">Organization language</span>
           <select
             className="set-input"
+            value={ai.taxonomyLanguage || 'en'}
+            onChange={(e) => {
+              const taxonomyLanguage = e.target.value;
+              void save(
+                'taxonomyLanguage',
+                (s) => ({ ...s, ai: { ...s.ai, taxonomyLanguage } }),
+                `Folders, categories and tags will use ${titleLanguageLabel(taxonomyLanguage)}`,
+              );
+            }}
+          >
+            {ORGANIZATION_LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>{l.label}</option>
+            ))}
+          </select>
+          <span className="set-hint">
+            Always uses one language for folders, categories, tags and person roles so receipts never split into “Fiş” and “Receipt”.
+          </span>
+        </label>
+        <SaveNote note={note} at="taxonomyLanguage" />
+
+        <fieldset className="set-field">
+          <legend>Taxonomy strictness</legend>
+          <div className="set-seg">
+            <label>
+              <input
+                type="radio"
+                name="set-taxonomy-strict"
+                checked={!ai.taxonomyStrict}
+                onChange={() =>
+                  void save(
+                    'taxonomyStrict',
+                    (s) => ({ ...s, ai: { ...s.ai, taxonomyStrict: false } }),
+                    'Reuses existing folders and categories first, suggests new when needed',
+                  )
+                }
+              />
+              Reuse existing first, suggest new
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="set-taxonomy-strict"
+                checked={ai.taxonomyStrict}
+                onChange={() =>
+                  void save(
+                    'taxonomyStrict',
+                    (s) => ({ ...s, ai: { ...s.ai, taxonomyStrict: true } }),
+                    'Strict: existing folders & categories only',
+                  )
+                }
+              />
+              Strict (existing folders &amp; categories only)
+            </label>
+          </div>
+          <span className="set-hint">
+            {ai.taxonomyStrict
+              ? 'AI will only choose from your existing folders and categories and will not propose new ones.'
+              : 'AI reuses existing folders and categories first, and proposes new ones in your organization language when needed.'}
+          </span>
+        </fieldset>
+        <SaveNote note={note} at="taxonomyStrict" />
+
+        <label className="set-label-block">
+          <span className="set-label">Document title language</span>
+          <select
+            className="set-input"
+            aria-label="Document title language (Suggested name language)"
             value={ai.titleLanguage === 'auto' ? '' : ai.titleLanguage}
             onChange={(e) => {
               const titleLanguage = e.target.value;
@@ -106,10 +185,162 @@ export function AiSection() {
           <span className="set-hint">AI writes an explanatory title so you know what is inside without opening the file.</span>
         </label>
         <SaveNote note={note} at="titleLanguage" />
-        {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} setNote={setNote} keepOpen={() => setChoice('cli')} />}
       </section>
+
+      <DuplicateCleanup taxonomyLanguage={ai.taxonomyLanguage || 'en'} />
       <Exclusions ai={ai} save={save} note={note} />
     </>
+  );
+}
+
+const KIND_LABEL: Record<TaxonomyDuplicateGroup['kind'], string> = {
+  category: 'Category',
+  tag: 'Tag',
+  folder: 'Folder',
+};
+
+function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const showToast = useApp((s) => s.showToast);
+  const sidebar = useSidebar().data;
+  const groups = useMemo(
+    () => (sidebar ? findTaxonomyDuplicates(sidebar, taxonomyLanguage) : []),
+    [sidebar, taxonomyLanguage],
+  );
+  const [unchecked, setUnchecked] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastMerge, setLastMerge] = useState<{ undoIds: string[]; count: number; partial: boolean } | null>(null);
+
+  const checkedGroups = groups.filter((g) => !unchecked[g.id]);
+  const selectedCount = checkedGroups.length;
+
+  const runMerge = async () => {
+    if (checkedGroups.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const undoIds: string[] = [];
+    let mergedCount = 0;
+    const ordered = [...checkedGroups].sort((a, b) =>
+      a.kind === 'folder' && b.kind === 'folder' ? b.depth - a.depth : 0,
+    );
+    try {
+      for (const group of ordered) {
+        for (const src of group.sources) {
+          const receipt = await client.deleteEntity({
+            kind: group.kind,
+            id: src.id,
+            replaceWith: group.target.id,
+            dryRun: false,
+            mutationId: mutationId(),
+          });
+          if (receipt.undoId) undoIds.push(receipt.undoId);
+          mergedCount++;
+        }
+      }
+      if (undoIds.length > 0) {
+        setLastMerge({ undoIds, count: mergedCount, partial: false });
+      }
+      await qc.invalidateQueries();
+      if (mergedCount === 1 && undoIds.length === 1) {
+        showToast(`Merged “${ordered[0].sources[0].name}” into “${ordered[0].target.name}”`, undoIds[0]);
+      } else if (mergedCount > 0) {
+        showToast(`Merged ${mergedCount} bilingual duplicate${mergedCount === 1 ? '' : 's'}`);
+      }
+    } catch (e) {
+      if (undoIds.length > 0) {
+        setLastMerge({ undoIds, count: mergedCount, partial: true });
+      }
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoMerge = async () => {
+    if (!lastMerge || lastMerge.undoIds.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const remaining = [...lastMerge.undoIds];
+    try {
+      while (remaining.length > 0) {
+        const id = remaining[remaining.length - 1];
+        await client.undo(id);
+        remaining.pop();
+      }
+      setLastMerge(null);
+      await qc.invalidateQueries();
+      showToast('Duplicate merge undone');
+    } catch (e) {
+      setLastMerge(remaining.length > 0 ? { ...lastMerge, undoIds: remaining } : null);
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="set-group" aria-labelledby="set-h-cleanup">
+      <h3 id="set-h-cleanup">Bilingual duplicate cleanup</h3>
+      <p>
+        Detects existing split folders, categories and tags across languages or singular/plural forms and merges them into your organization language with Undo.
+      </p>
+
+      {error && (
+        <p className="set-error" role="alert">{error}</p>
+      )}
+
+      {lastMerge && (
+        <div className="set-result set-cleanup-done" role="status">
+          <span className="set-cleanup-done-text">
+            {lastMerge.partial
+              ? `Merged ${lastMerge.count} ${lastMerge.count === 1 ? 'duplicate' : 'duplicates'} before an error occurred.`
+              : `Merged ${lastMerge.count} bilingual ${lastMerge.count === 1 ? 'duplicate' : 'duplicates'}.`}
+          </span>
+          <Button onClick={() => void undoMerge()} disabled={busy}>
+            Undo merge
+          </Button>
+        </div>
+      )}
+
+      {groups.length === 0 ? (
+        !lastMerge && (
+          <p className="set-hint">No bilingual or singular/plural duplicates found in your folders, categories or tags.</p>
+        )
+      ) : (
+        <>
+          <div className="set-cleanup-list">
+            {groups.map((group) => (
+              <div key={group.id} className="set-cleanup-row">
+                <Checkbox
+                  checked={!unchecked[group.id]}
+                  disabled={busy}
+                  onChange={(e) => setUnchecked((prev) => ({ ...prev, [group.id]: !e.target.checked }))}
+                >
+                  <span className="set-cleanup-meta">
+                    <span className="set-cleanup-kind">{KIND_LABEL[group.kind]}</span>
+                    <span className="set-cleanup-sources">
+                      {group.sources.map((s) => `“${s.name}” (${s.documentCount})`).join(' + ')}
+                    </span>
+                    <span className="set-cleanup-target">
+                      → Merge into {group.target.name} ({group.target.documentCount} {group.target.documentCount === 1 ? 'doc' : 'docs'})
+                    </span>
+                  </span>
+                </Checkbox>
+              </div>
+            ))}
+          </div>
+          <div className="set-row">
+            <Button variant="primary" disabled={selectedCount === 0 || busy} onClick={() => void runMerge()}>
+              Merge {selectedCount} selected (Undoable)
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -151,7 +382,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   const keptLocal = !!doc && ((doc.categoryId !== null && ai.excludedCategoryIds.includes(doc.categoryId)) ||
     (doc.folderId !== null && ai.excludedFolderIds.includes(doc.folderId)));
   const preview = useQuery({
-    queryKey: ['set-preview', docId, ai.titleLanguage, ai.excludedCategoryIds, ai.excludedFolderIds],
+    queryKey: ['set-preview', docId, ai.titleLanguage, ai.taxonomyLanguage, ai.taxonomyStrict, ai.excludedCategoryIds, ai.excludedFolderIds],
     queryFn: () => client.previewSuggestionPayload(docId),
     enabled: !!docId && !keptLocal,
   });

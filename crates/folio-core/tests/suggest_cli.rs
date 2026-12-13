@@ -569,3 +569,118 @@ fn unparseable_date_quote_keeps_date_unchecked_with_note() {
     assert!(!date.preselected);
     assert!(date.note.is_some());
 }
+
+#[test]
+fn bilingual_synonyms_and_plurals_map_to_existing_candidates_and_dedup_new_tags() {
+    suggest::CLI_TIMEOUT_MS.store(TIMEOUT_MS, Ordering::Relaxed);
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    let tax = taxonomy(lib);
+    let record = record_path();
+    fake_cli(lib, &record, "bilingual-duplicates");
+    let doc = seed_doc(lib, "IMG_4821", &[RECEIPT]);
+
+    suggest::generate(lib, &doc).unwrap();
+    let s = pending(lib, &doc);
+
+    // "Fiş" mapped directly to existing "Receipt" category ID.
+    let cat_f = field(&s, FieldKey::Category).unwrap();
+    assert_eq!(cat_f.change, DocumentChange::SetCategory { category_id: Some(tax.receipt.clone()) });
+    assert!(cat_f.create_names.is_empty());
+
+    // "Ev / Mobilya" reused existing "Home" parent label -> "Home / Mobilya".
+    let folder_f = field(&s, FieldKey::Folder).unwrap();
+    assert_eq!(folder_f.change, DocumentChange::SetFolder { folder_id: None });
+    assert_eq!(folder_f.create_names, ["Home / Mobilya"]);
+
+    // "garantiler" -> existing Warranty tag ID; "fiş"+"makbuz" -> "fiş"; "oak-desk"+"oak-desks" -> "oak-desk".
+    let tags_f = field(&s, FieldKey::Tags).unwrap();
+    assert_eq!(tags_f.change, DocumentChange::AddTags { tag_ids: vec![tax.tags[0].clone()] });
+    assert_eq!(tags_f.create_names, ["fiş", "oak-desk"]);
+
+    // Exact bilingual / plural folder & category match.
+    let record2 = record_path();
+    fake_cli(lib, &record2, "bilingual-exact-folder");
+    let doc2 = seed_doc(lib, "IMG_4822", &[RECEIPT]);
+    suggest::generate(lib, &doc2).unwrap();
+    let s2 = pending(lib, &doc2);
+    assert_eq!(
+        field(&s2, FieldKey::Category).unwrap().change,
+        DocumentChange::SetCategory { category_id: Some(tax.receipt) }
+    );
+    assert_eq!(
+        field(&s2, FieldKey::Folder).unwrap().change,
+        DocumentChange::SetFolder { folder_id: Some(tax.home) }
+    );
+
+    let _ = std::fs::remove_file(&record);
+    let _ = std::fs::remove_file(stdin_file(&record));
+    let _ = std::fs::remove_file(&record2);
+    let _ = std::fs::remove_file(stdin_file(&record2));
+}
+
+#[test]
+fn taxonomy_language_and_strict_mode_affect_payload_engine_tag_and_validation() {
+    suggest::CLI_TIMEOUT_MS.store(TIMEOUT_MS, Ordering::Relaxed);
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    let tax = taxonomy(lib);
+    let record = record_path();
+    fake_cli(lib, &record, "new-taxonomy");
+    set_ai(lib, |ai| {
+        ai.taxonomy_language = "tr".into();
+        ai.taxonomy_strict = true;
+    });
+    let doc = seed_doc(lib, "IMG_4821", &[RECEIPT]);
+
+    let preview = suggest::preview_payload(lib, &doc).unwrap();
+    assert!(preview.text.contains("Organization language:"));
+    assert!(preview.text.contains("strictly in Turkish"));
+    assert!(preview.text.contains(r#""taxonomyLanguage":"Turkish""#));
+    assert!(preview.text.contains(r#""taxonomyStrict":true"#));
+
+    suggest::request_suggestion(lib, &doc).unwrap();
+    let engine_tr_strict: String = lib
+        .read(|c| Ok(c.query_row("SELECT engine_version FROM job WHERE stage = 'suggest'", [], |r| r.get(0))?))
+        .unwrap();
+    while folio_core::jobs::run_next(lib).unwrap() {}
+
+    // Strict mode drops `newCategory: "Household"` and `newFolder: "Home / Furniture"`,
+    // while keeping `title` and valid existing `tagIds` ("Warranty").
+    let s = pending(lib, &doc);
+    assert!(field(&s, FieldKey::Title).is_some());
+    assert!(field(&s, FieldKey::Category).is_none());
+    assert!(field(&s, FieldKey::Folder).is_none());
+    let tags_f = field(&s, FieldKey::Tags).unwrap();
+    assert_eq!(tags_f.change, DocumentChange::AddTags { tag_ids: vec![tax.tags[0].clone()] });
+
+    // Changing taxonomy_strict or taxonomy_language changes settings_tag -> new job engine_version!
+    set_ai(lib, |ai| ai.taxonomy_strict = false);
+    suggest::request_suggestion(lib, &doc).unwrap();
+    let engine_tr_flex: String = lib
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT engine_version FROM job WHERE stage = 'suggest' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_ne!(engine_tr_strict, engine_tr_flex);
+
+    set_ai(lib, |ai| ai.taxonomy_language = "de".into());
+    suggest::request_suggestion(lib, &doc).unwrap();
+    let engine_de_flex: String = lib
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT engine_version FROM job WHERE stage = 'suggest' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_ne!(engine_tr_flex, engine_de_flex);
+
+    let _ = std::fs::remove_file(&record);
+    let _ = std::fs::remove_file(stdin_file(&record));
+}

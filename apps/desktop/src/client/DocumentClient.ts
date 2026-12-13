@@ -23,6 +23,7 @@ import type {
   FolioError,
   FolioEvent,
   GetPageRequest,
+  HomeSummary,
   ImportBatchReceipt,
   ImportBatchRequest,
   ImportPreview,
@@ -102,6 +103,7 @@ export interface DocumentClient {
   getPage(req: GetPageRequest): Promise<PageView>;
   getSidebar(): Promise<SidebarSummary>;
   getLibraryStatus(): Promise<LibraryStatus>;
+  getHomeSummary(): Promise<HomeSummary>;
   getSuggestion(documentId: string): Promise<Suggestion | null>;
   previewImport(req: ImportPreviewRequest): Promise<ImportPreview>;
 

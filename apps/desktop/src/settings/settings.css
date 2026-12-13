@@ -29,7 +29,7 @@
 .set-field legend { padding: 0; margin-bottom: 6px; font-size: 0.75rem; font-weight: 550; color: var(--ink-2); }
 
 /* Segmented radio group: native radios, styled by their label. */
-.set-seg { align-self: flex-start; display: inline-flex; gap: 2px; padding: 2px; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; }
+.set-seg { align-self: flex-start; display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; }
 .set-seg label { position: relative; padding: 4px 12px; border-radius: 6px; font-size: 0.7813rem; color: var(--ink-2); cursor: pointer; }
 .set-seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .set-seg label:has(:checked) { background: var(--bg-card); color: var(--ink); font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
@@ -101,3 +101,27 @@ p.set-error { font-size: 0.7813rem; }
 .set-form { display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--bg-rail); border: 1px solid var(--line); border-radius: 10px; }
 .set-result { padding: 10px 12px; font-size: 0.7813rem; color: var(--ink); background: var(--bg-rail); border-left: 3px solid var(--status-ok); border-radius: 6px; overflow-wrap: anywhere; }
 .set-result-warn { border-left-color: var(--accent); background: var(--accent-soft); }
+
+/* Bilingual duplicate cleanup. */
+.set-cleanup-list { display: flex; flex-direction: column; gap: 8px; }
+.set-cleanup-row {
+  padding: 10px 12px;
+  background: var(--bg-well);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.set-cleanup-row .checkbox { width: 100%; align-items: flex-start; }
+.set-cleanup-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.set-cleanup-kind {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--badge-bg);
+}
+.set-cleanup-sources { font-size: 0.7813rem; color: var(--ink-2); overflow-wrap: anywhere; }
+.set-cleanup-target { font-size: 0.7813rem; font-weight: 550; color: var(--accent-ink); overflow-wrap: anywhere; }
+.set-cleanup-done { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.set-cleanup-done-text { color: var(--ink); font-weight: 500; }

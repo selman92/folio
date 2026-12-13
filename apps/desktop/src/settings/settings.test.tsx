@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp, type SettingsSection } from '../app/state';
 import { ClientProvider, createMockClient, type DocumentClient, type Settings } from '../client';
+import { ORGANIZATION_LANGUAGES, TITLE_LANGUAGES } from './AiSection';
 import { SettingsHost } from './SettingsHost';
 import { secureAi } from './shared';
 
@@ -147,7 +148,7 @@ describe('AI opt-in', () => {
 
   it('secureAi never lets updateSettings turn the CLI on or write an acceptance', () => {
     const base: Settings = {
-      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '' },
+      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false },
       hideThumbnails: false,
       ocrLanguages: ['eng'],
     };
@@ -336,5 +337,164 @@ describe('General and import', () => {
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Import' }));
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
     expect(useApp.getState().settings).toBe('telegram');
+  });
+});
+
+describe('Organization language, strictness & bilingual duplicate cleanup', () => {
+  it('excludes auto/empty from ORGANIZATION_LANGUAGES while preserving TITLE_LANGUAGES', () => {
+    expect(TITLE_LANGUAGES.some((l) => l.code === '')).toBe(true);
+    expect(ORGANIZATION_LANGUAGES.some((l) => l.code === '' || l.code === 'auto')).toBe(false);
+    expect(ORGANIZATION_LANGUAGES.length).toBe(TITLE_LANGUAGES.length - 1);
+  });
+
+  it('persists taxonomyLanguage, taxonomyStrict, and titleLanguage and updates CliSetup preview', async () => {
+    const client = createMockClient();
+    const previewSpy = vi.spyOn(client, 'previewSuggestionPayload');
+    setup('ai', client);
+
+    const orgSelect = await screen.findByRole<HTMLSelectElement>('combobox', { name: /Organization language/ });
+    const orgValues = Array.from(orgSelect.options).map((o) => o.value);
+    expect(orgValues).not.toContain('');
+    expect(orgValues).not.toContain('auto');
+    expect(orgSelect.value).toBe('en');
+
+    const titleSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: /Document title language/ });
+    expect(titleSelect.value).toBe('');
+
+    // Open CLI disclosure preview so we can verify preview queryKey reacts to taxonomyLanguage & taxonomyStrict.
+    fireEvent.click(screen.getByRole('radio', { name: /Installed CLI agent/ }));
+    const docSelect = await screen.findByRole<HTMLSelectElement>('combobox', { name: /See exactly what would be sent/ });
+    await within(docSelect).findByRole('option', { name: /lease/i });
+    fireEvent.change(docSelect, { target: { value: 'd_lease' } });
+    await screen.findByLabelText('Text that would be sent');
+    const initialPreviewCalls = previewSpy.mock.calls.length;
+
+    fireEvent.change(orgSelect, { target: { value: 'tr' } });
+    await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
+    await waitFor(() => expect(previewSpy.mock.calls.length).toBeGreaterThan(initialPreviewCalls));
+    expect((await screen.findByLabelText('Text that would be sent')).textContent).toContain('Organization language: tr');
+
+    const strictCalls = previewSpy.mock.calls.length;
+    fireEvent.click(radio(/Strict \(existing folders & categories only\)/));
+    await waitFor(async () => expect((await client.getSettings()).ai.taxonomyStrict).toBe(true));
+    await waitFor(() => expect(previewSpy.mock.calls.length).toBeGreaterThan(strictCalls));
+    expect((await screen.findByLabelText('Text that would be sent')).textContent).toContain('Taxonomy strictness: strict');
+
+    fireEvent.change(titleSelect, { target: { value: 'de' } });
+    await waitFor(async () => expect((await client.getSettings()).ai.titleLanguage).toBe('de'));
+  });
+
+  it('detects bilingual & nested folder duplicates, merges bottom-up via deleteEntity, and supports reverse Undo', async () => {
+    const client = createMockClient();
+    const receiptCat = (await client.getSidebar()).categories.find((c) => c.name === 'Receipt')!;
+    const receiptFld = await client.saveFolder({ name: 'Receipts' });
+    const groceriesFld = await client.saveFolder({ name: 'Groceries', parentId: receiptFld.id });
+    const fisCat = await client.saveCategory({ name: 'Fiş' });
+    const faturaTag = await client.saveTag({ name: 'Fatura' });
+    const invoiceTag = await client.saveTag({ name: 'Invoice' });
+    const fislerFld = await client.saveFolder({ name: 'Fişler' });
+    const marketFld = await client.saveFolder({ name: 'Market', parentId: fislerFld.id });
+
+    const delSpy = vi.spyOn(client, 'deleteEntity');
+    const undoSpy = vi.spyOn(client, 'undo');
+    setup('ai', client);
+
+    const cleanupSection = await screen.findByRole('region', { name: 'Bilingual duplicate cleanup' });
+    expect(await within(cleanupSection).findByText(/“Fiş”/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/→ Merge into Receipt \(/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/“Fatura”/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/→ Merge into Invoice \(/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/“Fişler \/ Market”/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/→ Merge into Receipts \/ Groceries \(/)).toBeTruthy();
+
+    const boxes = within(cleanupSection).getAllByRole<HTMLInputElement>('checkbox');
+    expect(boxes).toHaveLength(4);
+    expect(boxes.every((b) => b.checked)).toBe(true);
+    expect(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected (Undoable)' })).toBeTruthy();
+
+    // Uncheck one group and verify count updates, then re-check.
+    fireEvent.click(boxes[0]);
+    expect(within(cleanupSection).getByRole('button', { name: 'Merge 3 selected (Undoable)' })).toBeTruthy();
+    fireEvent.click(boxes[0]);
+
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected (Undoable)' }));
+
+    await waitFor(() => expect(delSpy).toHaveBeenCalledTimes(4));
+    // Deepest folder (Market -> Groceries) MUST be merged before parent folder (Fişler -> Receipts).
+    const folderCalls = delSpy.mock.calls.filter(([req]) => req.kind === 'folder').map(([req]) => req);
+    expect(folderCalls.map((c) => [c.id, c.replaceWith])).toEqual([
+      [marketFld.id, groceriesFld.id],
+      [fislerFld.id, receiptFld.id],
+    ]);
+    expect(delSpy.mock.calls.some(([req]) => req.kind === 'category' && req.id === fisCat.id && req.replaceWith === receiptCat.id && !req.dryRun)).toBe(true);
+    expect(delSpy.mock.calls.some(([req]) => req.kind === 'tag' && req.id === faturaTag.id && req.replaceWith === invoiceTag.id && !req.dryRun)).toBe(true);
+
+    const undoBtn = await within(cleanupSection).findByRole('button', { name: 'Undo merge' });
+    expect(within(cleanupSection).getByText(/Merged 4 bilingual duplicates/)).toBeTruthy();
+
+    const sidebarAfterMerge = await client.getSidebar();
+    expect(sidebarAfterMerge.categories.some((c) => c.id === fisCat.id)).toBe(false);
+    expect(sidebarAfterMerge.tags.some((t) => t.id === faturaTag.id)).toBe(false);
+    expect(sidebarAfterMerge.folders.some((f) => f.id === fislerFld.id || f.id === marketFld.id)).toBe(false);
+
+    // Undo restores in reverse order (last merged first -> parent folder before child folder).
+    const emittedUndoIds = (await Promise.all(delSpy.mock.results.map((r) => r.value))).map((v) => v.undoId);
+    fireEvent.click(undoBtn);
+    await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(4));
+    expect(undoSpy.mock.calls.map(([id]) => id)).toEqual([...emittedUndoIds].reverse());
+
+    await within(cleanupSection).findByRole('button', { name: 'Merge 4 selected (Undoable)' });
+    const sidebarAfterUndo = await client.getSidebar();
+    expect(sidebarAfterUndo.categories.some((c) => c.id === fisCat.id)).toBe(true);
+    expect(sidebarAfterUndo.folders.some((f) => f.id === marketFld.id)).toBe(true);
+  });
+
+  it('passes undoId to showToast on single-entity merge and preserves partial undoIds on mid-batch error', async () => {
+    const client = createMockClient();
+    const fisCat = await client.saveCategory({ name: 'Fiş' });
+    const faturaTag = await client.saveTag({ name: 'Fatura' });
+    await client.saveTag({ name: 'Invoice' });
+
+    // First test: single-group merge passes undoId to showToast.
+    const realDel = client.deleteEntity.bind(client);
+    setup('ai', client);
+    const cleanupSection = await screen.findByRole('region', { name: 'Bilingual duplicate cleanup' });
+    const boxes = await within(cleanupSection).findAllByRole<HTMLInputElement>('checkbox');
+    fireEvent.click(boxes[1]); // uncheck second group so only 1 entity merges
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 1 selected (Undoable)' }));
+
+    await waitFor(() => expect(useApp.getState().toast?.undoId).toBeTruthy());
+    await within(cleanupSection).findByRole('button', { name: 'Undo merge' });
+    // Undo via button so both groups exist again, then re-check the second group for partial-failure test.
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Undo merge' }));
+    await waitFor(async () => expect((await client.getSidebar()).categories.some((c) => c.id === fisCat.id)).toBe(true));
+    const boxesAfterUndo = await within(cleanupSection).findAllByRole<HTMLInputElement>('checkbox');
+    expect(boxesAfterUndo).toHaveLength(2);
+    fireEvent.click(boxesAfterUndo[1]);
+    await within(cleanupSection).findByRole('button', { name: 'Merge 2 selected (Undoable)' });
+
+    // Second test: fail on the 2nd deleteEntity call and verify first merge remains undoable.
+    let calls = 0;
+    client.deleteEntity = async (req) => {
+      calls++;
+      if (calls === 2) throw { class: 'conflict', message: 'a subfolder collision occurred' };
+      return realDel(req);
+    };
+    const undoSpy = vi.spyOn(client, 'undo');
+
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 2 selected (Undoable)' }));
+    const alert = await within(cleanupSection).findByRole('alert');
+    expect(alert.textContent).toBe('A subfolder collision occurred');
+    expect(within(cleanupSection).getByText(/Merged 1 duplicate before an error occurred/)).toBeTruthy();
+
+    // First entity (Fiş category) was merged, second (Fatura tag) stayed.
+    const midSidebar = await client.getSidebar();
+    expect(midSidebar.categories.some((c) => c.id === fisCat.id)).toBe(false);
+    expect(midSidebar.tags.some((t) => t.id === faturaTag.id)).toBe(true);
+
+    // Undo restores the partial merge cleanly.
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Undo merge' }));
+    await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(1));
+    await waitFor(async () => expect((await client.getSidebar()).categories.some((c) => c.id === fisCat.id)).toBe(true));
   });
 });

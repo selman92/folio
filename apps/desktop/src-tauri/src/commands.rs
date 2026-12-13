@@ -28,7 +28,7 @@ async fn run<T: Send + 'static>(h: &H<'_>, f: impl FnOnce(&Host) -> R<T> + Send 
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        list_documents, search, get_document, get_page, sidebar, library_status, get_suggestion,
+        list_documents, search, get_document, get_page, sidebar, library_status, get_home_summary, get_suggestion,
         import_preview, update_document, bulk_update, trash_documents, restore_documents,
         purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
         parse_receipt, import_receipt, list_pending_receipt_renders, finalize_receipt_render, start_phone_capture,
@@ -96,6 +96,17 @@ async fn sidebar(h: H<'_>) -> R<SidebarSummary> {
 #[tauri::command]
 async fn library_status(h: H<'_>) -> R<LibraryStatus> {
     run(&h, |h| store::library_status(&h.lib())).await
+}
+
+#[tauri::command]
+async fn get_home_summary(h: H<'_>) -> R<HomeSummary> {
+    run(&h, |h| {
+        let lib = h.lib();
+        let mut summary = catalog::home_summary(&lib)?;
+        h.fill_all(&lib, &mut summary.needs_review_items)?;
+        Ok(summary)
+    })
+    .await
 }
 
 #[tauri::command]

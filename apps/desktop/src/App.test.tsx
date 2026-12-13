@@ -31,14 +31,49 @@ function renderApp(client: DocumentClient = createMockClient()) {
 }
 
 const documents = (name = 'Documents') => screen.findByRole('list', { name });
+const openLibrary = async () => {
+  const nav = screen.getByRole('navigation', { name: 'Library navigation' });
+  fireEvent.click(await within(nav).findByRole('button', { name: /^Library/ }));
+  return documents();
+};
 const search = (text: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search documents' }), { target: { value: text } });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('app frame', () => {
+  it('starts on Home, opens a Home document in ReaderOverlay, and Escape returns focus to the Home row', async () => {
+    renderApp();
+    expect(useApp.getState().view).toBe('home');
+    const nav = screen.getByRole('navigation', { name: 'Library navigation' });
+    const homeNav = await within(nav).findByRole('button', { name: 'Home' });
+    expect(homeNav.getAttribute('aria-current')).toBe('page');
+
+    const desk = await screen.findByRole('list', { name: 'Document desk items' });
+    const row = await within(desk).findByRole('button', { name: /^Apartment lease/ });
+    row.focus();
+    fireEvent.click(row);
+
+    expect(await screen.findByRole('dialog', { name: 'Document reader' })).toBeTruthy();
+    expect(useApp.getState().view).toBe('home');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(useApp.getState().view).toBe('home');
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it('transitions from Home to Library search results when typing in Topbar search', async () => {
+    renderApp();
+    expect(useApp.getState().view).toBe('home');
+    search('deposit');
+    const list = await documents('Search results');
+    expect(useApp.getState().view).toBe('library');
+    expect(await within(list).findByRole('button', { name: /^Apartment lease/ })).toBeTruthy();
+  });
+
   it('renders the mock library in both themes', async () => {
     act(() => useApp.getState().setTheme('vellum'));
     renderApp();
-    const list = await documents();
+    const list = await openLibrary();
     expect(await within(list).findByText('Apartment lease')).toBeTruthy();
     expect(within(list).getAllByRole('listitem')).toHaveLength(10);
     expect(document.documentElement.dataset.theme).toBe('vellum');
@@ -95,11 +130,13 @@ describe('selection', () => {
   it('keeps a just-added document open when its view was cached without it (scan, receipt)', async () => {
     const client = createMockClient();
     renderApp(client);
-    await within(await documents()).findByText('Apartment lease'); // the Library list is now cached
+    await within(await openLibrary()).findByText('Apartment lease'); // the Library list is now cached
     act(() => useApp.getState().setScope({ kind: 'inbox' }));
     await documents();
     const r = await client.importScan({ paths: ['C:\\a.jpg'], idempotencyKey: 'k-new' });
     const id = r.documentIds[0];
+    // Flush mockClient's queueMicrotask(documentsChanged) so EventBridge marks cached queries stale before switching back.
+    await Promise.resolve();
     act(() => {
       useApp.getState().setScope({ kind: 'library' });
       useApp.getState().open(id);
@@ -120,7 +157,7 @@ describe('selection', () => {
       },
     };
     renderApp(client);
-    await documents();
+    await openLibrary();
     const loaded = useApp.getState().selectedId;
     const all = (await mock.listDocuments({ scope: { kind: 'library' }, filters: emptyFilters(), sort: 'newest', limit: 500 })).items;
     const deep = all[all.length - 1].id;
@@ -147,7 +184,7 @@ describe('search', () => {
       },
     };
     renderApp(client);
-    await documents();
+    await openLibrary();
     search('invoice');
     await sleep(150); // past the debounce, so the slow request is in flight
     search('deposit');
@@ -165,7 +202,7 @@ describe('keyboard: layers, shortcuts and focus', () => {
 
   it('Ctrl+K and I do nothing behind a dialog; Ctrl+K still works from the library', async () => {
     renderApp();
-    await documents();
+    await openLibrary();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     const tab = screen.getByRole('tab', { name: /General/ });
     tab.focus();
@@ -209,7 +246,7 @@ describe('keyboard: layers, shortcuts and focus', () => {
 
   it('Undo in a toast sends focus back to where it was', async () => {
     renderApp();
-    await documents();
+    await openLibrary();
     const box = screen.getByRole('searchbox', { name: 'Search documents' });
     act(() => useApp.getState().showToast('Moved to Trash', 'u_missing'));
     const undo = await screen.findByRole('button', { name: 'Undo' });
@@ -224,10 +261,10 @@ describe('keyboard: layers, shortcuts and focus', () => {
     renderApp();
     const ada = await within(nav()).findByRole('button', { name: /^Ada Kaya/ });
     const stops = [...nav().querySelectorAll<HTMLElement>('.shell-nav-item, .shell-nav-manage')].filter((b) => b.tabIndex === 0);
-    expect(stops.map((b) => b.textContent)).toEqual([expect.stringMatching(/^Library/)]);
+    expect(stops.map((b) => b.textContent)).toEqual([expect.stringMatching(/^Home/)]);
     stops[0].focus();
     fireEvent.keyDown(stops[0], { key: 'ArrowDown' });
-    expect(document.activeElement?.textContent).toMatch(/^Inbox/);
+    expect(document.activeElement?.textContent).toMatch(/^Library/);
     ada.focus();
     fireEvent.keyDown(ada, { key: 'ArrowRight' });
     expect(document.activeElement).toBe(within(nav()).getByRole('button', { name: 'Manage Ada Kaya…' }));
@@ -252,7 +289,7 @@ describe('keyboard: layers, shortcuts and focus', () => {
     })) as unknown as typeof window.matchMedia;
     try {
       renderApp();
-      await documents();
+      await openLibrary();
       const toggle = screen.getByRole('button', { name: 'Library navigation' });
       toggle.focus();
       fireEvent.click(toggle);
@@ -269,7 +306,7 @@ describe('keyboard: layers, shortcuts and focus', () => {
 
   it('keeps focus nearby when the focused control is removed', async () => {
     renderApp();
-    const list = await documents();
+    const list = await openLibrary();
     const rows = await within(list).findAllByRole('button', { name: /^(IMG_4821|Residence 04)/ });
     rows[0].focus();
     fireEvent.keyDown(rows[0], { key: 'ArrowDown', shiftKey: true });
@@ -290,7 +327,7 @@ describe('Add files menu', () => {
       return [];
     };
     renderApp(client);
-    await documents();
+    await openLibrary();
     const add = screen.getByRole('button', { name: 'Add files' });
     expect(add.getAttribute('aria-haspopup')).toBe('menu');
     fireEvent.click(add);
@@ -308,7 +345,7 @@ describe('Add files menu', () => {
 describe('keyboard and batch actions', () => {
   it('arrows move focus, Shift+arrow selects a range, and Trash offers one Undo', async () => {
     renderApp();
-    const list = await documents();
+    const list = await openLibrary();
     const rows = await within(list).findAllByRole('button', { name: /^(IMG_4821|Residence 04|Studio invoice)/ });
     rows[0].focus();
     fireEvent.keyDown(rows[0], { key: 'ArrowDown' });
@@ -329,7 +366,7 @@ describe('keyboard and batch actions', () => {
 
   it('Delete on the last document keeps focus in the list', async () => {
     renderApp();
-    const list = await documents();
+    const list = await openLibrary();
     const first = (await within(list).findAllByRole('button'))[0];
     first.focus();
     fireEvent.keyDown(first, { key: 'End' });

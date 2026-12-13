@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, type DocumentClient } from '../client';
@@ -15,21 +15,69 @@ afterEach(() => {
 });
 
 function setup(client: DocumentClient = createMockClient()) {
-  render(
+  const result = render(
     <ClientProvider client={client}>
       <Sidebar />
       <ManageHost />
       <ImportHost />
     </ClientProvider>,
   );
-  return client;
+  return { client, ...result };
 }
+
+async function findFolderButton(name: string) {
+  const actions = await screen.findByRole('button', { name: `Folder actions for ${name}` });
+  const row = actions.closest('.shell-nav-row') as HTMLElement;
+  return within(row).getByRole('button', { name: new RegExp(`^${name}`) });
+}
+
+describe('Primary navigation', () => {
+  it('places Home above Library, activates Home at startup, and switches cleanly', async () => {
+    const { container } = setup();
+    const homeNav = screen.getByRole('button', { name: 'Home' });
+    const libraryNav = await screen.findByRole('button', { name: /^Library/ });
+
+    // Home sits above Library in .shell-nav-wrap.
+    const navButtons = [...container.querySelectorAll('.shell-nav-wrap > .shell-nav-item')];
+    expect(navButtons[0]).toBe(homeNav);
+    expect(navButtons[1]).toBe(libraryNav);
+
+    // At startup (view === 'home'), only Home carries aria-current="page" and roving tabIndex=0.
+    expect(homeNav.getAttribute('aria-current')).toBe('page');
+    expect(homeNav.tabIndex).toBe(0);
+    expect(libraryNav.getAttribute('aria-current')).toBeNull();
+    expect(libraryNav.tabIndex).toBe(-1);
+
+    const activeItems = [...container.querySelectorAll('[aria-current="page"]')];
+    expect(activeItems).toEqual([homeNav]);
+
+    // Switching to Library activates Library and clears Home.
+    fireEvent.click(libraryNav);
+    expect(useApp.getState().view).toBe('library');
+    expect(useApp.getState().scope).toEqual({ kind: 'library' });
+    expect(homeNav.getAttribute('aria-current')).toBeNull();
+    expect(libraryNav.getAttribute('aria-current')).toBe('page');
+
+    // Switching to a folder activates the folder; clicking Home returns to Home and clears folder active state.
+    const homeFolder = await findFolderButton('Home');
+    fireEvent.click(homeFolder);
+    expect(useApp.getState().view).toBe('library');
+    expect(useApp.getState().scope).toEqual({ kind: 'folder', id: 'f_home' });
+    expect(homeFolder.getAttribute('aria-current')).toBe('page');
+
+    fireEvent.click(homeNav);
+    expect(useApp.getState().view).toBe('home');
+    expect(homeNav.getAttribute('aria-current')).toBe('page');
+    expect(homeFolder.getAttribute('aria-current')).toBeNull();
+    expect([...container.querySelectorAll('[aria-current="page"]')]).toEqual([homeNav]);
+  });
+});
 
 describe('Folder context menu', () => {
   it('opens on right-click and supports inline rename, new subfolder, export, and delete', async () => {
-    const client = setup();
+    const { client } = setup();
     const exportSpy = vi.spyOn(client, 'exportDocuments');
-    const homeBtn = await screen.findByRole('button', { name: /^Home/ });
+    const homeBtn = await findFolderButton('Home');
 
     // Right-click opens the folder context menu with common actions.
     fireEvent.contextMenu(homeBtn, { clientX: 80, clientY: 120 });
@@ -81,7 +129,7 @@ describe('Folder context menu', () => {
     await client.updateSettings({ ...cur, ai: { ...cur.ai, provider: 'rules' } });
     setup(client);
 
-    const homeBtn = await screen.findByRole('button', { name: /^Home/ });
+    const homeBtn = await findFolderButton('Home');
     fireEvent.contextMenu(homeBtn, { clientX: 80, clientY: 120 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reorganize with AI' }));
 
@@ -91,7 +139,7 @@ describe('Folder context menu', () => {
 
   it('gives focus back to the folder row when the menu closes with Escape (keyboard and right-click)', async () => {
     setup();
-    const homeBtn = await screen.findByRole('button', { name: /^Home/ });
+    const homeBtn = await findFolderButton('Home');
     homeBtn.focus();
     fireEvent.keyDown(homeBtn, { key: 'ContextMenu' });
     const menu = screen.getByRole('menu', { name: 'Home folder actions' });

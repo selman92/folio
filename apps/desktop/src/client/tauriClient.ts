@@ -27,6 +27,7 @@ export function createTauriClient(): DocumentClient {
     getPage: (req) => call('get_page', { req }),
     getSidebar: () => call('sidebar'),
     getLibraryStatus: () => call('library_status'),
+    getHomeSummary: () => call('get_home_summary'),
     getSuggestion: (documentId) => call('get_suggestion', { documentId }),
     previewImport: (req) => call('import_preview', { req }),
     updateDocument: (req) => call('update_document', { req }),

@@ -7,7 +7,10 @@
 //! Undo semantics: a field is reverted only while it still holds the value the action set.
 //! Fields changed since are left as they are and listed in the `UndoReport`.
 
+mod home;
 mod log;
+
+pub use home::home_summary;
 
 use std::collections::{BTreeMap, BTreeSet};
 

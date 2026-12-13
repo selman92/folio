@@ -6,18 +6,22 @@ import {
   type AiProvider, type AiSettings, type CliPreset, type Settings,
 } from '../client';
 import { Button, Checkbox, Chip, Icon, OptionMenu, type MenuOption } from '../ui';
+import { AgentIcon } from './AgentIcon';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
 import { findTaxonomyDuplicates, type TaxonomyDuplicateGroup } from './taxonomyDuplicates';
 
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'Folio makes no filing suggestions.' },
   { id: 'rules', label: 'Rules only (on this device)', hint: 'Basic keyword & date rules (not an AI model). Cannot understand document meaning or write descriptive titles. Nothing leaves this computer.' },
-  { id: 'cli', label: 'Installed CLI agent', hint: 'Real AI (Claude Code or Codex) that reads and understands each document to write explanatory names and pick categories. Usually sends extracted text to the cloud.' },
+  { id: 'cli', label: 'Installed CLI agent', hint: 'Real AI (Claude Code, Codex, Gemini CLI, OpenCode, GitHub Copilot, or a custom command) that reads and understands each document. Usually sends extracted text to the cloud.' },
 ];
 
 const PRESETS: { id: CliPreset; label: string }[] = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
+  { id: 'gemini', label: 'Gemini CLI' },
+  { id: 'opencode', label: 'OpenCode' },
+  { id: 'copilot', label: 'GitHub Copilot' },
   { id: 'custom', label: 'Custom command' },
 ];
 
@@ -416,7 +420,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       <fieldset className="set-field">
         <legend>Agent</legend>
         {PRESETS.map((p) => (
-          <label key={p.id} className="set-radio">
+          <label key={p.id} className="set-radio set-agent-radio">
             <input
               type="radio"
               name="set-preset"
@@ -426,6 +430,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
                 retarget(p.id, p.id === 'custom' ? command.trim() : ai.cliCommand);
               }}
             />
+            <AgentIcon preset={p.id} />
             <span>
               <span className="set-strong">{p.label}</span>
               <span className={`set-hint${p.id !== 'custom' && agents.data && !info(p.id)?.found ? ' set-error' : ''}`}>{detail(p.id)}</span>

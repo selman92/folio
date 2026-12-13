@@ -387,7 +387,10 @@ fn preview_is_exactly_what_the_cli_receives_even_before_it_is_enabled() {
 fn detect_reports_both_presets() {
     // Runs only `<cli> --version` locally; nothing is sent anywhere.
     let found = suggest::detect_cli_agents().unwrap();
-    assert_eq!(found.iter().map(|a| a.preset.clone()).collect::<Vec<_>>(), [CliPreset::Claude, CliPreset::Codex]);
+    assert_eq!(
+        found.iter().map(|a| a.preset.clone()).collect::<Vec<_>>(),
+        [CliPreset::Claude, CliPreset::Codex, CliPreset::Gemini, CliPreset::Opencode, CliPreset::Copilot]
+    );
     for a in &found {
         assert_eq!(a.found, a.path.is_some());
         if !a.found {

@@ -1296,6 +1296,9 @@ export function createMockClient(): DocumentClient {
       return [
         { preset: 'claude' as const, found: true, path: 'C:\\Tools\\claude.exe', version: '2.1.0' },
         { preset: 'codex' as const, found: false, path: null, version: null },
+        { preset: 'gemini' as const, found: true, path: 'C:\\Tools\\gemini.cmd', version: '0.38.0' },
+        { preset: 'opencode' as const, found: false, path: null, version: null },
+        { preset: 'copilot' as const, found: false, path: null, version: null },
       ];
     },
 

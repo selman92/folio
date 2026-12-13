@@ -40,6 +40,26 @@
 .set-radio:hover { border-color: var(--ink-3); }
 .set-radio:has(:checked) { border-color: var(--ink-3); background: var(--bg-rail); }
 .set-radio input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
+.set-agent-radio { align-items: center; }
+.set-agent-radio input { margin: 0; }
+.set-agent-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-well);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.set-agent-icon[data-agent="claude"] { color: #D97757; background: rgba(217, 119, 87, .12); border-color: rgba(217, 119, 87, .24); }
+.set-agent-icon[data-agent="gemini"] { color: #4E8CFF; background: rgba(78, 140, 255, .12); border-color: rgba(78, 140, 255, .24); }
+.set-agent-icon[data-agent="opencode"] { color: #2D9D78; background: rgba(45, 157, 120, .12); border-color: rgba(45, 157, 120, .24); }
+.set-agent-icon[data-agent="copilot"] { color: #7C6BF0; background: rgba(124, 107, 240, .12); border-color: rgba(124, 107, 240, .24); }
+.set-agent-icon[data-agent="codex"] { color: var(--ink); }
+.set-agent-icon[data-agent="custom"] { color: var(--ink-2); }
 
 .set-input { width: 100%; height: 32px; padding: 0 10px; font-size: 0.7813rem; color: var(--ink); background: var(--bg-input); border: 1px solid var(--line-field); border-radius: 8px; }
 .set-input:focus { border-color: var(--ink-3); }

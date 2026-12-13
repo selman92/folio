@@ -908,6 +908,9 @@ contract! {
         #[default]
         Claude,
         Codex,
+        Gemini,
+        Opencode,
+        Copilot,
         Custom,
     }
 

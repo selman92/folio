@@ -101,6 +101,28 @@ describe('AI opt-in', () => {
     expect(button('Turn on and send text to my-agent').disabled).toBe(false);
   });
 
+  it('renders icons for all supported agents and enables Gemini CLI preset', async () => {
+    const client = createMockClient();
+    const enableCli = vi.spyOn(client, 'enableCliProvider');
+    setup('ai', client);
+
+    fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
+    await screen.findByText(/Found at C:\\Tools\\gemini\.cmd/);
+
+    for (const preset of ['claude', 'codex', 'gemini', 'opencode', 'copilot', 'custom']) {
+      expect(document.querySelector(`.set-agent-icon[data-agent="${preset}"] svg`)).toBeTruthy();
+    }
+    expect(screen.getByRole('radio', { name: /^OpenCode/ })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /^GitHub Copilot/ })).toBeTruthy();
+
+    fireEvent.click(radio(/^Gemini CLI/));
+    const enable = button('Turn on and send text to Gemini CLI');
+    await waitFor(() => expect(enable.disabled).toBe(false));
+    fireEvent.click(enable);
+    await waitFor(() => expect(enableCli).toHaveBeenCalledWith({ cliPreset: 'gemini', cliCommand: '' }));
+    expect(await screen.findByText('Now: Sends text to Gemini CLI')).toBeTruthy();
+  });
+
   it('turning the provider off clears the acceptance', async () => {
     const client = await cliOnClient();
     const update = vi.spyOn(client, 'updateSettings');

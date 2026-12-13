@@ -120,6 +120,9 @@ fn preset_label(ai: &AiSettings) -> String {
     match ai.cli_preset {
         CliPreset::Claude => "Claude Code".into(),
         CliPreset::Codex => "Codex".into(),
+        CliPreset::Gemini => "Gemini CLI".into(),
+        CliPreset::Opencode => "OpenCode".into(),
+        CliPreset::Copilot => "GitHub Copilot".into(),
         CliPreset::Custom => ai
             .cli_command
             .split_whitespace()
@@ -342,21 +345,34 @@ pub fn preview_payload(lib: &Library, document_id: &str) -> Result<SuggestionPay
 
 /// `detectCliAgents`: which CLI presets are installed, with path and version.
 pub fn detect_cli_agents() -> Result<Vec<CliAgentInfo>, FolioError> {
-    Ok([(CliPreset::Claude, "claude"), (CliPreset::Codex, "codex")]
-        .into_iter()
-        .map(|(preset, name)| {
-            let path = cli::which(name);
-            let version = path
-                .as_ref()
-                .and_then(|p| {
-                    let argv = [p.display().to_string(), "--version".into()];
-                    cli::run(&argv, &[], b"", Duration::from_secs(10), 4096).ok()
+    let probes = [
+        (CliPreset::Claude, "claude"),
+        (CliPreset::Codex, "codex"),
+        (CliPreset::Gemini, "gemini"),
+        (CliPreset::Opencode, "opencode"),
+        (CliPreset::Copilot, "copilot"),
+    ];
+    let results = std::thread::scope(|s| {
+        let handles: Vec<_> = probes
+            .into_iter()
+            .map(|(preset, name)| {
+                s.spawn(move || {
+                    let path = cli::which(name);
+                    let version = path
+                        .as_ref()
+                        .and_then(|p| {
+                            let argv = [p.display().to_string(), "--version".into()];
+                            cli::run(&argv, &[], b"", Duration::from_secs(10), 4096).ok()
+                        })
+                        .and_then(|out| String::from_utf8_lossy(&out).lines().next().map(|l| l.trim().chars().take(100).collect()))
+                        .filter(|v: &String| !v.is_empty());
+                    CliAgentInfo { preset, found: path.is_some(), path: path.map(|p| p.display().to_string()), version }
                 })
-                .and_then(|out| String::from_utf8_lossy(&out).lines().next().map(|l| l.trim().chars().take(100).collect()))
-                .filter(|v: &String| !v.is_empty());
-            CliAgentInfo { preset, found: path.is_some(), path: path.map(|p| p.display().to_string()), version }
-        })
-        .collect())
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    Ok(results)
 }
 
 // ---------------------------------------------------------------------------

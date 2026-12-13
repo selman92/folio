@@ -525,6 +525,8 @@ impl Mail {
             )
         });
         let _ = std::fs::remove_dir_all(&dir);
+        // And the library's and Folio's folders once empty (`remove_dir` refuses otherwise).
+        dir.ancestors().skip(1).take(2).for_each(|d| drop(std::fs::remove_dir(d)));
         let receipt = receipt?;
         // The temporary path means nothing later; say where the bytes came from instead.
         lib.write(|tx| {

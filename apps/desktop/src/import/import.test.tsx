@@ -45,7 +45,7 @@ describe('Add files', () => {
 
     act(() => requestImport('folder'));
     await screen.findByText('1 file is already in your library');
-    expect(screen.getByText('1 hidden or system files')).toBeTruthy();
+    expect(screen.getByText('1 hidden or system file')).toBeTruthy();
     expect(screen.getByText('1 too large')).toBeTruthy();
     expect(button('Add 1 document')).toBeTruthy();
 
@@ -65,6 +65,32 @@ describe('Add files', () => {
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(2));
     expect(batch.mock.calls[1][0]).toMatchObject({ onDuplicate: 'skip', keepSubfolders: false });
     expect(batch.mock.calls[1][0].idempotencyKey).not.toBe(first.idempotencyKey);
+  });
+
+  it('while adding, keeps its counts and offers no Cancel that would not cancel', async () => {
+    let emit: (e: FolioEvent) => void = () => {};
+    let finish: () => void = () => {};
+    const client = setup((c) => {
+      const subscribe = c.subscribe.bind(c);
+      c.subscribe = (l) => {
+        emit = l;
+        return subscribe(l);
+      };
+      const batch = c.importBatch.bind(c);
+      c.importBatch = (r) => new Promise((resolve) => { finish = () => void batch(r).then(resolve); });
+    });
+    const preview = vi.spyOn(client, 'previewImport');
+    act(() => requestImport('files'));
+    fireEvent.click(await screen.findByRole('button', { name: /^Add \d+ document/ }));
+    expect(await screen.findByRole('button', { name: 'Adding…' })).toBeTruthy();
+    expect(button('Cancel').hasAttribute('disabled')).toBe(true);
+
+    // The library changes as our own files land; the preview must not recount them as duplicates.
+    act(() => emit({ type: 'documentsChanged', seq: 99, documentIds: ['d_new'] }));
+    await new Promise((r) => setTimeout(r, 700));
+    expect(preview).toHaveBeenCalledTimes(1);
+    act(() => finish());
+    await waitFor(() => expect(useImport.getState().flow).toBeNull());
   });
 
   it('blocks the import when the library drive is out of space', async () => {

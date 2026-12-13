@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { App } from './App';
 import { useApp } from './app/state';
-import { ClientProvider, createMockClient, type DocumentClient } from './client';
+import { ClientProvider, createMockClient, emptyFilters, type DocumentClient } from './client';
 import { tabbables } from './ui';
 
 const initial = useApp.getState();
@@ -107,6 +107,27 @@ describe('selection', () => {
     await within(await documents()).findByRole('button', { name: /^Scan / });
     await sleep(50);
     expect(useApp.getState().selectedId).toBe(id);
+  });
+
+  it('keeps a just-added document open when it sits on a page of the view not loaded yet', async () => {
+    const mock = createMockClient();
+    // A long view: the first page holds two documents and more follow.
+    const client: DocumentClient = {
+      ...mock,
+      async listDocuments(req) {
+        const all = await mock.listDocuments({ ...req, cursor: undefined, limit: 500 });
+        return req.cursor ? { ...all, items: all.items.slice(2), nextCursor: null } : { ...all, items: all.items.slice(0, 2), nextCursor: 'more' };
+      },
+    };
+    renderApp(client);
+    await documents();
+    const loaded = useApp.getState().selectedId;
+    const all = (await mock.listDocuments({ scope: { kind: 'library' }, filters: emptyFilters(), sort: 'newest', limit: 500 })).items;
+    const deep = all[all.length - 1].id;
+    act(() => useApp.getState().open(deep));
+    await sleep(100);
+    expect(loaded).not.toBe(deep);
+    expect(useApp.getState().selectedId).toBe(deep);
   });
 });
 

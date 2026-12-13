@@ -31,7 +31,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         list_documents, search, get_document, get_page, sidebar, library_status, get_home_summary, get_suggestion,
         import_preview, update_document, bulk_update, trash_documents, restore_documents,
         purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
-        parse_receipt, import_receipt, list_pending_receipt_renders, finalize_receipt_render, start_phone_capture,
+        parse_receipt, get_document_receipt, parse_document_receipt, import_receipt, list_pending_receipt_renders, finalize_receipt_render, start_phone_capture,
         stop_phone_capture, phone_capture_status,
         cancel_import, set_processing_paused, retry_failed, list_failures, prioritize,
         get_watch_folder, set_watch_folder, export_documents, backup_now, backup_status,
@@ -208,6 +208,16 @@ async fn import_scan(h: H<'_>, req: ImportScanRequest) -> R<ImportBatchReceipt> 
 #[tauri::command]
 async fn parse_receipt(h: H<'_>, req: ParseReceiptRequest) -> R<ParsedReceipt> {
     run(&h, move |h| h.parse_receipt(req)).await
+}
+
+#[tauri::command]
+async fn get_document_receipt(h: H<'_>, document_id: String) -> R<Option<ParsedReceipt>> {
+    run(&h, move |h| folio_core::scan::get_document_receipt(&h.lib(), &document_id)).await
+}
+
+#[tauri::command]
+async fn parse_document_receipt(h: H<'_>, document_id: String) -> R<ParsedReceipt> {
+    run(&h, move |h| folio_core::scan::parse_document_receipt(&h.lib(), &document_id)).await
 }
 
 #[tauri::command]

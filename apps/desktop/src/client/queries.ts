@@ -10,6 +10,7 @@ export const queryKeys = {
   document: (id: string) => ['document', id] as const,
   page: (req: GetPageRequest) => ['page', req] as const,
   suggestion: (documentId: string) => ['suggestion', documentId] as const,
+  documentReceipt: (documentId: string) => ['documentReceipt', documentId] as const,
   notes: (documentId: string) => ['notes', documentId] as const,
   sidebar: ['sidebar'] as const,
   homeSummary: ['homeSummary'] as const,
@@ -64,6 +65,15 @@ export function usePage(req: GetPageRequest | null) {
 export function useSuggestion(documentId: string | null) {
   const client = useClient();
   return useQuery({ queryKey: queryKeys.suggestion(documentId ?? ''), queryFn: () => client.getSuggestion(documentId!), enabled: !!documentId });
+}
+
+export function useDocumentReceipt(documentId: string | null) {
+  const client = useClient();
+  return useQuery({
+    queryKey: queryKeys.documentReceipt(documentId ?? ''),
+    queryFn: () => client.getDocumentReceipt(documentId!),
+    enabled: !!documentId,
+  });
 }
 
 export function useNotes(documentId: string | null) {

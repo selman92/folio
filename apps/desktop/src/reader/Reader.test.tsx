@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, type DocumentClient } from '../client';
 import { useImport } from '../import/actions';
-import { parseStructuredReceipt, receiptToCsv } from './parseReceiptText';
+import { looksLikeParsableReceipt, parseStructuredReceipt, receiptToCsv } from './parseReceiptText';
 import { Reader } from './Reader';
 import { nextZoom, useReader } from './readerState';
 
@@ -216,5 +216,110 @@ describe('Reader', () => {
     expect(parsed!.currency).toBe('₺');
     expect(parsed!.items).toHaveLength(2);
     expect(receiptToCsv(parsed!)).toContain('"Ekmek, Tam Buğday",,₺35.00');
+  });
+
+  it('parses Migros e-Arşiv Fatura PDFs into live Receipt and Items views and supports Parse with AI', async () => {
+    const migrosPdfText = [
+      'MİGROS TİCARET.A.Ş.',
+      'e-Arşiv Fatura',
+      'Mağaza: 5523-5M HIPER 5M EDİRNE KİPA AVM',
+      'Fatura Tarihi: 16-05-2026',
+      'Düzenleme Saati: 08:29:00',
+      'Sipariş No: 876922617',
+      'Ürün Kodu Ürün Barkodu Ürün Adı Miktar Birim Birim Fiyat Brüt Tutar İskonto Tutar İsk. Sonrası Brüt Tutar KDV',
+      '11010010 8690565100530 PINAR SÜT 1 L 1 Adet 75,00 75.00 75.00 1',
+      '28087000 0414048000005 DOMATES SALKIM KG 1 Kg 154,50 154.50 154.50 1',
+      '31100290 8001841742236 PRIMA PRM.CARE EKO 2 BEDEN 4-8 KG 60 ADET 4 Adet 899,95 3599.80 1799.90 1799.90 10',
+      'ARA TOPLAM : 2251.80',
+      'TUTAR İNDİRİMLERİ : 0.00',
+      'FATURA TOPLAMI : 2251.80',
+      'TOPLAM KDV : 184.24',
+    ].join('\n');
+
+    const local = parseStructuredReceipt(migrosPdfText);
+    expect(local).not.toBeNull();
+    expect(local!.merchant).toBe('MİGROS');
+    expect(local!.subtitle).toBe('5523-5M HIPER 5M EDİRNE KİPA AVM');
+    expect(local!.dateTime).toBe('2026-05-16 08:29');
+    expect(local!.receiptNumber).toBe('876922617');
+    expect(local!.items).toHaveLength(3);
+    expect(local!.items[2]).toMatchObject({
+      name: 'PRIMA PRM.CARE EKO 2 BEDEN 4-8 KG 60 ADET',
+      quantity: '4 Adet × 899.95',
+      price: '₺1799.90',
+    });
+    expect(local!.total).toBe('₺2251.80');
+    expect(local!.tax).toBe('₺184.24');
+
+    const parseSpy = vi.fn();
+    setup({ selectedId: 'd_invoice', page: 1 }, (c) => {
+      const getPage = c.getPage.bind(c);
+      c.getPage = async (r) => ({ ...(await getPage(r)), extractedText: migrosPdfText });
+      c.parseDocumentReceipt = async (id) => {
+        parseSpy(id);
+        return {
+          title: '2026-05-16 Migros Market Fişi',
+          merchant: 'MİGROS',
+          subtitle: 'EDİRNE KİPA AVM',
+          date: '2026-05-16',
+          time: '08:29',
+          receiptNumber: '876922617',
+          currency: '₺',
+          items: [
+            { name: 'Pınar Süt 1L', price: '75.00' },
+            { name: 'Domates Salkım', quantity: '1 Kg', price: '154.50' },
+          ],
+          subtotal: '229.50',
+          tax: '18.42',
+          total: '229.50',
+          rawText: migrosPdfText,
+          parser: 'cli:claude',
+        };
+      };
+    });
+
+    await screen.findByAltText('Page 1 of Studio invoice');
+    expect(screen.getByRole('tab', { name: 'Image' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Receipt' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Items' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Receipt' }));
+    const receiptImg = await screen.findByAltText('Receipt view of Studio invoice');
+    expect(receiptImg.getAttribute('src')).toContain('data:image/svg+xml');
+    expect(screen.getByText('Parsed locally')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clean up with AI' }));
+    await waitFor(() => expect(parseSpy).toHaveBeenCalledWith('d_invoice'));
+    expect(await screen.findByText('Parsed by Claude Code')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Re-parse with AI' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Items' }));
+    expect(await screen.findByText('Pınar Süt 1L')).toBeTruthy();
+    expect(screen.getByText('Domates Salkım')).toBeTruthy();
+  });
+
+  it('offers Parse receipt button for unrecognized retail receipts and switches to Receipt view after parsing', async () => {
+    const messyReceiptText = [
+      'MARKET EXPRES',
+      'KDV 18.00',
+      'ARA TOPLAM 180.00',
+      'GENEL TOPLAM 198.00',
+    ].join('\n');
+    expect(looksLikeParsableReceipt(messyReceiptText)).toBe(true);
+    expect(looksLikeParsableReceipt('This is an ordinary apartment lease agreement.')).toBe(false);
+
+    setup({ selectedId: 'd_invoice', page: 1 }, (c) => {
+      const getPage = c.getPage.bind(c);
+      c.getPage = async (r) => ({ ...(await getPage(r)), extractedText: messyReceiptText });
+    });
+
+    await screen.findByAltText('Page 1 of Studio invoice');
+    expect(screen.queryByRole('tab', { name: 'Receipt' })).toBeNull();
+    const parseBtn = await screen.findByRole('button', { name: 'Parse receipt' });
+    fireEvent.click(parseBtn);
+
+    expect(await screen.findByAltText('Receipt view of Studio invoice')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Receipt' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Items' })).toBeTruthy();
   });
 });

@@ -134,6 +134,10 @@ export interface DocumentClient {
   importScan(req: ImportScanRequest): Promise<ImportBatchReceipt>;
   /** OCRs and parses receipt image(s)/PDF into structured items for preview before saving. */
   parseReceipt(req: ParseReceiptRequest): Promise<ParsedReceipt>;
+  /** Cached structured receipt parse for an existing document, if any. */
+  getDocumentReceipt(documentId: string): Promise<ParsedReceipt | null>;
+  /** Parses an existing document's extracted text into structured receipt items (AI CLI when enabled, else local rules) and caches it. */
+  parseDocumentReceipt(documentId: string): Promise<ParsedReceipt>;
   /** Saves a generated receipt PNG as the document and preserves original photo(s) as source. */
   importReceipt(req: ImportReceiptRequest): Promise<ImportBatchReceipt>;
   /** Lists headlessly imported receipts waiting for the desktop UI to render their PNG. */

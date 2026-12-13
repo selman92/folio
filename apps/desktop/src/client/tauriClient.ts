@@ -45,6 +45,8 @@ export function createTauriClient(): DocumentClient {
     importBatch: (req) => call('import_batch', { req }),
     importScan: (req) => call('import_scan', { req }),
     parseReceipt: (req) => call('parse_receipt', { req }),
+    getDocumentReceipt: (documentId) => call('get_document_receipt', { documentId }),
+    parseDocumentReceipt: (documentId) => call('parse_document_receipt', { documentId }),
     importReceipt: (req) => call('import_receipt', { req }),
     listPendingReceiptRenders: () => call('list_pending_receipt_renders'),
     finalizeReceiptRender: (req) => call('finalize_receipt_render', { req }),

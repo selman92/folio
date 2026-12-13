@@ -32,6 +32,9 @@ interface ReceiptItemsViewProps {
   receipt: StructuredReceipt;
   rawText: string;
   highlightTerm: string;
+  parser?: string | null;
+  parsingAi?: boolean;
+  onParseWithAi?: () => void;
 }
 
 /**
@@ -39,7 +42,15 @@ interface ReceiptItemsViewProps {
  * live item filter with dynamic filtered subtotal, crisp selectable item table,
  * and one-click Copy / CSV / Raw text / Original scan actions.
  */
-export function ReceiptItemsView({ doc, receipt, rawText, highlightTerm }: ReceiptItemsViewProps) {
+export function ReceiptItemsView({
+  doc,
+  receipt,
+  rawText,
+  highlightTerm,
+  parser,
+  parsingAi,
+  onParseWithAi,
+}: ReceiptItemsViewProps) {
   const client = useClient();
   const [filter, setFilter] = useState('');
   const [showRaw, setShowRaw] = useState(false);
@@ -117,6 +128,11 @@ export function ReceiptItemsView({ doc, receipt, rawText, highlightTerm }: Recei
           <Button className="rd-ledger-btn" onClick={() => setShowRaw((v) => !v)}>
             {showRaw ? 'Items table' : 'Raw text'}
           </Button>
+          {onParseWithAi && (
+            <Button className="rd-ledger-btn" disabled={parsingAi} onClick={onParseWithAi}>
+              {parsingAi ? 'Parsing…' : parser?.startsWith('cli:') ? 'Re-parse with AI' : 'Parse with AI'}
+            </Button>
+          )}
           {doc.hasSourceScan && (
             <Button className="rd-ledger-btn" onClick={() => void client.openSourceScan(doc.id)}>
               Original scan
@@ -207,7 +223,19 @@ export function ReceiptItemsView({ doc, receipt, rawText, highlightTerm }: Recei
 }
 
 /** Clean extracted text sheet for non-receipt PDFs and scanned images. */
-export function ExtractedTextView({ text, highlightTerm }: { text: string; highlightTerm: string }) {
+export function ExtractedTextView({
+  text,
+  highlightTerm,
+  canParseReceipt,
+  parsingReceipt,
+  onParseReceipt,
+}: {
+  text: string;
+  highlightTerm: string;
+  canParseReceipt?: boolean;
+  parsingReceipt?: boolean;
+  onParseReceipt?: () => void;
+}) {
   const words = useMemo(() => text.trim().split(/\s+/).filter(Boolean).length, [text]);
   return (
     <div className="rd-ledger rd-extracted" role="region" aria-label="Extracted text">
@@ -216,6 +244,11 @@ export function ExtractedTextView({ text, highlightTerm }: { text: string; highl
           {words} {words === 1 ? 'word' : 'words'}
         </span>
         <div className="rd-ledger-actions">
+          {canParseReceipt && onParseReceipt && (
+            <Button className="rd-ledger-btn" disabled={parsingReceipt} onClick={onParseReceipt}>
+              {parsingReceipt ? 'Parsing…' : 'Parse receipt'}
+            </Button>
+          )}
           <Button className="rd-ledger-btn" onClick={() => void copyText(text, 'Copied page text')}>
             Copy text
           </Button>

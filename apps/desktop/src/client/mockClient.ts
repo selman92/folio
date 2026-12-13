@@ -18,6 +18,7 @@ import type {
   HomeSummary,
   JobFailure,
   LibraryStatus,
+  ParsedReceipt,
   Person,
   PersonLink,
   ReceiptProgress,
@@ -330,6 +331,7 @@ export function createMockClient(): DocumentClient {
   const docs = seedDocs();
   let cat = seedCatalog();
   const suggestions = seedSuggestions();
+  const docReceipts = new Map<string, ParsedReceipt>();
   const undos = new Map<string, UndoEntry>();
   const listeners = new Set<(e: FolioEvent) => void>();
   const idempotent = new Map<string, unknown>();
@@ -1080,6 +1082,38 @@ export function createMockClient(): DocumentClient {
         parser,
         sourceLanguage: req.sourceLanguage || 'tr',
       };
+    },
+
+    async getDocumentReceipt(documentId) {
+      return clone(docReceipts.get(documentId) ?? null);
+    },
+
+    async parseDocumentReceipt(documentId) {
+      const m = get(documentId);
+      const rawText = m.pages.join('\n');
+      const parser = settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules';
+      const parsed: ParsedReceipt = {
+        title: m.rec.title,
+        merchant: /migros/i.test(rawText) ? 'MİGROS' : m.rec.title.slice(0, 24),
+        subtitle: /edirne|kipa/i.test(rawText) ? '5523-5M HIPER 5M EDİRNE KİPA AVM' : undefined,
+        date: m.rec.date?.value ?? '2026-05-16',
+        time: '08:29',
+        receiptNumber: '876922617',
+        currency: /₺|kdv|tl|fatura|migros/i.test(rawText) ? '₺' : '$',
+        items: [
+          { name: 'Pınar Süt 1L', price: '75.00' },
+          { name: 'Sütaş Kaymaksız Yoğurt 600g', price: '59.50' },
+          { name: 'Domates Salkım', quantity: '1 Kg', price: '154.50' },
+        ],
+        subtotal: '289.00',
+        tax: '18.42',
+        total: '289.00',
+        rawText,
+        parser,
+        sourceLanguage: 'tr',
+      };
+      docReceipts.set(documentId, parsed);
+      return clone(parsed);
     },
 
     async importReceipt(req) {

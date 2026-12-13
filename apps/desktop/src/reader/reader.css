@@ -63,6 +63,40 @@
   background: var(--pill-bg);
   box-shadow: var(--pill-bevel);
 }
+.rd-parse-btn.btn {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  font-size: 0.7188rem;
+  border-radius: 7px;
+}
+
+.rd-canvas.is-receipt {
+  display: block;
+  padding: 18px 28px 80px;
+}
+.rd-receipt-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.rd-receipt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(100%, 460px);
+  padding: 6px 10px 6px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.rd-receipt-meta {
+  font-size: 0.7188rem;
+  color: var(--ink-2);
+}
 
 /* Recovery: a note above the page, or a card in its place when there is nothing to show. */
 .rd-notes { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 0; }

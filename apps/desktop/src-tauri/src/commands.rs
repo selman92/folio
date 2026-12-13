@@ -40,7 +40,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         save_category, save_tag, save_person, save_saved_view, delete_entity,
         // Mail intake
         get_mail_status, connect_mail, disconnect_mail, set_mail_options, check_mail_now, get_mail_source,
-        import_past_mail,
+        import_past_mail, get_mail_progress, stop_mail_import,
     ]
 }
 
@@ -554,6 +554,18 @@ async fn check_mail_now(h: H<'_>) -> R<MailStatus> {
 #[tauri::command]
 async fn import_past_mail(h: H<'_>, req: PastMailRequest) -> R<PastMailResult> {
     run(&h, move |h| h.import_past_mail(req)).await
+}
+
+/// The running mail import, or the last one since Folio started (`mailProgress` events after).
+#[tauri::command]
+fn get_mail_progress(h: H<'_>) -> Option<MailProgress> {
+    h.mail_progress()
+}
+
+/// Stops a running past-mail import before its next message; nothing otherwise.
+#[tauri::command]
+fn stop_mail_import(h: H<'_>) {
+    h.stop_mail_import();
 }
 
 #[tauri::command]

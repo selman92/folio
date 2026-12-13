@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
-  isMailServerName, isMicrosoftMail, knownMailServer, mailDomain, useClient,
-  type ConnectMailRequest, type MailOptions, type MailStatus, type PastMailRequest, type PastMailResult,
+  isMailServerName, isMicrosoftMail, knownMailServer, mailDomain, useClient, useMailProgress,
+  type ConnectMailRequest, type MailOptions, type MailProgress, type MailStatus, type PastMailRequest, type PastMailStop,
 } from '../client';
 import { Button, Checkbox } from '../ui';
 import { SaveNote, errorText, when, type Note } from './shared';
@@ -34,8 +34,10 @@ function pastRequest(p: Past): PastMailRequest | null | undefined {
   return { days: p.period === 'all' ? null : Number(p.period), cap };
 }
 
-/** What a past-mail run did, in words; `cap` is the limit it ran with. */
-function pastText(r: PastMailResult, cap: number): string {
+type PastOutcome = Pick<MailProgress, 'imported' | 'duplicates' | 'failed' | 'messages' | 'earlier'> & { stopped: PastMailStop | null };
+
+/** What a past-mail run did, in words; `cap` is the limit it ran with, `error` why it stopped early. */
+export function pastText(r: PastOutcome, cap: number | null, error: string | null): string {
   const counts = `${r.imported} imported · ${r.duplicates} already in your library · ${r.failed} could not be imported.`;
   switch (r.stopped) {
     case 'cap':
@@ -43,7 +45,9 @@ function pastText(r: PastMailResult, cap: number): string {
     case 'bound':
       return `${counts} Looked at ${r.messages} messages, as many as one run does; run it again to go further back.`;
     case 'interrupted':
-      return `${counts} Stopped early: ${r.status.lastError ?? 'the mail server did not answer'}. Running it again continues from here.`;
+      return `${counts} Stopped early: ${error ?? 'the mail server did not answer'}. Running it again continues from here.`;
+    case 'stopped':
+      return `${counts} Stopped as you asked; running it again continues from here.`;
     default:
       return r.messages === 0 && r.earlier > 0
         ? `Nothing new: Folio had already looked at all ${r.earlier} messages in this period.`
@@ -68,7 +72,10 @@ export function MailSection() {
   // While open, follow the background checks (every few minutes) and their counts.
   const mail = useQuery({ queryKey: mailKey, queryFn: () => client.getMailStatus(), refetchInterval: 15_000 });
   const [note, setNote] = useState<Note>(null);
-  const [busy, setBusy] = useState<Busy | null>(null);
+  const [own, setBusy] = useState<Busy | null>(null);
+  // A past-mail run goes on without Settings: reopened mid-run, the core's progress says so.
+  const progress = useMailProgress().data;
+  const busy = own ?? (progress?.running && progress.past ? 'past' : null);
 
   const run = async (what: Busy, op: () => Promise<MailStatus>, done: (s: MailStatus) => string) => {
     setBusy(what);
@@ -87,10 +94,11 @@ export function MailSection() {
 
   const importPast = async (req: PastMailRequest) => {
     setBusy('past');
+    setNote(null);
     try {
       const r = await client.importPastMail(req);
       qc.setQueryData(mailKey, r.status);
-      setNote({ at: 'past', ok: r.stopped !== 'interrupted', text: pastText(r, req.cap) });
+      setNote({ at: 'past', ok: r.stopped !== 'interrupted', text: pastText(r, req.cap, r.status.lastError) });
     } catch (e) {
       setNote({ at: 'past', ok: false, text: errorText(e) });
     } finally {
@@ -144,7 +152,7 @@ export function MailSection() {
           </>
         )}
       </section>
-      {s && s.state !== 'off' && <PastMail status={s} busy={busy} note={note} run={importPast} />}
+      {s && s.state !== 'off' && <PastMail status={s} busy={busy} note={note} progress={progress} run={importPast} />}
       {s && <Filters status={s} saved={(next) => qc.setQueryData(mailKey, next)} />}
     </>
   );
@@ -364,15 +372,24 @@ function PastFields({ value, onChange, atConnect = false }: { value: Past; onCha
 }
 
 /** Connected: import attachments from mail already in the mailbox, as often as wanted. */
-function PastMail({ status, busy, note, run }: {
+function PastMail({ status, busy, note, progress, run }: {
   status: MailStatus;
   busy: Busy | null;
   note: Note;
+  progress: MailProgress | null | undefined;
   run: (req: PastMailRequest) => Promise<void>;
 }) {
+  const client = useClient();
   const [past, setPast] = useState<Past>({ period: '30', cap: '100' });
+  const [stopped, setStopped] = useState<number | null>(null);
   const req = pastRequest(past);
   const connected = status.state === 'connected';
+  const running = progress?.running && progress.past ? progress : null;
+  // The last run's outcome when this dialog did not start it (reopened after, or during it).
+  const outcome: Note =
+    note?.at === 'past' || busy === 'past' || !progress?.past || progress.running
+      ? note
+      : { at: 'past', ok: progress.stopped !== 'interrupted', text: pastText(progress, progress.cap, progress.error) };
   return (
     <section className="set-group" aria-labelledby="set-h-past">
       <h3 id="set-h-past">Import from past mail</h3>
@@ -385,7 +402,18 @@ function PastMail({ status, busy, note, run }: {
         <Button disabled={!connected || !req || busy !== null} aria-busy={busy === 'past'} onClick={() => req && void run(req)}>
           {busy === 'past' ? 'Importing…' : 'Import from past mail'}
         </Button>
-        <SaveNote note={note} at="past" />
+        {running && (
+          <Button
+            disabled={stopped === running.startedAt}
+            onClick={() => {
+              setStopped(running.startedAt);
+              void client.stopMailImport();
+            }}
+          >
+            {stopped === running.startedAt ? 'Stopping…' : 'Stop'}
+          </Button>
+        )}
+        <SaveNote note={outcome} at="past" />
       </div>
       {busy === 'past' ? (
         <p className="set-hint">This can take several minutes for a large mailbox. It keeps going if you close Settings.</p>

@@ -584,7 +584,7 @@ fn safe_filename(name: &str) -> String {
 // Mail intake
 // ---------------------------------------------------------------------------------------
 
-use folio_core::contract::{ConnectMailRequest, MailOptions, MailStatus, PastMailRequest, PastMailResult};
+use folio_core::contract::{ConnectMailRequest, MailOptions, MailProgress, MailStatus, PastMailRequest, PastMailResult};
 use folio_core::mail;
 
 /// How often the mail timer wakes to see whether a check is due (`mail::CHECK_INTERVAL`).
@@ -618,6 +618,14 @@ impl Host {
     /// period and a cap, nothing about the account).
     pub fn import_past_mail(&self, req: PastMailRequest) -> R<PastMailResult> {
         self.mail.import_past(&self.lib(), req)
+    }
+
+    pub fn mail_progress(&self) -> Option<MailProgress> {
+        self.mail.progress()
+    }
+
+    pub fn stop_mail_import(&self) {
+        self.mail.stop_import();
     }
 
     /// Checks the open library's mailbox when one is connected and a check is due; a no-op
@@ -915,6 +923,9 @@ mod tests {
         use folio_core::contract::PastMailRequest;
         assert_eq!(h.import_past_mail(PastMailRequest { days: Some(30), cap: 100 }).unwrap_err().class(), "conflict");
         assert_eq!(h.import_past_mail(PastMailRequest { days: None, cap: 0 }).unwrap_err().class(), "invalid");
+        // Nothing ran: no progress, and Stop does nothing.
+        h.stop_mail_import();
+        assert!(h.mail_progress().is_none());
         assert_eq!(h.disconnect_mail().unwrap().state, MailState::Off);
     }
 }

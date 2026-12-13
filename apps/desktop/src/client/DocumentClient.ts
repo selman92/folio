@@ -56,7 +56,7 @@ import type {
   UpdateOutcome,
   WatchFolderStatus,
 } from './generated';
-import type { ConnectMailRequest, MailOptions, MailSource, MailStatus, PastMailRequest, PastMailResult, PhoneCaptureSession } from './generated';
+import type { ConnectMailRequest, MailOptions, MailProgress, MailSource, MailStatus, PastMailRequest, PastMailResult, PhoneCaptureSession } from './generated';
 
 /** What the import pickers choose: files, one folder, images for a scan, or receipt images/PDFs. */
 export type PickKind = 'files' | 'folder' | 'images' | 'receipt';
@@ -185,6 +185,10 @@ export interface DocumentClient {
   checkMailNow(): Promise<MailStatus>;
   /** Attachments from mail already in the mailbox, newest first, up to `cap` documents. */
   importPastMail(req: PastMailRequest): Promise<PastMailResult>;
+  /** The running mail import, or the last one since Folio started; `mailProgress` events follow it. */
+  getMailProgress(): Promise<MailProgress | null>;
+  /** Stops a running past-mail import before its next message; nothing otherwise. */
+  stopMailImport(): Promise<void>;
   /** The message a document arrived in, or null when it did not come by mail. */
   getMailSource(documentId: string): Promise<MailSource | null>;
 

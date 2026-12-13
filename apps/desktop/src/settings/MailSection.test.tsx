@@ -61,7 +61,7 @@ describe('Mail settings', () => {
     expect(connect).toHaveBeenCalledWith({
       method: 'password', address: 'you@gmail.com', password: 'abcd efgh ijkl mnop', server: '', clientId: '', clientSecret: '', backfillDays: 0,
     });
-    expect(await screen.findByText(/2 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 2/)).toBeTruthy();
+    expect(await screen.findByText(/2 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 2/, {}, { timeout: 4000 })).toBeTruthy();
     expect(past).toHaveBeenCalledTimes(1);
     expect(past).toHaveBeenCalledWith({ days: 30, cap: 2 });
     expect(update).not.toHaveBeenCalled();
@@ -216,7 +216,8 @@ describe('Mail settings', () => {
     expect(button('Check now').disabled).toBe(true);
     expect(screen.getByText(/keeps going if you close Settings/)).toBeTruthy();
     fireEvent.click(busy);
-    expect(await screen.findByText(/^3 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 3; run it again/)).toBeTruthy();
+    // The mock takes about a second for this (progress events as it goes).
+    expect(await screen.findByText(/^3 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 3; run it again/, {}, { timeout: 4000 })).toBeTruthy();
     expect(past).toHaveBeenCalledTimes(1);
     expect(past).toHaveBeenCalledWith({ days: null, cap: 3 });
     // The status's counts follow.

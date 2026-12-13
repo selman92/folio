@@ -69,6 +69,8 @@ struct ImapState {
     silent_next: bool,
     /// The next LOGIN gets this refusal.
     login_reply: Option<String>,
+    /// The first FETCH of this UID waits until the test says go.
+    pause_at: Option<(u32, std::sync::mpsc::Receiver<()>)>,
 }
 
 struct FakeImap {
@@ -126,6 +128,14 @@ impl FakeImap {
     fn count(&self, fragment: &str) -> usize {
         self.st().log.iter().filter(|l| l.contains(fragment)).count()
     }
+
+    /// The first FETCH of `uid` waits for a send on the returned sender (within the client's
+    /// 2-second read timeout in tests).
+    fn pause_at(&self, uid: u32) -> std::sync::mpsc::Sender<()> {
+        let (go, wait) = std::sync::mpsc::channel();
+        self.st().pause_at = Some((uid, wait));
+        go
+    }
 }
 
 fn imap_session(stream: TcpStream, state: &Mutex<ImapState>) {
@@ -152,6 +162,14 @@ fn imap_session(stream: TcpStream, state: &Mutex<ImapState>) {
         }
         let line = line.trim_end_matches(['\r', '\n']).to_owned();
         let Some((tag, cmd)) = line.split_once(' ') else { return };
+        let gate = {
+            let mut st = lock(state);
+            let hit = st.pause_at.as_ref().is_some_and(|(uid, _)| cmd.starts_with(&format!("UID FETCH {uid} ")));
+            if hit { st.pause_at.take().map(|(_, wait)| wait) } else { None }
+        };
+        if let Some(wait) = gate {
+            let _ = wait.recv();
+        }
         let reply = respond(&mut lock(state), cmd, &mut selected);
         let done = cmd.eq_ignore_ascii_case("LOGOUT");
         let _ = out.write_all(&reply.replace(b"{TAG}", tag.as_bytes()));
@@ -1142,8 +1160,12 @@ fn the_message_bound_stops_a_run_and_the_next_one_goes_further_back() {
         t.imap.deliver("INBOX", m);
     }
     connect(&t);
+    let seen = progress_events(&t);
     let r = past(&t, None, 1).unwrap();
     assert_eq!(tally(&r), (0, 0, 0, 1000, 0, PastMailStop::Bound));
+    // A thousand messages, a handful of events (stored after each, sent a few times a second).
+    assert!(lock(&seen).len() < 60, "{}", lock(&seen).len());
+    assert_eq!(lock(&seen).last().unwrap().total, Some(1000));
     let r = past(&t, None, 1).unwrap();
     assert_eq!(tally(&r), (1, 0, 0, 1, 1000, PastMailStop::End));
     assert_eq!(names(&t.lib), ["1.pdf"]);
@@ -1197,4 +1219,119 @@ fn the_timer_does_not_wait_behind_a_running_import() {
         assert!(finished, "the timer waited for the lock");
         timer.join().unwrap().unwrap();
     });
+}
+
+// ---------------------------------------------------------------------------
+// Progress and Stop
+// ---------------------------------------------------------------------------
+
+/// The `mailProgress` events the library sends from now on.
+fn progress_events(t: &T) -> Arc<Mutex<Vec<MailProgress>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    t.lib.set_event_sink(move |e| {
+        if let FolioEvent::MailProgress(p) = e {
+            lock(&sink).push(p.clone());
+        }
+    });
+    seen
+}
+
+/// The stored progress, once `f` holds for it (within a second).
+fn progress_when(t: &T, f: impl Fn(&MailProgress) -> bool) -> MailProgress {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(p) = t.mail.progress().filter(|p| f(p)) {
+            return p;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.mail.progress());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_past_mail_run_reports_its_progress_and_can_be_asked_mid_run() {
+    let t = setup();
+    for n in 1..=5 {
+        t.imap.deliver("INBOX", old_mail(n, 10 - i64::from(n)));
+    }
+    connect(&t);
+    let seen = progress_events(&t);
+    let go = t.imap.pause_at(3); // newest first: 5 and 4 are done when 3 waits
+    let r = std::thread::scope(|s| {
+        let run = s.spawn(|| past(&t, None, 100));
+        let mid = progress_when(&t, |p| p.imported == 2);
+        assert!(mid.running && mid.past, "{mid:?}");
+        assert_eq!((mid.messages, mid.total, mid.cap, mid.earlier, mid.stopped), (2, Some(5), Some(100), 0, None));
+        go.send(()).unwrap();
+        run.join().unwrap().unwrap()
+    });
+    assert_eq!(tally(&r), (5, 0, 0, 5, 0, PastMailStop::End));
+    let last = t.mail.progress().unwrap();
+    assert_eq!(
+        (last.running, last.imported, last.duplicates, last.failed, last.messages, last.earlier, last.stopped, last.error.clone()),
+        (false, r.imported, r.duplicates, r.failed, r.messages, r.earlier, Some(r.stopped), None)
+    );
+    let seen = lock(&seen).clone();
+    // Shown at once (before the folder is searched), then with its total, then its end.
+    assert!(seen[0].running && seen[0].total.is_none(), "{:?}", seen[0]);
+    assert_eq!(seen[1].total, Some(5));
+    assert_eq!(seen.last(), Some(&last));
+    assert!(seen.len() <= 2 + 5 + 1, "{}", seen.len());
+}
+
+#[test]
+fn stop_ends_a_run_before_its_next_download_and_the_next_run_imports_the_rest_once() {
+    let t = setup();
+    for n in 1..=5 {
+        t.imap.deliver("INBOX", old_mail(n, 10 - i64::from(n)));
+    }
+    connect(&t);
+    t.mail.stop_import(); // nothing runs: nothing happens
+    assert!(t.mail.progress().is_none());
+    let go = t.imap.pause_at(3);
+    let r = std::thread::scope(|s| {
+        let run = s.spawn(|| past(&t, None, 100));
+        progress_when(&t, |p| p.imported == 2);
+        t.mail.stop_import();
+        go.send(()).unwrap();
+        run.join().unwrap().unwrap()
+    });
+    // Message 3 was being read: its attachment is not downloaded, and it stays unhandled.
+    assert_eq!(tally(&r), (2, 0, 0, 3, 0, PastMailStop::Stopped));
+    assert_eq!(t.imap.count("UID FETCH 3 "), 2, "structure and MIME header; the attachment is not downloaded");
+    assert_eq!(t.mail.progress().unwrap().stopped, Some(PastMailStop::Stopped));
+    assert_eq!(names(&t.lib), ["5.pdf", "4.pdf"]);
+
+    // The next run takes the rest, once; a Stop pressed after a run has ended does not carry
+    // over to the next one.
+    let r = past(&t, None, 100).unwrap();
+    assert_eq!(tally(&r), (3, 0, 0, 3, 2, PastMailStop::End));
+    t.mail.stop_import();
+    assert_eq!(tally(&past(&t, None, 100).unwrap()), (0, 0, 0, 0, 5, PastMailStop::End));
+    assert_eq!(names(&t.lib), ["5.pdf", "4.pdf", "3.pdf", "2.pdf", "1.pdf"]);
+}
+
+#[test]
+fn a_new_mail_check_shows_progress_only_when_it_imports() {
+    let t = setup();
+    connect(&t);
+    let seen = progress_events(&t);
+    t.imap.deliver("INBOX", mail("hi@x.example", "a@x.example", "Hi", vec![text_part()]));
+    t.mail.check_now(&t.lib).unwrap();
+    assert!(lock(&seen).is_empty());
+    assert!(t.mail.progress().is_none());
+
+    t.imap.deliver("INBOX", old_mail(1, 0));
+    t.mail.check_now(&t.lib).unwrap();
+    let last = t.mail.progress().unwrap();
+    assert_eq!(
+        (last.past, last.running, last.imported, last.messages, last.total, last.cap, last.stopped),
+        (false, false, 1, 1, Some(1), None, None)
+    );
+    assert_eq!(lock(&seen).last(), Some(&last));
+    // A check that finds nothing afterwards sends nothing more.
+    let sent = lock(&seen).len();
+    t.mail.check_now(&t.lib).unwrap();
+    assert_eq!(lock(&seen).len(), sent);
 }

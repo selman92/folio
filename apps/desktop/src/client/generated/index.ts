@@ -51,6 +51,7 @@ export type { LibraryStatus } from './LibraryStatus';
 export type { ListDocumentsRequest } from './ListDocumentsRequest';
 export type { MailMethod } from './MailMethod';
 export type { MailOptions } from './MailOptions';
+export type { MailProgress } from './MailProgress';
 export type { MailSource } from './MailSource';
 export type { MailState } from './MailState';
 export type { MailStatus } from './MailStatus';

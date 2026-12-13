@@ -928,6 +928,8 @@ contract! {
         DocumentStage(DocumentStageEvent),
         LibraryStatus(LibraryStatus),
         ReceiptProgress(ReceiptProgress),
+        /// A mail import's progress: a few per second at most, and once at its start and end.
+        MailProgress(MailProgress),
     }
 
     pub struct JobProgress {
@@ -1060,6 +1062,34 @@ contract! {
         Bound,
         /// The mail server or Google failed or refused; `status.lastError` says why.
         Interrupted,
+        /// Stopped with `stopMailImport`; running again continues from there.
+        Stopped,
+    }
+
+    /// `getMailProgress` and `mailProgress` events: the running mail import, or the last one
+    /// since Folio started. A past-mail run always reports; a new-mail check only once it
+    /// downloads an attachment.
+    pub struct MailProgress {
+        /// When the run started (ms since the epoch): tells runs apart.
+        pub started_at: i64,
+        /// "Import from past mail" (`true`), or a new-mail check (`false`).
+        pub past: bool,
+        pub running: bool,
+        /// Attachments so far: imported, already in the library, failed.
+        pub imported: u32,
+        pub duplicates: u32,
+        pub failed: u32,
+        /// Past mail: the most documents this run imports.
+        pub cap: Option<u32>,
+        /// Emails looked at so far, and the most this run looks at (`None` until the mailbox
+        /// has been listed); emails passed over because Folio had handled them before.
+        pub messages: u32,
+        pub total: Option<u32>,
+        pub earlier: u32,
+        /// Once a past-mail run has ended: why.
+        pub stopped: Option<PastMailStop>,
+        /// Once ended: why it ended early, if it did.
+        pub error: Option<String>,
     }
 }
 

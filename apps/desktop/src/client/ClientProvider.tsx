@@ -81,6 +81,9 @@ function EventBridge({ client }: { client: DocumentClient }) {
         case 'jobProgress':
           qc.setQueryData(queryKeys.jobProgress, e);
           break;
+        case 'mailProgress':
+          qc.setQueryData(queryKeys.mailProgress, e);
+          break;
         case 'libraryStatus':
           sidebar();
           break;

@@ -12,9 +12,17 @@ export const queryKeys = {
   suggestion: (documentId: string) => ['suggestion', documentId] as const,
   sidebar: ['sidebar'] as const,
   jobProgress: ['jobProgress'] as const,
+  /** Fetched once, then set from `mailProgress` events (see ClientProvider). */
+  mailProgress: ['mailProgress'] as const,
   /** After `updateSettings`, set this key to the result so every reader updates. */
   settings: ['settings'] as const,
 };
+
+/** The running mail import, or the last one since Folio started; null before any. */
+export function useMailProgress() {
+  const client = useClient();
+  return useQuery({ queryKey: queryKeys.mailProgress, queryFn: () => client.getMailProgress(), staleTime: Infinity });
+}
 
 export function useDocuments(req: ListDocumentsRequest) {
   const client = useClient();

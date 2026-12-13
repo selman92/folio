@@ -83,6 +83,8 @@ export function createTauriClient(): DocumentClient {
     setMailOptions: (options) => call('set_mail_options', { options }),
     checkMailNow: () => call('check_mail_now'),
     importPastMail: (req) => call('import_past_mail', { req }),
+    getMailProgress: () => call('get_mail_progress'),
+    stopMailImport: () => call('stop_mail_import'),
     getMailSource: (documentId) => call('get_mail_source', { documentId }),
   };
 }

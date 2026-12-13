@@ -753,9 +753,22 @@ fn past_gmail_mail_comes_newest_first_up_to_the_cap_and_once() {
     send(2, &[(PDF_B, "b")]);
     send(3, &[(PDF_C, "c"), (PDF_D, "d")]);
     let past = |cap| t.mail.import_past(&t.lib, PastMailRequest { days: Some(30), cap }).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    t.lib.set_event_sink(move |e| {
+        if let FolioEvent::MailProgress(p) = e {
+            lock(&sink).push(p.clone());
+        }
+    });
     // The cap is reached inside the newest message: its second attachment waits.
     let r = past(1);
     assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (1, 1, 0, PastMailStop::Cap));
+    // Shown before the listing (no total yet), then with the total once listed, then its end.
+    let events: Vec<MailProgress> = lock(&seen).clone();
+    assert_eq!((events[0].running, events[0].total), (true, None));
+    assert_eq!((events[1].running, events[1].total), (true, Some(3)));
+    assert_eq!(events.last(), t.mail.progress().as_ref());
+    assert_eq!((events.last().unwrap().imported, events.last().unwrap().stopped), (1, Some(PastMailStop::Cap)));
     assert_eq!(t.fake.count("/attachments/d"), 0, "not downloaded");
     let r = past(2);
     assert_eq!((r.imported, r.messages, r.earlier, r.stopped), (2, 2, 0, PastMailStop::Cap));

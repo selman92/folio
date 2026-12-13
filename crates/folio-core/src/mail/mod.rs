@@ -23,6 +23,7 @@ mod imap;
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -37,8 +38,8 @@ use google::{Client, Fail, Loopback, MAX_JSON, parse, pkce};
 use imap::Fetched;
 
 use crate::contract::{
-    ConnectMailRequest, DuplicatePolicy, ImportBatchRequest, MailMethod, MailOptions, MailSource, MailState, MailStatus,
-    PastMailRequest, PastMailResult, PastMailStop,
+    ConnectMailRequest, DuplicatePolicy, FolioEvent, ImportBatchRequest, MailMethod, MailOptions, MailProgress, MailSource,
+    MailState, MailStatus, PastMailRequest, PastMailResult, PastMailStop,
 };
 use crate::db::{Library, new_id, now_ms};
 use crate::error::FolioError;
@@ -75,6 +76,8 @@ const MAX_META: usize = 1 << 20;
 /// `importPastMail`: the most documents one run may import, and the longest period in days.
 const MAX_PAST_CAP: u32 = 5000;
 const MAX_PAST_DAYS: u32 = 3650;
+/// How often a run's progress is sent at most (it is stored for `progress` after every message).
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 type R<T> = Result<T, FolioError>;
 
@@ -85,6 +88,13 @@ pub struct Mail {
     access: Mutex<Option<Access>>,
     /// One check at a time (the timer, "Check now" and a past-mail run).
     busy: Mutex<()>,
+    /// The running mail import, or the last one since Folio started (`getMailProgress`).
+    // ponytail: one Mail per host, so per open library only by luck; key it by library if
+    // switching libraries mid-run ever matters.
+    progress: Mutex<Option<MailProgress>>,
+    /// The Stop button: set only while a past-mail run goes, cleared when it ends (both under
+    /// `progress`'s lock).
+    stop: AtomicBool,
     /// Tests: every IMAP connection goes to a local plain-TCP fake on this port instead.
     #[cfg(any(test, debug_assertions))]
     imap_fake: Option<u16>,
@@ -154,19 +164,25 @@ impl From<FolioError> for Stop {
     }
 }
 
-/// What one pass did with attachments, and the most documents it may import (`None`: no
-/// limit, as for new mail).
+/// What one pass did with attachments, the most documents it may import (`None`: no limit,
+/// as for new mail), and the Stop button (past mail only).
 #[derive(Default)]
-struct Tally {
+struct Tally<'a> {
     imported: u32,
     duplicates: u32,
     failed: u32,
     cap: Option<u32>,
+    stop: Option<&'a AtomicBool>,
 }
 
-impl Tally {
+impl Tally<'_> {
+    fn stopping(&self) -> bool {
+        self.stop.is_some_and(|s| s.load(Ordering::SeqCst))
+    }
+
+    /// No more downloads: the cap is reached, or Stop was pressed.
     fn full(&self) -> bool {
-        self.cap.is_some_and(|cap| self.imported >= cap)
+        self.stopping() || self.cap.is_some_and(|cap| self.imported >= cap)
     }
 
     fn count(&mut self, outcome: &Outcome) {
@@ -179,25 +195,73 @@ impl Tally {
     }
 }
 
-/// A past-mail run: its attachments, the messages it looked at or passed over, and why it
-/// stopped (`None` while going).
-struct Past {
-    tally: Tally,
+/// One run (a past-mail import, or a new-mail check) as it goes: its attachments, the
+/// messages it looked at, passed over and will look at, and why it stopped (`None` while going).
+struct Run<'a> {
+    tally: Tally<'a>,
+    past: bool,
+    started_at: i64,
     messages: u32,
     earlier: u32,
+    total: Option<u32>,
     bound: u32,
     stopped: Option<PastMailStop>,
+    /// When progress was last sent; `None` while it has not been shown.
+    sent: Option<Instant>,
 }
 
-impl Past {
+impl<'a> Run<'a> {
+    fn new(tally: Tally<'a>, past: bool, bound: u32) -> Self {
+        Self { tally, past, started_at: now_ms(), messages: 0, earlier: 0, total: None, bound, stopped: None, sent: None }
+    }
+
     /// Before the next message: whether to go on, else why not.
     fn go_on(&mut self) -> bool {
-        if self.tally.full() {
+        if self.tally.stopping() {
+            self.stopped = Some(PastMailStop::Stopped);
+        } else if self.tally.full() {
             self.stopped = Some(PastMailStop::Cap);
         } else if self.messages >= self.bound {
             self.stopped = Some(PastMailStop::Bound);
         }
         self.stopped.is_none()
+    }
+
+    /// A message left unfinished (no more downloads): why the run ends there.
+    fn cut(&mut self) {
+        self.stopped = Some(if self.tally.stopping() { PastMailStop::Stopped } else { PastMailStop::Cap });
+    }
+
+    /// The emails this run will look at: those not handled before, at most `bound`.
+    fn set_total(&mut self, fresh: usize) {
+        self.total = Some(u32::try_from(fresh).unwrap_or(u32::MAX).min(self.bound));
+    }
+
+    fn progress(&self, running: bool, error: Option<String>) -> MailProgress {
+        MailProgress {
+            started_at: self.started_at,
+            past: self.past,
+            running,
+            imported: self.tally.imported,
+            duplicates: self.tally.duplicates,
+            failed: self.tally.failed,
+            cap: self.tally.cap,
+            messages: self.messages,
+            total: self.total,
+            earlier: self.earlier,
+            stopped: if running { None } else { self.stopped },
+            error,
+        }
+    }
+}
+
+/// Why a check or run stopped early, for the status and the progress (never server text for
+/// a refused login: `imap` words those itself).
+fn why(stop: &Stop) -> String {
+    match stop {
+        Stop::Remote(Fail::Later(m) | Fail::Bad(m) | Fail::Revoked(m)) => m.clone(),
+        Stop::Remote(_) => "Gmail did not answer as expected".into(),
+        Stop::Library(e) => format!("could not import into the library ({})", e.class()),
     }
 }
 
@@ -220,6 +284,8 @@ impl Mail {
             service: service.into(),
             access: Mutex::default(),
             busy: Mutex::default(),
+            progress: Mutex::default(),
+            stop: AtomicBool::new(false),
             #[cfg(any(test, debug_assertions))]
             imap_fake: None,
         }
@@ -406,13 +472,8 @@ impl Mail {
             Some(a) => a,
         };
         let after = req.days.map(|d| now_ms() / 1000 - i64::from(d) * 86_400);
-        let mut run = Past {
-            tally: Tally { cap: Some(req.cap), ..Tally::default() },
-            messages: 0,
-            earlier: 0,
-            bound: past_bound(req.cap),
-            stopped: None,
-        };
+        let mut run = Run::new(Tally { cap: Some(req.cap), stop: Some(&self.stop), ..Tally::default() }, true, past_bound(req.cap));
+        self.tick(lib, &mut run, true);
         let outcome = match acct.method.as_str() {
             "password" => self.past_imap(lib, &acct, after, &mut run),
             _ => self.past_gmail(lib, &acct, after, &mut run),
@@ -421,7 +482,10 @@ impl Mail {
             Ok(()) => run.stopped.unwrap_or(PastMailStop::End),
             Err(_) => PastMailStop::Interrupted,
         };
-        self.settle(lib, &acct, outcome.as_ref().map(|()| None))?;
+        run.stopped = Some(stopped);
+        let settled = self.settle(lib, &acct, outcome.as_ref().map(|()| None));
+        self.finish(lib, &run, outcome.as_ref().err().map(why));
+        settled?;
         if let Err(Stop::Library(e)) = outcome {
             return Err(e);
         }
@@ -436,8 +500,53 @@ impl Mail {
         })
     }
 
+    /// `getMailProgress`: the running mail import, or the last one since Folio started.
+    pub fn progress(&self) -> Option<MailProgress> {
+        lock(&self.progress).clone()
+    }
+
+    /// `stopMailImport`: a running past-mail import stops before its next message or download
+    /// (the ledger stays consistent; running again continues). Otherwise nothing happens.
+    pub fn stop_import(&self) {
+        let progress = lock(&self.progress);
+        if progress.as_ref().is_some_and(|p| p.running && p.past) {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Stores a run's progress (for `progress`) and sends it, at most every `PROGRESS_EVERY`
+    /// unless `now`.
+    fn tick(&self, lib: &Library, run: &mut Run, now: bool) {
+        let p = run.progress(true, None);
+        *lock(&self.progress) = Some(p.clone());
+        if now || run.sent.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
+            run.sent = Some(Instant::now());
+            lib.emit(FolioEvent::MailProgress(p));
+        }
+    }
+
+    /// After a message of a new-mail check: shown once it has downloaded anything.
+    fn tick_new(&self, lib: &Library, run: &mut Run) {
+        if run.tally.imported + run.tally.duplicates + run.tally.failed > 0 {
+            let first = run.sent.is_none();
+            self.tick(lib, run, first);
+        }
+    }
+
+    /// A run's end, stored and sent; the Stop flag is cleared under the same lock that
+    /// `stop_import` checks, so a late Stop cannot carry over to the next run.
+    fn finish(&self, lib: &Library, run: &Run, error: Option<String>) {
+        let p = run.progress(false, error);
+        {
+            let mut progress = lock(&self.progress);
+            *progress = Some(p.clone());
+            self.stop.store(false, Ordering::SeqCst);
+        }
+        lib.emit(FolioEvent::MailProgress(p));
+    }
+
     /// The watched folder's mail since `after` (or all of it), newest UID first.
-    fn past_imap(&self, lib: &Library, acct: &Account, after: Option<i64>, run: &mut Past) -> Result<(), Stop> {
+    fn past_imap(&self, lib: &Library, acct: &Account, after: Option<i64>, run: &mut Run) -> Result<(), Stop> {
         let opts = lib.read(|c| options(c, lib.id()))?;
         let folder = folder_of(&opts);
         let (mut s, validity, _) = self.open(acct, &folder)?;
@@ -445,17 +554,26 @@ impl Mail {
         uids.sort_unstable_by(|a, b| b.cmp(a));
         uids.dedup();
         let origin = imap_origin(acct, &folder);
+        // Handled mail is passed over without asking the server: what is left is the total.
+        let mut fresh = Vec::new();
         for uid in uids {
             if handled(lib, &seen(validity, uid, &origin), "")? {
                 run.earlier += 1;
-                continue;
+            } else {
+                fresh.push(uid);
             }
+        }
+        run.set_total(fresh.len());
+        self.tick(lib, run, true);
+        for uid in fresh {
             if !run.go_on() {
                 break;
             }
             run.messages += 1;
-            if !self.imap_message(lib, &mut s, &opts, validity, uid, &origin, &mut run.tally)? {
-                run.stopped = Some(PastMailStop::Cap); // more attachments in this very message
+            let done = self.imap_message(lib, &mut s, &opts, validity, uid, &origin, &mut run.tally)?;
+            self.tick(lib, run, false);
+            if !done {
+                run.cut(); // more attachments in this very message
                 break;
             }
         }
@@ -463,8 +581,9 @@ impl Mail {
         Ok(())
     }
 
-    /// Gmail's messages with attachments since `after` (or all), newest first, as listed.
-    fn past_gmail(&self, lib: &Library, acct: &Account, after: Option<i64>, run: &mut Past) -> Result<(), Stop> {
+    /// Gmail's messages with attachments since `after` (or all), newest first, as listed. The
+    /// listing comes first, so the total is known before the first message.
+    fn past_gmail(&self, lib: &Library, acct: &Account, after: Option<i64>, run: &mut Run) -> Result<(), Stop> {
         #[derive(Deserialize, Default)]
         #[serde(default, rename_all = "camelCase")]
         struct Page {
@@ -478,6 +597,8 @@ impl Mail {
         };
         let q = after.map_or_else(|| "has:attachment".to_owned(), |t| format!("has:attachment after:{t}"));
         let mut token: Option<String> = None;
+        let mut fresh = Vec::new();
+        let mut more = true;
         for _ in 0..MAX_HISTORY_PAGES {
             let mut query = vec![("q", q.as_str()), ("maxResults", "500")];
             if let Some(t) = &token {
@@ -487,24 +608,34 @@ impl Mail {
             for id in page.messages.into_iter().map(|m| m.id).filter(|id| message_id(id)) {
                 if handled(lib, &id, "")? {
                     run.earlier += 1;
-                    continue;
-                }
-                if !run.go_on() {
-                    return Ok(());
-                }
-                run.messages += 1;
-                if !self.message(lib, acct, &id, &opts, label.as_deref(), &mut run.tally)? {
-                    run.stopped = Some(PastMailStop::Cap);
-                    return Ok(());
+                } else {
+                    fresh.push(id);
                 }
             }
             token = page.next_page_token.filter(|t| page_token(t));
             if token.is_none() {
+                more = false;
+                break;
+            }
+        }
+        run.set_total(fresh.len());
+        self.tick(lib, run, true);
+        for id in fresh {
+            if !run.go_on() {
+                return Ok(());
+            }
+            run.messages += 1;
+            let done = self.message(lib, acct, &id, &opts, label.as_deref(), &mut run.tally)?;
+            self.tick(lib, run, false);
+            if !done {
+                run.cut();
                 return Ok(());
             }
         }
-        // 25,000 listed, most of them handled before: as far as one run goes.
-        run.stopped = Some(PastMailStop::Bound);
+        if more {
+            // 25,000 listed, most of them handled before: as far as one run goes.
+            run.stopped = Some(PastMailStop::Bound);
+        }
         Ok(())
     }
 
@@ -530,8 +661,13 @@ impl Mail {
             return Ok(());
         }
 
-        let outcome = self.sync(lib, &acct);
-        self.settle(lib, &acct, outcome.as_ref().map(Some))?;
+        let mut run = Run::new(Tally::default(), false, u32::MAX);
+        let outcome = self.sync(lib, &acct, &mut run);
+        let settled = self.settle(lib, &acct, outcome.as_ref().map(Some));
+        if run.sent.is_some() {
+            self.finish(lib, &run, outcome.as_ref().err().map(why));
+        }
+        settled?;
         match outcome {
             Err(Stop::Library(e)) => Err(e),
             _ => Ok(()),
@@ -564,18 +700,11 @@ impl Mail {
                     "UPDATE mail_account SET state = 'needsReconnect', last_error = ?3 WHERE library_id = ?1 AND credential_key = ?2",
                     (lib_id, key, m),
                 )?,
-                Err(stop) => {
-                    let why = match stop {
-                        Stop::Remote(Fail::Later(m) | Fail::Bad(m)) => m.clone(),
-                        Stop::Remote(_) => "Gmail did not answer as expected".into(),
-                        Stop::Library(e) => format!("could not import into the library ({})", e.class()),
-                    };
-                    tx.execute(
-                        "UPDATE mail_account SET failures = failures + 1, retry_at = ?3, last_error = ?4
-                         WHERE library_id = ?1 AND credential_key = ?2",
-                        (lib_id, key, now + backoff, why),
-                    )?
-                }
+                Err(stop) => tx.execute(
+                    "UPDATE mail_account SET failures = failures + 1, retry_at = ?3, last_error = ?4
+                     WHERE library_id = ?1 AND credential_key = ?2",
+                    (lib_id, key, now + backoff, why(stop)),
+                )?,
             };
             Ok(())
         })?;
@@ -588,9 +717,9 @@ impl Mail {
     /// One pass: mail added since the cursor (plus a requested backfill), each message once.
     /// Returns the new cursor. Stops at the first error that a later check may not have; the
     /// cursor then stays, and the ledger skips what was already handled.
-    fn sync(&self, lib: &Library, acct: &Account) -> Result<Cursor, Stop> {
+    fn sync(&self, lib: &Library, acct: &Account, run: &mut Run) -> Result<Cursor, Stop> {
         if acct.method == "password" {
-            return self.sync_imap(lib, acct);
+            return self.sync_imap(lib, acct, run);
         }
         let opts = lib.read(|c| options(c, lib.id()))?;
         let label = match opts.label.as_str() {
@@ -618,8 +747,11 @@ impl Mail {
         };
         let mut seen = HashSet::new();
         ids.retain(|id| seen.insert(id.clone()));
+        run.set_total(ids.len());
         for id in ids {
-            self.message(lib, acct, &id, &opts, label.as_deref(), &mut Tally::default())?;
+            run.messages += 1;
+            self.message(lib, acct, &id, &opts, label.as_deref(), &mut run.tally)?;
+            self.tick_new(lib, run);
         }
         Ok(Cursor::History(cursor))
     }
@@ -831,7 +963,7 @@ impl Mail {
     /// Message-ID) skips what was already handled.
     // ponytail: one folder (INBOX, or the `label` option): mail a server-side filter moves past
     // the Inbox is not seen. Watching several folders needs a cursor per folder.
-    fn sync_imap(&self, lib: &Library, acct: &Account) -> Result<Cursor, Stop> {
+    fn sync_imap(&self, lib: &Library, acct: &Account, run: &mut Run) -> Result<Cursor, Stop> {
         let opts = lib.read(|c| options(c, lib.id()))?;
         let folder = folder_of(&opts);
         let (mut s, validity, next) = self.open(acct, &folder)?;
@@ -856,8 +988,11 @@ impl Mail {
         let skip = uids.len().saturating_sub(MAX_LISTED);
         let origin = imap_origin(acct, &folder);
         let mut cursor = next;
+        run.set_total(uids.len() - skip);
         for uid in uids.into_iter().skip(skip) {
-            self.imap_message(lib, &mut s, &opts, validity, uid, &origin, &mut Tally::default())?;
+            run.messages += 1;
+            self.imap_message(lib, &mut s, &opts, validity, uid, &origin, &mut run.tally)?;
+            self.tick_new(lib, run);
             cursor = cursor.max(i64::from(uid) + 1);
         }
         s.logout();

@@ -669,7 +669,7 @@ fn seed_suggestion(lib: &Library, doc: &str, version: u32, fields: &[SuggestedFi
 }
 
 fn field(key: FieldKey, change: DocumentChange) -> SuggestedField {
-    SuggestedField { key, change, preselected: true, note: None }
+    SuggestedField { key, change, preselected: true, note: None, create_names: Vec::new() }
 }
 
 fn review(lib: &Library, s: &str, expected_version: u32, keys: Vec<FieldKey>, edits: Vec<DocumentChange>, mark_reviewed: bool) -> Result<UpdateOutcome, FolioError> {

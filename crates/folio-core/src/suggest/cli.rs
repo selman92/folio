@@ -395,6 +395,7 @@ pub(super) fn parse(out: &[u8]) -> Result<Proposal, String> {
                 page: page(d.get("page"))?,
                 text: string(d.get("text"), "date text")?.ok_or("date needs its quote")?,
             },
+            verified: true,
         }),
         Some(_) => return Err("date must be an object or null".into()),
     };

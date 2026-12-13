@@ -587,6 +587,7 @@ struct DateClaim {
     value: String,
     precision: DatePrecision,
     quote: Quote,
+    verified: bool,
 }
 
 /// A provider's answer before validation. `Default` is an abstention.
@@ -606,9 +607,26 @@ struct Proposal {
     preselect: Vec<FieldKey>,
 }
 
-/// Rejects the whole proposal for an ID outside the candidates, a path, a date not printed
-/// in its quote or a quote not on its cited page. Drops what is merely unsupported: an
-/// ungrounded title, an ambiguous person.
+fn find_date_line_on_page(ctx: &Ctx, page: u32, value: &str, precision: &DatePrecision) -> Option<String> {
+    let block = ctx.blocks.iter().find(|b| b.page == page)?;
+    for (_, line) in lines(&block.text) {
+        if line.is_empty() {
+            continue;
+        }
+        let truncated: String = line.chars().take(MAX_QUOTE_CHARS).collect();
+        if norm(&truncated).chars().count() >= 2
+            && rules::check_quote_date(&truncated, value, precision) == rules::QuoteDateCheck::Confirmed
+        {
+            return Some(truncated);
+        }
+    }
+    None
+}
+
+/// Rejects the whole proposal for an ID outside the candidates, a path, or an off-page
+/// evidence quote. Drops an invalid, off-page, or contradicted date without discarding the
+/// rest of the proposal, and keeps an unparsed date unchecked when its quote is on the page.
+/// Also drops what is merely unsupported: an ungrounded title, an ambiguous person.
 fn validate(mut p: Proposal, ctx: &Ctx) -> Result<Proposal, String> {
     let page_norm = |page: u32| ctx.blocks.iter().find(|b| b.page == page).map(|b| norm(&b.text));
     let on_page = |q: &Quote| {
@@ -618,14 +636,35 @@ fn validate(mut p: Proposal, ctx: &Ctx) -> Result<Proposal, String> {
     if let Some(q) = p.evidence.iter().find(|q| !on_page(q)) {
         return Err(format!("evidence {:?} is not on page {}", q.text, q.page));
     }
-    if let Some(d) = &p.date {
-        if !on_page(&d.quote) {
-            return Err(format!("date evidence {:?} is not on page {}", d.quote.text, d.quote.page));
+    if let Some(mut d) = p.date.take() {
+        let drop_preselect = |p: &mut Proposal| p.preselect.retain(|k| *k != FieldKey::Date);
+        if !rules::is_valid_date(&d.value, &d.precision) {
+            drop_preselect(&mut p);
+        } else {
+            let quote_on_page = on_page(&d.quote);
+            let quote_check = if quote_on_page {
+                rules::check_quote_date(&d.quote.text, &d.value, &d.precision)
+            } else {
+                rules::QuoteDateCheck::Contradicted
+            };
+            if quote_check == rules::QuoteDateCheck::Confirmed {
+                d.verified = true;
+                p.evidence.push(d.quote.clone());
+                p.date = Some(d);
+            } else if let Some(line) = find_date_line_on_page(ctx, d.quote.page, &d.value, &d.precision) {
+                d.quote.text = line;
+                d.verified = true;
+                p.evidence.push(d.quote.clone());
+                p.date = Some(d);
+            } else if quote_on_page && quote_check == rules::QuoteDateCheck::Unparsed {
+                d.verified = false;
+                drop_preselect(&mut p);
+                p.evidence.push(d.quote.clone());
+                p.date = Some(d);
+            } else {
+                drop_preselect(&mut p);
+            }
         }
-        if !rules::find_dates(&d.quote.text).iter().any(|f| f.value == d.value && f.precision == d.precision) {
-            return Err(format!("date {} is not printed in its evidence", d.value));
-        }
-        p.evidence.push(d.quote.clone());
     }
 
     let known = |cs: &[Candidate], id: &str| cs.iter().any(|c| c.id == id);
@@ -829,7 +868,8 @@ fn store(lib: &Library, ctx: &Ctx, ai: &AiSettings, provider: &str, hash: &str, 
     if let Some(d) = &p.date {
         let date = DocDate { value: d.value.clone(), precision: d.precision.clone(), source: DateSource::Document };
         if doc.date.as_ref().is_none_or(|cur| (&cur.value, &cur.precision) != (&date.value, &date.precision)) {
-            push(FieldKey::Date, DocumentChange::SetDate { date: Some(date) }, None, None, Vec::new());
+            let note = (!d.verified).then(|| "Verify date against the document.".to_owned());
+            push(FieldKey::Date, DocumentChange::SetDate { date: Some(date) }, None, note, Vec::new());
         }
     }
     if let Some(id) = p.folder_id.clone().filter(|id| doc.folder_id.as_ref() != Some(id)) {

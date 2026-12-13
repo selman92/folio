@@ -18,7 +18,7 @@ pub(super) fn propose(lib: &Library, ctx: &Ctx, title_language: &str) -> Result<
     // Date: the best-scored printed date, when it clearly wins.
     let date = best_date(&ctx.blocks);
     if let Some((d, page, line, true)) = &date {
-        p.date = Some(DateClaim { value: d.value.clone(), precision: d.precision.clone(), quote: quote(*page, line) });
+        p.date = Some(DateClaim { value: d.value.clone(), precision: d.precision.clone(), quote: quote(*page, line), verified: true });
         p.preselect.push(FieldKey::Date);
     }
 
@@ -356,26 +356,23 @@ pub(super) struct FoundDate {
     pub precision: DatePrecision,
 }
 
-/// Folded month names: English (full and abbreviated) and Turkish.
+/// Folded month names: English, Turkish, and common European full names and abbreviations.
 const MONTHS: [&[&str]; 12] = [
-    &["january", "jan", "ocak"],
-    &["february", "feb", "şubat", "subat"],
-    &["march", "mar", "mart"],
-    &["april", "apr", "nisan"],
-    &["may", "mayis", "mayıs"],
-    &["june", "jun", "haziran"],
-    &["july", "jul", "temmuz"],
-    &["august", "aug", "ağustos", "agustos"],
-    &["september", "sep", "sept", "eylül", "eylul"],
-    &["october", "oct", "ekim"],
-    &["november", "nov", "kasım", "kasim"],
-    &["december", "dec", "aralık", "aralik"],
+    &["january", "jan", "ocak", "oca", "januar", "janvier", "janv", "enero", "gennaio", "janeiro", "januari"],
+    &["february", "feb", "şubat", "subat", "şub", "sub", "februar", "février", "fevrier", "févr", "fevr", "febrero", "febbraio", "fevereiro", "februari"],
+    &["march", "mar", "mart", "märz", "marz", "maerz", "mär", "mars", "marzo", "março", "marco", "maart"],
+    &["april", "apr", "nisan", "nis", "avril", "avr", "abril", "aprile"],
+    &["may", "mayis", "mayıs", "mai", "mayo", "maggio", "maio", "mei"],
+    &["june", "jun", "haziran", "haz", "juni", "juin", "junio", "giugno", "junho"],
+    &["july", "jul", "temmuz", "tem", "juli", "juillet", "juil", "julio", "luglio", "julho"],
+    &["august", "aug", "ağustos", "agustos", "ağu", "agu", "août", "aout", "agosto", "augustus"],
+    &["september", "sep", "sept", "eylül", "eylul", "eyl", "septembre", "septiembre", "setiembre", "settembre", "setembro"],
+    &["october", "oct", "ekim", "eki", "oktober", "okt", "octobre", "octubre", "ottobre", "outubro"],
+    &["november", "nov", "kasım", "kasim", "kas", "novembre", "noviembre", "novembro"],
+    &["december", "dec", "aralık", "aralik", "ara", "dezember", "dez", "décembre", "decembre", "déc", "diciembre", "dicembre", "dezembro"],
 ];
 
-/// Dates printed in `text`: `2026-12-11`, `11.12.2026`, `11 December 2026`, `December 11,
-/// 2026`, `12 DEC 2026`, `9 Aralık 2026`, and month precision `December 2026`, `2026-12`.
-/// A slashed date that could be day/month or month/day is skipped.
-pub(super) fn find_dates(text: &str) -> Vec<FoundDate> {
+fn tokenize_alnum(text: &str) -> Vec<(usize, usize)> {
     let mut tk: Vec<(usize, usize)> = Vec::new();
     for (i, c) in text.char_indices() {
         match tk.last_mut() {
@@ -384,20 +381,83 @@ pub(super) fn find_dates(text: &str) -> Vec<FoundDate> {
             _ => {}
         }
     }
+    tk
+}
+
+fn parse_uint(token: &str, digits: std::ops::RangeInclusive<usize>) -> Option<u32> {
+    (digits.contains(&token.len()) && token.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| token.parse::<u32>().ok())
+        .flatten()
+}
+
+fn parse_day_token(token: &str) -> Option<u32> {
+    if !token.is_ascii() {
+        return None;
+    }
+    let base = if token.len() > 2 {
+        let lower_tail = &token[token.len() - 2..];
+        if ["st", "nd", "rd", "th"].iter().any(|s| lower_tail.eq_ignore_ascii_case(s)) {
+            &token[..token.len() - 2]
+        } else {
+            token
+        }
+    } else {
+        token
+    };
+    parse_uint(base, 1..=2).filter(|&d| (1..=31).contains(&d))
+}
+
+fn parse_month_name(token: &str) -> Option<u32> {
+    let f = fold(token);
+    MONTHS.iter().position(|names| names.iter().any(|n| fold(n) == f)).map(|m| m as u32 + 1)
+}
+
+fn parse_iso_date(value: &str, precision: &DatePrecision) -> Option<(u32, u32, u32)> {
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let y = parse_uint(&value[0..4], 4..=4)?;
+    let m = parse_uint(&value[5..7], 2..=2)?;
+    let d = parse_uint(&value[8..10], 2..=2)?;
+    if !(1900..=2100).contains(&y) || !(1..=12).contains(&m) || !(1..=days_in(y, m)).contains(&d) {
+        return None;
+    }
+    let precision_ok = match precision {
+        DatePrecision::Year => m == 1 && d == 1,
+        DatePrecision::Month => d == 1,
+        DatePrecision::Day => true,
+    };
+    precision_ok.then_some((y, m, d))
+}
+
+pub(super) fn is_valid_date(value: &str, precision: &DatePrecision) -> bool {
+    parse_iso_date(value, precision).is_some()
+}
+
+/// Dates printed in `text`: `2026-12-11`, `11.12.2026`, `11 December 2026`, `December 11,
+/// 2026`, `12 DEC 2026`, `9 Aralık 2026`, and month precision `December 2026`, `2026-12`.
+/// A slashed date that could be day/month or month/day is skipped.
+pub(super) fn find_dates(text: &str) -> Vec<FoundDate> {
+    let tk = tokenize_alnum(text);
     let s = |i: usize| &text[tk[i].0..tk[i].1];
     let sep = |i: usize| &text[tk[i].1..tk[i + 1].0];
+    let num_sep = |i: usize| -> Option<&str> {
+        let g = sep(i);
+        if g.len() <= 3 && !g.contains('\n') && !g.contains('\r') {
+            let t = g.trim();
+            if [".", "/", "-"].contains(&t) {
+                return Some(t);
+            }
+        }
+        None
+    };
     let short = |i: usize| {
         let g = sep(i);
         !g.is_empty() && g.len() <= 3 && g.chars().all(|c| " .,-\t".contains(c))
     };
-    let num = |i: usize, digits: std::ops::RangeInclusive<usize>| {
-        let t = s(i);
-        (digits.contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse::<u32>().ok()).flatten()
-    };
-    let month = |i: usize| {
-        let f = fold(s(i));
-        MONTHS.iter().position(|names| names.iter().any(|n| fold(n) == f)).map(|m| m as u32 + 1)
-    };
+    let num = |i: usize, digits: std::ops::RangeInclusive<usize>| parse_uint(s(i), digits);
+    let month = |i: usize| parse_month_name(s(i));
 
     let mut out = Vec::new();
     let mut i = 0;
@@ -406,24 +466,30 @@ pub(super) fn find_dates(text: &str) -> Vec<FoundDate> {
         // (tokens consumed, year, month, day)
         let found: Option<(usize, u32, u32, Option<u32>)> = (|| {
             if has(2) {
-                if let (Some(a), Some(b), Some(c)) = (num(i, 1..=4), num(i + 1, 1..=2), num(i + 2, 1..=4)) {
-                    let g = sep(i);
-                    if g == sep(i + 1) && [".", "/", "-"].contains(&g) {
-                        if s(i).len() == 4 && s(i + 2).len() <= 2 {
-                            return Some((3, a, b, Some(c)));
-                        }
-                        if s(i).len() <= 2 && s(i + 2).len() == 4 && !(g == "/" && a <= 12 && b <= 12 && a != b) {
-                            return Some((3, c, b, Some(a)));
-                        }
+                if let (Some(a), Some(b), Some(c)) = (num(i, 1..=4), num(i + 1, 1..=2), num(i + 2, 1..=4))
+                    && let Some(g) = num_sep(i)
+                    && Some(g) == num_sep(i + 1)
+                {
+                    if s(i).len() == 4 && s(i + 2).len() <= 2 {
+                        return Some((3, a, b, Some(c)));
+                    }
+                    if s(i).len() <= 2 && s(i + 2).len() == 4 && !(g == "/" && a <= 12 && b <= 12 && a != b) {
+                        return Some((3, c, b, Some(a)));
                     }
                 }
-                if let (Some(d), Some(m), Some(y)) = (num(i, 1..=2), month(i + 1), num(i + 2, 4..=4))
+                if let (Some(d), Some(m), Some(y)) = (parse_day_token(s(i)), month(i + 1), num(i + 2, 4..=4))
                     && short(i)
                     && short(i + 1)
                 {
                     return Some((3, y, m, Some(d)));
                 }
-                if let (Some(m), Some(d), Some(y)) = (month(i), num(i + 1, 1..=2), num(i + 2, 4..=4))
+                if let (Some(m), Some(d), Some(y)) = (month(i), parse_day_token(s(i + 1)), num(i + 2, 4..=4))
+                    && short(i)
+                    && short(i + 1)
+                {
+                    return Some((3, y, m, Some(d)));
+                }
+                if let (Some(y), Some(m), Some(d)) = (num(i, 4..=4), month(i + 1), parse_day_token(s(i + 2)))
                     && short(i)
                     && short(i + 1)
                 {
@@ -459,6 +525,217 @@ pub(super) fn find_dates(text: &str) -> Vec<FoundDate> {
         }
     }
     out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QuoteDateCheck {
+    Confirmed,
+    Contradicted,
+    Unparsed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum YearMatch {
+    Full(u32),
+    TwoDigit(u32),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct QuoteDateCandidate {
+    year: YearMatch,
+    month: u32,
+    day: Option<u32>,
+}
+
+fn push_cjk_dates(text: &str, out: &mut Vec<QuoteDateCandidate>) {
+    for (idx, sep) in text.char_indices().filter(|&(_, c)| c == '年' || c == '년') {
+        let before = &text[..idx];
+        let y_bytes = before
+            .bytes()
+            .rev()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if y_bytes != 4 {
+            continue;
+        }
+        let y_start = idx - y_bytes;
+        let Some(y) = parse_uint(&text[y_start..idx], 4..=4).filter(|y| (1900..=2100).contains(y)) else {
+            continue;
+        };
+        let after_y = text[idx + sep.len_utf8()..].trim_start_matches([' ', '\t']);
+        let m_len = after_y.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let Some(m) = parse_uint(&after_y[..m_len], 1..=2).filter(|m| (1..=12).contains(m)) else {
+            continue;
+        };
+        let rest_m = &after_y[m_len..];
+        let Some(m_sep) = rest_m.chars().next().filter(|&c| c == '月' || c == '월') else {
+            continue;
+        };
+        let after_m = rest_m[m_sep.len_utf8()..].trim_start_matches([' ', '\t']);
+        let d_len = after_m.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let day = if (1..=2).contains(&d_len)
+            && after_m[d_len..].chars().next().is_some_and(|c| c == '日' || c == '일')
+        {
+            parse_uint(&after_m[..d_len], 1..=2).filter(|&d| (1..=days_in(y, m)).contains(&d))
+        } else {
+            None
+        };
+        out.push(QuoteDateCandidate { year: YearMatch::Full(y), month: m, day });
+    }
+}
+
+/// Checks whether `value` (with `precision`) is printed in `text`.
+/// Unlike `find_dates`, accepts ambiguous `DD/MM` vs `MM/DD`, 2-digit years, compact `YYYYMMDD`,
+/// CJK dates, and spaces around separators so valid AI dates are confirmed rather than rejected.
+pub(super) fn check_quote_date(text: &str, value: &str, precision: &DatePrecision) -> QuoteDateCheck {
+    let Some((target_y, target_m, target_d)) = parse_iso_date(value, precision) else {
+        return QuoteDateCheck::Contradicted;
+    };
+
+    let tk = tokenize_alnum(text);
+    let s = |i: usize| &text[tk[i].0..tk[i].1];
+    let sep = |i: usize| &text[tk[i].1..tk[i + 1].0];
+    let num_sep = |i: usize| -> Option<&str> {
+        let g = sep(i);
+        if g.len() <= 3 && !g.contains('\n') && !g.contains('\r') {
+            let t = g.trim();
+            if [".", "/", "-"].contains(&t) {
+                return Some(t);
+            }
+        }
+        None
+    };
+    let text_sep = |i: usize| {
+        let g = sep(i);
+        !g.is_empty() && g.len() <= 4 && g.chars().all(|c| " .,-'\u{2019}\t".contains(c))
+    };
+    let year_tok = |i: usize| -> Option<YearMatch> {
+        if let Some(y) = parse_uint(s(i), 4..=4).filter(|y| (1900..=2100).contains(y)) {
+            Some(YearMatch::Full(y))
+        } else {
+            parse_uint(s(i), 2..=2).map(YearMatch::TwoDigit)
+        }
+    };
+
+    let mut cands = Vec::new();
+    push_cjk_dates(text, &mut cands);
+
+    let push_cand = |cands: &mut Vec<QuoteDateCandidate>, year: YearMatch, m: u32, d: Option<u32>| {
+        if !(1..=12).contains(&m) {
+            return;
+        }
+        let day_ok = d.is_none_or(|day| {
+            let max_d = match year {
+                YearMatch::Full(y) => days_in(y, m),
+                YearMatch::TwoDigit(_) => 31,
+            };
+            (1..=max_d).contains(&day)
+        });
+        if day_ok {
+            cands.push(QuoteDateCandidate { year, month: m, day: d });
+        }
+    };
+
+    for i in 0..tk.len() {
+        let has = |n: usize| i + n < tk.len();
+        if let Some(raw) = Some(s(i)).filter(|t| t.len() == 8 && t.bytes().all(|b| b.is_ascii_digit()))
+            && let (Some(y), Some(m), Some(d)) = (
+                parse_uint(&raw[0..4], 4..=4).filter(|y| (1900..=2100).contains(y)),
+                parse_uint(&raw[4..6], 2..=2),
+                parse_uint(&raw[6..8], 2..=2),
+            )
+        {
+            push_cand(&mut cands, YearMatch::Full(y), m, Some(d));
+        }
+
+        if has(2)
+            && let Some(g) = num_sep(i)
+            && Some(g) == num_sep(i + 1)
+        {
+            if let (Some(y), Some(m), Some(d)) =
+                (parse_uint(s(i), 4..=4).filter(|y| (1900..=2100).contains(y)), parse_uint(s(i + 1), 1..=2), parse_uint(s(i + 2), 1..=2))
+            {
+                push_cand(&mut cands, YearMatch::Full(y), m, Some(d));
+            }
+            if let (Some(a), Some(b), Some(y)) =
+                (parse_uint(s(i), 1..=2), parse_uint(s(i + 1), 1..=2), parse_uint(s(i + 2), 4..=4).filter(|y| (1900..=2100).contains(y)))
+            {
+                push_cand(&mut cands, YearMatch::Full(y), b, Some(a));
+                push_cand(&mut cands, YearMatch::Full(y), a, Some(b));
+            }
+            if let (Some(a), Some(b), Some(yy)) = (parse_uint(s(i), 1..=2), parse_uint(s(i + 1), 1..=2), parse_uint(s(i + 2), 2..=2)) {
+                push_cand(&mut cands, YearMatch::TwoDigit(yy), b, Some(a));
+                push_cand(&mut cands, YearMatch::TwoDigit(yy), a, Some(b));
+            }
+            if let (Some(yy), Some(m), Some(d)) = (parse_uint(s(i), 2..=2), parse_uint(s(i + 1), 1..=2), parse_uint(s(i + 2), 1..=2)) {
+                push_cand(&mut cands, YearMatch::TwoDigit(yy), m, Some(d));
+            }
+        }
+
+        if has(2) && text_sep(i) && text_sep(i + 1) {
+            if let (Some(d), Some(m), Some(y)) = (parse_day_token(s(i)), parse_month_name(s(i + 1)), year_tok(i + 2)) {
+                push_cand(&mut cands, y, m, Some(d));
+            }
+            if let (Some(m), Some(d), Some(y)) = (parse_month_name(s(i)), parse_day_token(s(i + 1)), year_tok(i + 2)) {
+                push_cand(&mut cands, y, m, Some(d));
+            }
+            if let (Some(y), Some(m), Some(d)) =
+                (parse_uint(s(i), 4..=4).filter(|y| (1900..=2100).contains(y)), parse_month_name(s(i + 1)), parse_day_token(s(i + 2)))
+            {
+                push_cand(&mut cands, YearMatch::Full(y), m, Some(d));
+            }
+        }
+
+        if has(1) {
+            if let (Some(m), Some(y)) = (parse_month_name(s(i)), year_tok(i + 1))
+                && text_sep(i)
+            {
+                let followed_by_full_year = matches!(y, YearMatch::TwoDigit(_))
+                    && has(2)
+                    && text_sep(i + 1)
+                    && parse_uint(s(i + 2), 4..=4).is_some_and(|yr| (1900..=2100).contains(&yr));
+                if !followed_by_full_year {
+                    push_cand(&mut cands, y, m, None);
+                }
+            }
+            if let Some(g) = num_sep(i) {
+                let prev_same = i > 0 && num_sep(i - 1) == Some(g);
+                let next_same = has(2) && num_sep(i + 1) == Some(g);
+                if !prev_same && !next_same {
+                    if let (Some(y), Some(m)) = (parse_uint(s(i), 4..=4).filter(|y| (1900..=2100).contains(y)), parse_uint(s(i + 1), 1..=2)) {
+                        push_cand(&mut cands, YearMatch::Full(y), m, None);
+                    }
+                    if let (Some(m), Some(y)) = (parse_uint(s(i), 1..=2), parse_uint(s(i + 1), 4..=4).filter(|y| (1900..=2100).contains(y))) {
+                        push_cand(&mut cands, YearMatch::Full(y), m, None);
+                    }
+                }
+            }
+        }
+    }
+
+    let year_matches = |ym: YearMatch| match ym {
+        YearMatch::Full(y) => y == target_y,
+        YearMatch::TwoDigit(yy) => yy == target_y % 100,
+    };
+
+    let confirmed = match precision {
+        DatePrecision::Year => {
+            (0..tk.len()).any(|i| parse_uint(s(i), 4..=4) == Some(target_y))
+                || cands.iter().any(|c| c.year == YearMatch::Full(target_y))
+        }
+        DatePrecision::Month => cands.iter().any(|c| year_matches(c.year) && c.month == target_m),
+        DatePrecision::Day => cands.iter().any(|c| year_matches(c.year) && c.month == target_m && c.day == Some(target_d)),
+    };
+    if confirmed {
+        return QuoteDateCheck::Confirmed;
+    }
+
+    let has_full_other = cands.iter().any(|c| matches!(c.year, YearMatch::Full(_))) || !find_dates(text).is_empty();
+    if has_full_other {
+        QuoteDateCheck::Contradicted
+    } else {
+        QuoteDateCheck::Unparsed
+    }
 }
 
 fn days_in(y: u32, m: u32) -> u32 {
@@ -519,5 +796,26 @@ mod tests {
         // An impossible day keeps only what is certain: the month.
         assert_eq!(v("31 February 2026"), [("2026-02-01".to_owned(), DatePrecision::Month)]);
         assert_eq!(v("25/12/2026"), [day("2026-12-25")]);
+        // New forms: Turkish 3-letter months, ordinals, OCR spaces, European months.
+        assert_eq!(v("10 Eyl 2026"), [day("2026-09-10")]);
+        assert_eq!(v("September 10th, 2026"), [day("2026-09-10")]);
+        assert_eq!(v("10 . 09 . 2026"), [day("2026-09-10")]);
+        assert_eq!(v("10 septembre 2026"), [day("2026-09-10")]);
+        assert_eq!(v("2026 Eylül 10"), [day("2026-09-10")]);
+    }
+
+    #[test]
+    fn quote_date_checker_confirms_ambiguous_and_unusual_formats_and_detects_contradictions() {
+        assert_eq!(check_quote_date("Date: 09/10/2026", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("Date: 10/09/2026", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("09-10-2026", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("10/09/26", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("Sep 10, '26", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("Issued 20260910", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("2026年9月10日", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("09/2026", "2026-09-01", &DatePrecision::Month), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("Annual Report 2026", "2026-01-01", &DatePrecision::Year), QuoteDateCheck::Confirmed);
+        assert_eq!(check_quote_date("Date: 10.09.2O26", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Unparsed);
+        assert_eq!(check_quote_date("12 DEC 2026 16:42", "2026-11-30", &DatePrecision::Day), QuoteDateCheck::Contradicted);
     }
 }

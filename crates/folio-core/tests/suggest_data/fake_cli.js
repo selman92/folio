@@ -53,6 +53,8 @@ function respond(text) {
     case 'invented-person': return out({ ...valid, people: [{ personId: 'Ada Smith', role: 'Buyer' }] });
     case 'path': return out({ ...valid, title: 'C:\\Users\\someone\\Documents\\receipt.pdf' });
     case 'unsupported-date': return out({ ...valid, date: { ...valid.date, value: '2026-11-30' } });
+    case 'slashed-date': return out({ ...valid, date: { value: '2026-09-10', precision: 'day', page: 1, text: 'Date: 09/10/2026' } });
+    case 'ocr-garbled-date': return out({ ...valid, date: { value: '2026-09-10', precision: 'day', page: 1, text: 'Date: 10.09.2O26' } });
     case 'evidence-off-page': return out({ ...valid, evidence: [{ page: 1, text: 'Signed by the chief executive' }] });
     case 'evidence-wrong-page': return out({ ...valid, evidence: [{ page: 2, text: 'CUSTOMER / ADA KAYA' }] });
     case 'huge': return out('x'.repeat(10 * 1024 * 1024));

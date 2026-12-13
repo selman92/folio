@@ -111,7 +111,6 @@ fn invalid_output_is_rejected_and_falls_back_to_local_rules() {
         ("invented-category", &["c_invented", "FORMA receipt"]),
         ("invented-person", &["Ada Smith", "FORMA receipt"]),
         ("path", &["Users", "receipt.pdf"]),
-        ("unsupported-date", &["2026-11-30", "FORMA receipt"]),
         ("evidence-off-page", &["chief executive", "FORMA receipt"]),
         ("evidence-wrong-page", &["FORMA receipt"]),
         ("huge", &["xxxx", "FORMA receipt"]),
@@ -528,4 +527,45 @@ fn cli_failure_fallback_emits_detail_and_allows_retry() {
 
     let _ = std::fs::remove_file(&record);
     let _ = std::fs::remove_file(stdin_file(&record));
+}
+
+#[test]
+fn unsupported_date_drops_only_the_date_and_keeps_the_proposal() {
+    let r = run("unsupported-date", RECEIPT);
+    assert!(spawned(&r));
+    let all = rows(r.t.lib(), &r.doc);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].0, "cli:custom");
+    let s = pending(r.t.lib(), &r.doc);
+    assert!(field(&s, FieldKey::Date).is_none(), "contradicted date is dropped");
+    assert_eq!(field(&s, FieldKey::Title).unwrap().change, DocumentChange::SetTitle { title: "FORMA receipt".into() });
+    assert_eq!(field(&s, FieldKey::Category).unwrap().change, DocumentChange::SetCategory { category_id: Some(r.tax.receipt.clone()) });
+    assert!(field(&s, FieldKey::Tags).is_some());
+    assert!(field(&s, FieldKey::People).is_some());
+}
+
+#[test]
+fn slashed_ambiguous_date_is_confirmed_and_preselected() {
+    let text = format!("{RECEIPT}\nDate: 09/10/2026");
+    let r = run("slashed-date", &text);
+    assert!(spawned(&r));
+    let s = pending(r.t.lib(), &r.doc);
+    assert_eq!(s.provider, "cli:custom");
+    let date = field(&s, FieldKey::Date).expect("slashed date is confirmed");
+    assert_eq!(date.change, DocumentChange::SetDate { date: Some(DocDate { value: "2026-09-10".into(), precision: DatePrecision::Day, source: DateSource::Document }) });
+    assert!(date.preselected);
+    assert!(date.note.is_none());
+}
+
+#[test]
+fn unparseable_date_quote_keeps_date_unchecked_with_note() {
+    let text = format!("{RECEIPT}\nDate: 10.09.2O26");
+    let r = run("ocr-garbled-date", &text);
+    assert!(spawned(&r));
+    let s = pending(r.t.lib(), &r.doc);
+    assert_eq!(s.provider, "cli:custom");
+    let date = field(&s, FieldKey::Date).expect("unparseable OCR date stays for user review");
+    assert_eq!(date.change, DocumentChange::SetDate { date: Some(DocDate { value: "2026-09-10".into(), precision: DatePrecision::Day, source: DateSource::Document }) });
+    assert!(!date.preselected);
+    assert!(date.note.is_some());
 }

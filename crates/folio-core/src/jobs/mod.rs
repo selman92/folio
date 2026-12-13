@@ -501,6 +501,9 @@ fn dispatch(lib: &Library, job: &Job) -> Result<Option<String>, FolioError> {
         // per page once track B exposes a page-level entry point.
         JobStage::Extract | JobStage::Ocr => {
             extract::extract_revision(lib, revision)?;
+            // If the extracted text looks like a receipt (e.g. pasted screenshot or e-Arşiv PDF),
+            // auto-parse and cache its structured items without blocking extraction on errors.
+            let _ = crate::scan::auto_parse_document_receipt(lib, revision);
             // Suggestions follow once the text is in (plan §05 "Make it useful").
             if settings::get(lib)?.ai.provider != AiProvider::Off {
                 lib.write(|tx| enqueue(tx, JobStage::Suggest, revision, 0, extract::ENGINE_VERSION))?;

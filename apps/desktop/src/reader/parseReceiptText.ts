@@ -452,7 +452,7 @@ export function structuredReceiptToParsed(r: StructuredReceipt, fallbackTitle: s
 
 const RECEIPT_CATEGORY_RE = /^(?:receipts?|fi[sş](?:ler)?|makbuz(?:lar)?|invoices?|fatura(?:lar)?)$/i;
 const RECEIPT_HINT_RE =
-  /(?:e-ar[sş]iv|earsivfatura|fi[sş]\s*no|ara\s+toplam|fatura\s+toplam[ıi]|genel\s+toplam|[üu]r[üu]n\s+ad[ıi]|kasiyer|\bkdv\b|subtotal|receipt|cashier|kredi\s+kart|credit\s+card)/i;
+  /(?:e-ar[sş]iv|earsivfatura|fi[sş]\s*no|ara\s+toplam|fatura\s+toplam[ıi]|genel\s+toplam|[üu]r[üu]n\s+ad[ıi]|sepetteki|nakliye|kasiyer|\bkdv\b|subtotal|receipt|cashier|kredi\s+kart|credit\s+card)/i;
 
 /** Whether an extracted page looks enough like a receipt/retail invoice to offer "Parse receipt". */
 export function looksLikeParsableReceipt(text: string | null, categoryName?: string | null): boolean {

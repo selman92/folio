@@ -7,8 +7,9 @@ mod receipt;
 pub(crate) mod worker;
 
 pub use receipt::{
-    finalize_receipt_render, get_document_receipt, import_receipt, import_receipt_to_inbox,
-    list_pending_receipt_renders, looks_like_receipt, parse_document_receipt, parse_receipt, parse_receipt_auto,
+    auto_parse_document_receipt, finalize_receipt_render, get_document_receipt, import_receipt,
+    import_receipt_to_inbox, list_pending_receipt_renders, looks_like_receipt, parse_document_receipt,
+    parse_receipt, parse_receipt_auto,
 };
 
 use std::fs::{self, File};

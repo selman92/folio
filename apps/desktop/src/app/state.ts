@@ -139,7 +139,7 @@ export const useApp = create<AppState>()((set) => ({
   navOpen: false,
   collapsedFolders: storedCollapsed(),
 
-  setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], page: 1, navOpen: false }),
+  setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], selectedId: null, readerOpen: false, page: 1, navOpen: false }),
   setQuery: (query) => set({ query }),
   setFilters: (filters) => set({ filters }),
   setSort: (sort) => set({ sort }),

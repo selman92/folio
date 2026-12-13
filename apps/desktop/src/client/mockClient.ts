@@ -761,6 +761,38 @@ export function createMockClient(): DocumentClient {
         const batchId = rid('b');
         // After the receipt, as from the core's queue: the progress row follows this batch by its id.
         setTimeout(() => emit({ type: 'jobProgress', batchId, stage: 'import', done: ids.length, total: ids.length, failed: 0 }));
+        // In interactive browser dev mode, simulate realistic per-document stage progression so the
+        // Inbox Quick-Drop animation can be previewed without a Rust backend.
+        if (!import.meta.env.VITEST) {
+          const self = this;
+          const aiOn = settings.ai.provider !== 'off';
+          ids.forEach((documentId, idx) => {
+            const offset = idx * 240;
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'import', state: 'done', remainingJobs: 2 }), 20 + offset);
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'thumbnail', state: 'started', remainingJobs: 2 }), 140 + offset);
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'thumbnail', state: 'done', elapsedMs: 360, remainingJobs: 1 }), 500 + offset);
+            setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'extract', state: 'started', remainingJobs: 1 }), 580 + offset);
+            setTimeout(() => {
+              emit({
+                type: 'documentStage',
+                documentId,
+                stage: 'extract',
+                state: 'done',
+                detail: '3 pages · OCR',
+                elapsedMs: 1240,
+                remainingJobs: aiOn ? 1 : 0,
+              });
+            }, 1820 + offset);
+            if (aiOn) {
+              setTimeout(() => emit({ type: 'documentStage', documentId, stage: 'suggest', state: 'started', remainingJobs: 1 }), 1900 + offset);
+              setTimeout(() => {
+                void self.requestSuggestion(documentId).finally(() => {
+                  emit({ type: 'documentStage', documentId, stage: 'suggest', state: 'done', elapsedMs: 920, remainingJobs: 0 });
+                });
+              }, 2820 + offset);
+            }
+          });
+        }
         return { batchId, documentIds: ids, duplicates: [], skipped: [] };
       });
     },

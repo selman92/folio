@@ -919,6 +919,8 @@ contract! {
         CatalogChanged { seq: u64 },
         /// Coalesced: at most a few per second.
         JobProgress(JobProgress),
+        /// Per-document stage lifecycle update for live intake and processing UI.
+        DocumentStage(DocumentStageEvent),
         LibraryStatus(LibraryStatus),
         ReceiptProgress(ReceiptProgress),
     }
@@ -929,6 +931,22 @@ contract! {
         pub done: u32,
         pub total: u32,
         pub failed: u32,
+    }
+
+    pub enum DocumentStageState { Started, Done, Failed }
+
+    pub struct DocumentStageEvent {
+        pub document_id: String,
+        pub stage: JobStage,
+        pub state: DocumentStageState,
+        /// Optional concise metric (e.g. `"3 pages · OCR"` or error message on failure).
+        #[ts(optional)]
+        pub detail: Option<String>,
+        /// Elapsed milliseconds for a completed or failed stage.
+        #[ts(optional)]
+        pub elapsed_ms: Option<u64>,
+        /// Queued or running jobs still remaining for this document's revision.
+        pub remaining_jobs: u32,
     }
 
     pub enum JobStage { Import, Extract, Ocr, Thumbnail, Index, Suggest }

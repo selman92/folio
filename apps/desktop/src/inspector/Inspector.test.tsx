@@ -113,6 +113,97 @@ describe('Inbox review', () => {
     expect(useApp.getState().scope).toEqual({ kind: 'library' });
   });
 
+  it('renders existing and new suggested tags as distinct pills without literal (new) suffixes', async () => {
+    setup('d_img4821', (c) => {
+      const get = c.getSuggestion.bind(c);
+      c.getSuggestion = async (id) => {
+        const s = await get(id);
+        if (!s) return s;
+        return {
+          ...s,
+          fields: [
+            ...s.fields.filter((f) => f.key !== 'tags'),
+            {
+              key: 'tags',
+              change: { op: 'addTags', tagIds: ['t_rent'] },
+              preselected: true,
+              note: 'Creates new tags',
+              createNames: ['Canada', 'passport request'],
+            },
+          ],
+        };
+      };
+    });
+    await screen.findByText('Suggested filing');
+    expect(await screen.findByText('Rent')).toBeTruthy();
+    expect(screen.getByText('Canada')).toBeTruthy();
+    expect(screen.getByText('passport request')).toBeTruthy();
+    expect(document.querySelectorAll('.insp-tag-pill.is-new')).toHaveLength(2);
+  });
+
+  it('offers one-click Apply all when some suggestions start unchecked, still excluding unchecked people', async () => {
+    const client = setup('d_img4821', (c) => {
+      const get = c.getSuggestion.bind(c);
+      c.getSuggestion = async (id) => {
+        const s = await get(id);
+        if (!s) return s;
+        return {
+          ...s,
+          fields: s.fields.map((f) => (f.key === 'tags' ? { ...f, preselected: false } : f)),
+        };
+      };
+    });
+    const review = vi.spyOn(client, 'reviewSuggestion');
+    await screen.findByText('Suggested filing');
+    expect(checkbox(/^Tags/).checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply all (4)' }));
+    await waitFor(() => expect(review).toHaveBeenCalled());
+    expect(review.mock.calls[0][0]).toMatchObject({
+      acceptedKeys: ['title', 'category', 'folder', 'tags'],
+      markReviewed: true,
+    });
+  });
+
+  it('lets the user pick individual existing and new suggested tags instead of all-or-nothing', async () => {
+    const client = setup('d_img4821', (c) => {
+      const get = c.getSuggestion.bind(c);
+      c.getSuggestion = async (id) => {
+        const s = await get(id);
+        if (!s) return s;
+        return {
+          ...s,
+          fields: [
+            ...s.fields.filter((f) => f.key !== 'tags'),
+            {
+              key: 'tags',
+              change: { op: 'addTags', tagIds: ['t_rent'] },
+              preselected: false,
+              note: 'Creates new tags',
+              createNames: ['Canada', 'passport request'],
+            },
+          ],
+        };
+      };
+    });
+    const saveTag = vi.spyOn(client, 'saveTag');
+    const review = vi.spyOn(client, 'reviewSuggestion');
+    await screen.findByText('Suggested filing');
+    expect(checkbox(/^Tags/).checked).toBe(false);
+
+    // Pick only Rent and Canada, leaving "passport request" unselected
+    fireEvent.click(await screen.findByRole('button', { name: 'Rent' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Canada/ }));
+    expect(checkbox(/^Tags/).checked).toBe(true);
+    expect(screen.getByText(/2 of 3/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply selected' }));
+    await waitFor(() => expect(review).toHaveBeenCalled());
+    expect(saveTag).toHaveBeenCalledTimes(1);
+    expect(saveTag).toHaveBeenCalledWith({ name: 'Canada' });
+    const createdId = (await saveTag.mock.results[0].value).id;
+    expect(review.mock.calls[0][0].edits).toEqual([{ op: 'addTags', tagIds: ['t_rent', createdId] }]);
+  });
+
   it('on a version conflict reloads the suggestion and asks again', async () => {
     const client = setup('d_img4821');
     const current = { ...(await client.getDocument('d_img4821')), version: 4 };

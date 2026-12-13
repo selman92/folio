@@ -15,7 +15,10 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::contract::{AiProvider, FolioEvent, JobFailure, JobProgress, JobStage, RetryFailedRequest, ScaleBucket};
+use crate::contract::{
+    AiProvider, DocumentStageEvent, DocumentStageState, FolioEvent, JobFailure, JobProgress, JobStage,
+    RetryFailedRequest, ScaleBucket,
+};
 use crate::db::{Library, enum_from_sql, enum_to_sql, now_ms};
 use crate::error::FolioError;
 use crate::{extract, search, settings, suggest};
@@ -108,30 +111,115 @@ pub fn prioritize(lib: &Library, revision_id: &str, page: u32) -> Result<u32, Fo
 // ponytail: one event per finished job; coalesce per document if a bulk import's refetches
 // ever cost the UI frames.
 pub fn run_next(lib: &Library) -> Result<bool, FolioError> {
-    let mut claimed = None;
+    let mut claimed: Option<(i64, Option<String>, JobStage, Option<String>, Instant)> = None;
     let ran = run_next_with(lib, |lib, job| {
-        claimed = Some((job.id, job.revision_id.clone()));
+        let doc_id: Option<String> = job.revision_id.as_deref().and_then(|rev| {
+            lib.read(|c| Ok(c.query_row("SELECT document_id FROM revision WHERE id = ?1", [rev], |r| r.get(0)).optional()?))
+                .ok()
+                .flatten()
+        });
+        let remaining_before: u32 = job.revision_id.as_deref().and_then(|rev| {
+            lib.read(|c| {
+                c.query_row("SELECT count(*) FROM job WHERE revision_id = ?1 AND state IN ('queued', 'running')", [rev], |r| r.get(0))
+                    .map_err(FolioError::from)
+            })
+            .ok()
+        }).unwrap_or(1);
+        if let Some(ref doc) = doc_id {
+            lib.emit(FolioEvent::DocumentStage(DocumentStageEvent {
+                document_id: doc.clone(),
+                stage: job.stage.clone(),
+                state: DocumentStageState::Started,
+                detail: None,
+                elapsed_ms: None,
+                remaining_jobs: remaining_before,
+            }));
+        }
+        claimed = Some((job.id, job.revision_id.clone(), job.stage.clone(), doc_id, Instant::now()));
         dispatch(lib, job)
     })?;
-    let Some((job_id, revision)) = claimed else { return Ok(ran) };
-    let (doc, seq, status_changed): (Option<String>, i64, bool) = lib.read(|c| {
-        let doc = c.query_row("SELECT document_id FROM revision WHERE id = ?1", [&revision], |r| r.get(0)).optional()?;
+    let Some((job_id, revision, stage, doc_id, started)) = claimed else { return Ok(ran) };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let (doc, seq, status_changed, job_state, error_msg, remaining_jobs, extract_detail): (
+        Option<String>,
+        i64,
+        bool,
+        Option<String>,
+        Option<String>,
+        u32,
+        Option<String>,
+    ) = lib.read(|c| {
+        let doc = match doc_id {
+            Some(id) => Some(id),
+            None => c.query_row("SELECT document_id FROM revision WHERE id = ?1", [&revision], |r| r.get(0)).optional()?,
+        };
         let seq = c.query_row("SELECT coalesce(max(seq), 0) FROM change", [], |r| r.get(0))?;
-        let changed = c.query_row(
-            "SELECT (SELECT state FROM job WHERE id = ?1) = 'failed'
-                    OR NOT EXISTS (SELECT 1 FROM job WHERE state IN ('queued', 'running'))",
-            [job_id],
-            |r| r.get(0),
-        )?;
-        Ok((doc, seq, changed))
+        let (job_state, error_msg): (Option<String>, Option<String>) = c
+            .query_row("SELECT state, error_message FROM job WHERE id = ?1", [job_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+            .unwrap_or((None, None));
+        let changed = job_state.as_deref() == Some("failed")
+            || c.query_row("SELECT NOT EXISTS (SELECT 1 FROM job WHERE state IN ('queued', 'running'))", [], |r| r.get(0))?;
+        let remaining: u32 = match revision.as_deref() {
+            Some(rev) => c.query_row(
+                "SELECT count(*) FROM job WHERE revision_id = ?1 AND state IN ('queued', 'running')",
+                [rev],
+                |r| r.get(0),
+            )?,
+            None => 0,
+        };
+        let detail = if job_state.as_deref() == Some("done")
+            && matches!(stage, JobStage::Extract | JobStage::Ocr)
+            && let Some(rev) = revision.as_deref()
+        {
+            let (pages, has_text, ocr_pages): (u32, bool, u32) = c.query_row(
+                "SELECT coalesce((SELECT page_count FROM revision WHERE id = ?1), count(*)),
+                        coalesce(sum(length(text)), 0) > 0,
+                        count(*) FILTER (WHERE text_origin IN ('ocr', 'mixed'))
+                 FROM page WHERE revision_id = ?1",
+                [rev],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            Some(format_extract_detail(pages, has_text, ocr_pages))
+        } else {
+            None
+        };
+        Ok((doc, seq, changed, job_state, error_msg, remaining, detail))
     })?;
     if let Some(doc) = doc {
+        if let Some((state, detail)) = match job_state.as_deref() {
+            Some("done") => Some((DocumentStageState::Done, extract_detail)),
+            Some("failed") => Some((DocumentStageState::Failed, error_msg)),
+            _ => None,
+        } {
+            lib.emit(FolioEvent::DocumentStage(DocumentStageEvent {
+                document_id: doc.clone(),
+                stage,
+                state,
+                detail,
+                elapsed_ms: Some(elapsed_ms),
+                remaining_jobs,
+            }));
+        }
         lib.emit(FolioEvent::DocumentsChanged { seq: seq as u64, document_ids: vec![doc] });
     }
     if status_changed {
         lib.emit(FolioEvent::LibraryStatus(crate::store::library_status(lib)?));
     }
     Ok(ran)
+}
+
+fn format_extract_detail(pages: u32, has_text: bool, ocr_pages: u32) -> String {
+    let mut parts = Vec::new();
+    if pages > 0 {
+        parts.push(if pages == 1 { "1 page".into() } else { format!("{pages} pages") });
+    }
+    if ocr_pages > 0 {
+        parts.push("OCR".into());
+    } else if !has_text {
+        parts.push("No selectable text".into());
+    }
+    if parts.is_empty() { "No selectable text".into() } else { parts.join(" · ") }
 }
 
 /// `run_next` with an explicit handler (tests, alternative workers). A handler panic is
@@ -411,5 +499,18 @@ fn dispatch(lib: &Library, job: &Job) -> Result<(), FolioError> {
             suggest::generate(lib, &doc)
         }
         JobStage::Import => Err(FolioError::Unsupported("no handler for import jobs".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_extract_telemetry_concisely() {
+        assert_eq!(format_extract_detail(1, true, 0), "1 page");
+        assert_eq!(format_extract_detail(3, true, 2), "3 pages · OCR");
+        assert_eq!(format_extract_detail(2, false, 0), "2 pages · No selectable text");
+        assert_eq!(format_extract_detail(0, false, 0), "No selectable text");
     }
 }

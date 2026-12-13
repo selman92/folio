@@ -323,7 +323,7 @@ fn browser(fake: &Fake, url: &str, how: Browser) {
 }
 
 fn connect_with(t: &T, days: u32, how: Browser) -> R<MailStatus> {
-    let req = ConnectMailRequest { client_id: CLIENT_ID.into(), client_secret: CLIENT_SECRET.into(), backfill_days: days };
+    let req = ConnectMailRequest { client_id: CLIENT_ID.into(), client_secret: CLIENT_SECRET.into(), backfill_days: days, ..Default::default() };
     t.mail.connect(&t.lib, req, |url| {
         browser(&t.fake, url, how);
         Ok(())
@@ -450,7 +450,7 @@ fn consent_answers_that_do_not_match_are_refused() {
 
     // Bad client details never reach the browser.
     let bad = |id: &str, secret: &str, days: u32| {
-        let req = ConnectMailRequest { client_id: id.into(), client_secret: secret.into(), backfill_days: days };
+        let req = ConnectMailRequest { client_id: id.into(), client_secret: secret.into(), backfill_days: days, ..Default::default() };
         t.mail.connect(&t.lib, req, |_| panic!("opened the browser")).unwrap_err().class()
     };
     assert_eq!(bad("evil.example.com", "", 0), "invalid");
@@ -739,3 +739,7 @@ fn helpers() {
     assert!(!wanted(&["INBOX".into()], Some("Label_1")));
     assert_eq!(clean("a\u{0}b\u{202e}c\r\n", 10), "abc");
 }
+
+/// The app-password route, against a fake IMAP server, with the helpers above.
+#[path = "imap_tests.rs"]
+mod imap_tests;

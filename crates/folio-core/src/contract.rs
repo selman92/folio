@@ -881,7 +881,7 @@ contract! {
 }
 
 // ---------------------------------------------------------------------------
-// Mail intake (Gmail)
+// Mail intake (an app password over IMAP, or Gmail's API)
 // ---------------------------------------------------------------------------
 
 contract! {
@@ -901,12 +901,26 @@ contract! {
         pub duplicates: u32,
         pub failed: u32,
         pub options: MailOptions,
+        /// How the mailbox is connected; `None` while off.
+        pub method: Option<MailMethod>,
+        /// The mail server of an app-password connection (`imap.gmail.com`).
+        pub server: Option<String>,
+    }
+
+    /// `password`: the address and an app password, over IMAP with TLS (the default).
+    /// `google`: Gmail's API with the user's own OAuth client, read-only by Google's scope.
+    #[derive(Copy, Default)]
+    pub enum MailMethod {
+        Password,
+        #[default]
+        Google,
     }
 
     pub enum MailState {
         Off,
         Connected,
-        /// Google no longer accepts the connection (revoked, expired, client deleted).
+        /// The connection is no longer accepted (app password revoked or wrong; Google token
+        /// revoked or expired, client deleted).
         NeedsReconnect,
     }
 
@@ -935,9 +949,10 @@ contract! {
 }
 
 /// `connectMail`: the only way to turn the intake on. The host asks for confirmation in a
-/// native dialog, then opens Google's consent page in the default browser and waits for its
-/// answer on a loopback port. Declining either fails with `conflict`.
-#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+/// native dialog, naming the address and mail server for `password`; for `google` it then
+/// opens Google's consent page in the default browser and waits for its answer on a loopback
+/// port. Declining either fails with `conflict`.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ConnectMailRequest {
@@ -947,6 +962,19 @@ pub struct ConnectMailRequest {
     pub client_secret: String,
     /// Also import attachments received in the last this many days (0 to 90; 0 = only new mail).
     pub backfill_days: u32,
+    /// `google` (the fields above) when absent.
+    #[serde(default)]
+    pub method: MailMethod,
+    /// `password`: the mailbox address to sign in with.
+    #[serde(default)]
+    pub address: String,
+    /// `password`: the app password (spaces are ignored); kept in the OS credential store only.
+    #[serde(default)]
+    pub password: String,
+    /// `password`: the mail server for a provider Folio does not know (`imap.example.com`,
+    /// port 993); empty otherwise.
+    #[serde(default)]
+    pub server: String,
 }
 
 impl std::fmt::Debug for ConnectMailRequest {
@@ -955,6 +983,10 @@ impl std::fmt::Debug for ConnectMailRequest {
             .field("client_id", &self.client_id)
             .field("client_secret", &"<redacted>")
             .field("backfill_days", &self.backfill_days)
+            .field("method", &self.method)
+            .field("address", &self.address)
+            .field("password", &"<redacted>")
+            .field("server", &self.server)
             .finish()
     }
 }

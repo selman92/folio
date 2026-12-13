@@ -1,13 +1,15 @@
-//! Gmail intake: after the user connects a mailbox (`Mail::connect`, behind the host's own
-//! confirmation and Google's consent page), each check lists the mail added since the last one
-//! (`history.list`) and imports PDF attachments, and images if chosen, into the Inbox through
-//! `import::import_batch`, exactly like a file dropped into the watch folder. The ledger
-//! (`mail_item`) makes every attachment import once across restarts and history replays, and
-//! keeps where each document came from (`source`).
+//! Mail intake: after the user connects a mailbox (`Mail::connect`, behind the host's own
+//! confirmation), each check finds the mail added since the last one and imports PDF
+//! attachments, and images if chosen, into the Inbox through `import::import_batch`, exactly
+//! like a file dropped into the watch folder. Two ways in: the address and an app password over
+//! IMAP (`imap`, the default), or Gmail's API with the user's own OAuth client and Google's
+//! consent page (`google`, read-only by Google's scope). The ledger (`mail_item`) makes every
+//! attachment import once across restarts, history replays and UIDVALIDITY changes, and keeps
+//! where each document came from (`source`).
 //!
-//! Trust (plan §04): the refresh token and client secret live in the OS credential store only
-//! and the access token in memory only; none reaches SQLite, settings, backups, events, logs
-//! or the webview. Turning the intake on is `connect` only; `set_options` (filters) cannot
+//! Trust (plan §04): the app password, refresh token and client secret live in the OS
+//! credential store only and the access token in memory only; none reaches SQLite, settings,
+//! backups, events, logs, error text or the webview. Turning the intake on is `connect` only; `set_options` (filters) cannot
 //! enable it, change the account or the endpoints, which are constants (`google`). Google's
 //! answers are untrusted: IDs must match narrow alphabets before they go into a URL path,
 //! sizes are bounded before and while downloading, text is cleaned and bounded, and the bytes
@@ -17,6 +19,7 @@
 // push (Pub/Sub) if latency matters, office formats once import extracts them.
 
 mod google;
+mod imap;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -25,18 +28,23 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_PAD_INDIFFERENT;
+use mail_parser::{DecodeProblems, MessageParser};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 pub use google::{Google, SCOPE};
 use google::{Client, Fail, Loopback, MAX_JSON, parse, pkce};
+use imap::Fetched;
 
-use crate::contract::{ConnectMailRequest, DuplicatePolicy, ImportBatchRequest, MailOptions, MailSource, MailState, MailStatus};
+use crate::contract::{
+    ConnectMailRequest, DuplicatePolicy, ImportBatchRequest, MailMethod, MailOptions, MailSource, MailState, MailStatus,
+};
 use crate::db::{Library, new_id, now_ms};
 use crate::error::FolioError;
 use crate::import;
 
-/// The OS credential store's service name for Folio's Gmail refresh tokens.
+/// The OS credential store's service name for Folio's mail sign-ins (app passwords and Gmail
+/// refresh tokens).
 pub const CREDENTIAL_SERVICE: &str = "app.folio.desktop/gmail";
 /// How often the host checks for new mail.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -55,6 +63,14 @@ const MAX_BACKOFF_MS: i64 = 60 * 60 * 1000;
 /// The ledger's part key for a message's single-part body, and for a message Folio could not read.
 const ROOT_PART: &str = "-";
 const UNREADABLE: &str = "!";
+/// IMAP: the header fields fetched for every new message (a single-part message's own
+/// Content-* fields describe its one part), and the most of them, and of a part's MIME header,
+/// that is read.
+const HEADER_FIELDS: &str = "MESSAGE-ID DATE FROM SUBJECT CONTENT-TYPE CONTENT-DISPOSITION CONTENT-TRANSFER-ENCODING CONTENT-ID";
+const MAX_HEADER: usize = 64 << 10;
+const MAX_MIME: usize = 16 << 10;
+/// IMAP: a message's structure and header fields.
+const MAX_META: usize = 1 << 20;
 
 type R<T> = Result<T, FolioError>;
 
@@ -65,6 +81,9 @@ pub struct Mail {
     access: Mutex<Option<Access>>,
     /// One check at a time (the timer and "Check now").
     busy: Mutex<()>,
+    /// Tests: every IMAP connection goes to a local plain-TCP fake on this port instead.
+    #[cfg(any(test, debug_assertions))]
+    imap_fake: Option<u16>,
 }
 
 /// An access token for one stored connection, memory only.
@@ -74,18 +93,29 @@ struct Access {
     until: Instant,
 }
 
-/// What the credential store holds for one connection.
-#[derive(Serialize, Deserialize)]
+/// What the credential store holds for one connection: Google's tokens, or the app password.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Secret {
     refresh_token: String,
     client_secret: String,
+    password: String,
 }
 
 struct Account {
     state: String,
+    /// `google` or `password` (`MailMethod`).
+    method: String,
     client_id: String,
+    address: String,
+    /// IMAP: the mail server, port 993.
+    server: Option<String>,
     key: String,
     history_id: String,
+    /// IMAP: the folder the UID cursor belongs to, its UIDVALIDITY, and the first UID not seen.
+    folder: Option<String>,
+    uid_validity: Option<i64>,
+    uid_next: Option<i64>,
     backfill_after: Option<i64>,
     connected_at: i64,
     last_check_at: Option<i64>,
@@ -95,14 +125,23 @@ struct Account {
 
 /// Why a check stopped.
 enum Stop {
-    Google(Fail),
+    /// Google or the mail server.
+    Remote(Fail),
     Library(FolioError),
 }
 
 impl From<Fail> for Stop {
     fn from(f: Fail) -> Self {
-        Self::Google(f)
+        Self::Remote(f)
     }
+}
+
+/// Where the next check starts.
+enum Cursor {
+    /// Gmail's history ID.
+    History(String),
+    /// IMAP: the folder, its UIDVALIDITY, and the first UID not yet seen.
+    Uids(String, i64, i64),
 }
 
 impl From<FolioError> for Stop {
@@ -118,18 +157,41 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Mail {
     /// `service` names the credential-store entries; the host passes `CREDENTIAL_SERVICE`.
     pub fn new(google: Google, service: &str) -> Self {
-        Self { google, service: service.into(), access: Mutex::default(), busy: Mutex::default() }
+        Self {
+            google,
+            service: service.into(),
+            access: Mutex::default(),
+            busy: Mutex::default(),
+            #[cfg(any(test, debug_assertions))]
+            imap_fake: None,
+        }
+    }
+
+    /// Sends every IMAP connection to a local fake at `127.0.0.1:port`, without TLS. Tests
+    /// only; not in release builds, and the host never calls it.
+    #[cfg(any(test, debug_assertions))]
+    #[doc(hidden)]
+    pub fn with_fake_imap(mut self, port: u16) -> Self {
+        self.imap_fake = Some(port);
+        self
     }
 
     // -----------------------------------------------------------------------------------
     // Commands
     // -----------------------------------------------------------------------------------
 
-    /// `connectMail`. `open` shows the consent URL in the default browser. Blocks until the
-    /// browser answers on the loopback port, or `CONSENT_TIMEOUT`. On success the mailbox's
-    /// current position becomes the starting point: older mail is imported only for
-    /// `backfill_days`.
+    /// `connectMail`. With an app password: signs in to the mail server and opens the watched
+    /// folder once. With Google: `open` shows the consent URL in the default browser, and this
+    /// blocks until the browser answers on the loopback port, or `CONSENT_TIMEOUT`. On success
+    /// the mailbox's current position becomes the starting point: older mail is imported only
+    /// for `backfill_days`.
     pub fn connect(&self, lib: &Library, req: ConnectMailRequest, open: impl FnOnce(&str) -> R<()>) -> R<MailStatus> {
+        if req.backfill_days > MAX_BACKFILL_DAYS {
+            return Err(FolioError::Invalid(format!("import at most the last {MAX_BACKFILL_DAYS} days")));
+        }
+        if req.method == MailMethod::Password {
+            return self.connect_password(lib, &req);
+        }
         let client_id = req.client_id.trim();
         let client_secret = req.client_secret.trim();
         let id_ok = client_id.len() <= 200
@@ -140,9 +202,6 @@ impl Mail {
         }
         if client_secret.len() > 200 || !client_secret.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(FolioError::Invalid("that is not a Google OAuth client secret".into()));
-        }
-        if req.backfill_days > MAX_BACKFILL_DAYS {
-            return Err(FolioError::Invalid(format!("import at most the last {MAX_BACKFILL_DAYS} days")));
         }
 
         let loopback = Loopback::bind()?;
@@ -163,20 +222,70 @@ impl Mail {
         }
         let profile = self.profile(&tokens.access).map_err(connect_error)?;
 
-        let key = new_id("mk");
-        vault_put(&self.service, &key, &Secret { refresh_token: refresh, client_secret: client_secret.into() })?;
-        let now = now_ms();
-        let backfill_after = (req.backfill_days > 0).then(|| now / 1000 - i64::from(req.backfill_days) * 86_400);
-        let stored = lib.write(|tx| {
-            let old: Option<String> = tx
-                .query_row("SELECT credential_key FROM mail_account WHERE library_id = ?1", [lib.id()], |r| r.get(0))
-                .optional()?;
+        let secret = Secret { refresh_token: refresh, client_secret: client_secret.into(), ..Secret::default() };
+        let key = self.store(lib, &secret, req.backfill_days, |tx, key, backfill_after, now| {
             tx.execute(
                 "INSERT OR REPLACE INTO mail_account
                    (library_id, state, client_id, address, credential_key, history_id, backfill_after, connected_at)
                  VALUES (?1, 'connected', ?2, ?3, ?4, ?5, ?6, ?7)",
-                (lib.id(), client_id, &profile.0, &key, &profile.1, backfill_after, now),
-            )?;
+                (lib.id(), client_id, &profile.0, key, &profile.1, backfill_after, now),
+            )
+        })?;
+        *lock(&self.access) = Some(Access { key, token: tokens.access, until: expiry(tokens.expires_in) });
+        status(lib)
+    }
+
+    /// The app-password route: signs in and opens the watched folder read-only, so a wrong
+    /// password, server or folder fails here rather than in the background; the folder's
+    /// position becomes the starting point.
+    fn connect_password(&self, lib: &Library, req: &ConnectMailRequest) -> R<MailStatus> {
+        let Some((address, server)) = password_target(req)? else { unreachable!("an app-password request") };
+        let Some(password) = imap::app_password(&req.password) else {
+            return Err(FolioError::Invalid("enter the app password (letters, digits and symbols, spaces are ignored)".into()));
+        };
+        let folder = folder_of(&lib.read(|c| options(c, lib.id()))?);
+        let opened = self.dial(&server).and_then(|mut s| {
+            s.login(&address, &password)?;
+            let position = s.examine(&folder)?;
+            s.logout();
+            Ok(position)
+        });
+        let (validity, next) = opened.map_err(|f| match f {
+            Fail::Later(m) => FolioError::Io(m),
+            Fail::Revoked(m) | Fail::Bad(m) => FolioError::Invalid(m),
+            Fail::Unauthorized | Fail::NotFound => FolioError::Invalid(imap::LOGIN_REFUSED.into()),
+        })?;
+        let secret = Secret { password, ..Secret::default() };
+        self.store(lib, &secret, req.backfill_days, |tx, key, backfill_after, now| {
+            tx.execute(
+                "INSERT OR REPLACE INTO mail_account
+                   (library_id, state, method, client_id, address, server, credential_key, history_id, folder, uid_validity,
+                    uid_next, backfill_after, connected_at)
+                 VALUES (?1, 'connected', 'password', '', ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9)",
+                (lib.id(), &address, &server, key, &folder, validity, next, backfill_after, now),
+            )
+        })?;
+        status(lib)
+    }
+
+    /// Puts `secret` in the credential store under a fresh key and the account row (`insert`)
+    /// in the catalog, replacing an earlier connection and deleting its secret. Returns the key.
+    fn store(
+        &self,
+        lib: &Library,
+        secret: &Secret,
+        backfill_days: u32,
+        insert: impl FnOnce(&rusqlite::Transaction, &str, Option<i64>, i64) -> rusqlite::Result<usize>,
+    ) -> R<String> {
+        let key = new_id("mk");
+        vault_put(&self.service, &key, secret)?;
+        let now = now_ms();
+        let backfill_after = (backfill_days > 0).then(|| now / 1000 - i64::from(backfill_days) * 86_400);
+        let stored = lib.write(|tx| {
+            let old: Option<String> = tx
+                .query_row("SELECT credential_key FROM mail_account WHERE library_id = ?1", [lib.id()], |r| r.get(0))
+                .optional()?;
+            insert(tx, &key, backfill_after, now)?;
             Ok(old)
         });
         match stored {
@@ -189,15 +298,17 @@ impl Mail {
                 return Err(e);
             }
         }
-        *lock(&self.access) = Some(Access { key, token: tokens.access, until: expiry(tokens.expires_in) });
-        status(lib)
+        Ok(key)
     }
 
-    /// `disconnectMail`: revokes the token at Google (best effort), deletes it from the
-    /// credential store and stops checking. Imported documents and the ledger stay.
+    /// `disconnectMail`: revokes a Google token at Google (best effort), deletes the sign-in
+    /// from the credential store and stops checking. Imported documents and the ledger stay.
     pub fn disconnect(&self, lib: &Library) -> R<MailStatus> {
         if let Some(acct) = lib.read(|c| account(c, lib.id()))? {
-            if let Ok(Some(secret)) = vault_get(&self.service, &acct.key) {
+            // An app password is revoked in the account's settings; Folio only forgets it.
+            if let Ok(Some(secret)) = vault_get(&self.service, &acct.key)
+                && !secret.refresh_token.is_empty()
+            {
                 let _ = self.google.revoke(&secret.refresh_token);
             }
             vault_delete(&self.service, &acct.key)?;
@@ -243,19 +354,26 @@ impl Mail {
         let (lib_id, key) = (lib.id(), &acct.key);
         lib.write(|tx| {
             match &outcome {
-                Ok(cursor) => tx.execute(
-                    "UPDATE mail_account SET history_id = ?3, backfill_after = NULL, last_check_at = ?4, last_error = NULL,
-                       failures = 0, retry_at = NULL WHERE library_id = ?1 AND credential_key = ?2",
-                    (lib_id, key, cursor, now),
-                )?,
-                Err(Stop::Google(Fail::Revoked(m))) => tx.execute(
+                Ok(cursor) => {
+                    let (history, folder, validity, next) = match cursor {
+                        Cursor::History(h) => (h.as_str(), None, None, None),
+                        Cursor::Uids(f, v, n) => (acct.history_id.as_str(), Some(f.as_str()), Some(*v), Some(*n)),
+                    };
+                    tx.execute(
+                        "UPDATE mail_account SET history_id = ?3, folder = ?5, uid_validity = ?6, uid_next = ?7, backfill_after = NULL,
+                           last_check_at = ?4, last_error = NULL, failures = 0, retry_at = NULL
+                         WHERE library_id = ?1 AND credential_key = ?2",
+                        (lib_id, key, history, now, folder, validity, next),
+                    )?
+                }
+                Err(Stop::Remote(Fail::Revoked(m))) => tx.execute(
                     "UPDATE mail_account SET state = 'needsReconnect', last_error = ?3 WHERE library_id = ?1 AND credential_key = ?2",
                     (lib_id, key, m),
                 )?,
                 Err(stop) => {
                     let why = match stop {
-                        Stop::Google(Fail::Later(m) | Fail::Bad(m)) => m.clone(),
-                        Stop::Google(_) => "Gmail did not answer as expected".into(),
+                        Stop::Remote(Fail::Later(m) | Fail::Bad(m)) => m.clone(),
+                        Stop::Remote(_) => "Gmail did not answer as expected".into(),
                         Stop::Library(e) => format!("could not import into the library ({})", e.class()),
                     };
                     tx.execute(
@@ -267,7 +385,7 @@ impl Mail {
             };
             Ok(())
         })?;
-        if matches!(outcome, Err(Stop::Google(Fail::Revoked(_)))) {
+        if matches!(outcome, Err(Stop::Remote(Fail::Revoked(_)))) {
             *lock(&self.access) = None;
         }
         match outcome {
@@ -279,7 +397,10 @@ impl Mail {
     /// One pass: mail added since the cursor (plus a requested backfill), each message once.
     /// Returns the new cursor. Stops at the first error that a later check may not have; the
     /// cursor then stays, and the ledger skips what was already handled.
-    fn sync(&self, lib: &Library, acct: &Account) -> Result<String, Stop> {
+    fn sync(&self, lib: &Library, acct: &Account) -> Result<Cursor, Stop> {
+        if acct.method == "password" {
+            return self.sync_imap(lib, acct);
+        }
         let opts = lib.read(|c| options(c, lib.id()))?;
         let label = match opts.label.as_str() {
             "" => None,
@@ -309,7 +430,7 @@ impl Mail {
         for id in ids {
             self.message(lib, acct, &id, &opts, label.as_deref())?;
         }
-        Ok(cursor)
+        Ok(Cursor::History(cursor))
     }
 
     /// Message IDs added since the stored cursor, oldest first, and the mailbox's new cursor.
@@ -493,54 +614,188 @@ impl Mail {
             (None, None) => return failed("empty"),
         };
         let Ok(bytes) = URL_SAFE_PAD_INDIFFERENT.decode(data.trim()) else { return failed("could not be decoded") };
-        if bytes.is_empty() {
-            return failed("empty");
+        let file = Attachment {
+            slot: format!("{msg}-{}", part.key.replace('.', "_")),
+            idempotency_key: format!("mail:{msg}:{}", part.key),
+            origin: format!("gmail:{msg}/{}", part.filename),
+            filename: &part.filename,
+            image: part.image,
+        };
+        import_bytes(lib, &file, &bytes)
+    }
+
+    // -----------------------------------------------------------------------------------
+    // IMAP (app password)
+    // -----------------------------------------------------------------------------------
+
+    /// One pass over the watched folder: UIDs from the cursor on (plus a requested backfill).
+    /// After a UIDVALIDITY or folder change the old UIDs mean nothing: mail since a day before
+    /// the last good check, at most 30 days back, is looked at again, and the ledger (keyed by
+    /// Message-ID) skips what was already handled.
+    // ponytail: one folder (INBOX, or the `label` option): mail a server-side filter moves past
+    // the Inbox is not seen. Watching several folders needs a cursor per folder.
+    fn sync_imap(&self, lib: &Library, acct: &Account) -> Result<Cursor, Stop> {
+        let opts = lib.read(|c| options(c, lib.id()))?;
+        let folder = folder_of(&opts);
+        let server = acct.server.clone().unwrap_or_default();
+        let password = match vault_get(&self.service, &acct.key) {
+            Ok(Some(s)) if !s.password.is_empty() => s.password,
+            Ok(_) => return Err(Fail::Revoked("this computer's credential store no longer holds the app password".into()).into()),
+            Err(_) => return Err(Fail::Later("the credential store is not available".into()).into()),
+        };
+        let mut s = self.dial(&server)?;
+        s.login(&acct.address, &password)?;
+        let (validity, next) = s.examine(&folder)?;
+        let (validity, next) = (i64::from(validity), i64::from(next));
+
+        let mut uids = Vec::new();
+        if let Some(after) = acct.backfill_after {
+            uids = s.search(&imap::since(after))?;
         }
-        if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
+        let from = acct.uid_next.unwrap_or(next);
+        if acct.folder.as_deref() == Some(folder.as_str()) && acct.uid_validity == Some(validity) {
+            // UIDNEXT moves whenever mail arrives: no search while it stands still.
+            if next > from {
+                uids.extend(s.search(&format!("UID {from}:*"))?.into_iter().filter(|u| i64::from(*u) >= from));
+            }
+        } else {
+            let last = acct.last_check_at.unwrap_or(acct.connected_at) / 1000;
+            uids.extend(s.search(&imap::since((last - 86_400).max(now_ms() / 1000 - 30 * 86_400)))?);
+        }
+        uids.sort_unstable();
+        uids.dedup();
+        // The newest, when a backfill or recovery finds more.
+        let skip = uids.len().saturating_sub(MAX_LISTED);
+        let origin = format!("imap:{server}/{folder}/");
+        let mut cursor = next;
+        for uid in uids.into_iter().skip(skip) {
+            self.imap_message(lib, &mut s, &opts, validity, uid, &origin)?;
+            cursor = cursor.max(i64::from(uid) + 1);
+        }
+        s.logout();
+        Ok(Cursor::Uids(folder, validity, cursor))
+    }
+
+    /// Handles one message once: its wanted attachments go to the ledger and the Inbox. Only
+    /// its structure, a few header fields, its attachments' MIME headers and the wanted
+    /// attachments are downloaded; never the message text.
+    fn imap_message(&self, lib: &Library, s: &mut imap::Session, opts: &MailOptions, validity: i64, uid: u32, origin: &str) -> Result<(), Stop> {
+        let fallback = format!("uid:{validity}:{uid}");
+        let items = format!("INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})]<0.{MAX_HEADER}>");
+        let f = match s.fetch(uid, &items, MAX_META)? {
+            Fetched::Gone => return Ok(()), // expunged before Folio got to it
+            Fetched::TooLarge => {
+                if !handled(lib, &fallback, "")? {
+                    record(lib, &fallback, UNREADABLE, &Info::default(), &Outcome::Failed("Folio could not read this message".into()))?;
+                    record(lib, &fallback, "", &Info::default(), &Outcome::Message)?;
+                }
+                return Ok(());
+            }
+            Fetched::Items(f) => f,
+        };
+        let header = f.section("BODY[HEADER.FIELDS").unwrap_or_default();
+        let parsed = MessageParser::new().parse_headers(header);
+        let parsed = parsed.as_ref();
+        // The same message keeps its Message-ID and Date when the server renumbers its UIDs.
+        let key = parsed
+            .and_then(|m| m.message_id())
+            .map(|id| clean(&format!("<{id}>{}", parsed.and_then(|m| m.date()).map_or(String::new(), |d| format!(" {}", d.to_timestamp()))), 300))
+            .filter(|k| k.len() > 2)
+            .unwrap_or(fallback);
+        if handled(lib, &key, "")? {
+            return Ok(());
+        }
+        let from = parsed.and_then(|m| m.from()).and_then(|l| l.first());
+        let addr = from.and_then(|m| m.address()).unwrap_or_default();
+        let sender = match from.and_then(|m| m.name()).map(str::trim) {
+            Some(name) if !name.is_empty() => format!("{name} <{addr}>"),
+            _ => addr.to_owned(),
+        };
+        let info = Info {
+            sender: clean(&sender, 320),
+            subject: clean(parsed.and_then(|m| m.subject()).unwrap_or_default(), 500),
+            received_at: match f.get("INTERNALDATE") {
+                Some(imap::Tok::Str(d)) => imap::internal_date(&String::from_utf8_lossy(d)),
+                _ => None,
+            },
+            filename: None,
+        };
+        if sender_ok(&addr.to_lowercase(), &opts.senders) {
+            let leaves = f.get("BODYSTRUCTURE").map(|b| imap::leaves(b, MAX_PARTS)).unwrap_or_default();
+            let wanted: Vec<String> = leaves.iter().filter(|l| !l.root).map(|l| format!("BODY.PEEK[{}.MIME]<0.{MAX_MIME}>", l.section)).collect();
+            let mimes = match wanted.is_empty() {
+                true => None,
+                false => match s.fetch(uid, &wanted.join(" "), wanted.len() * (MAX_MIME + 256) + (64 << 10))? {
+                    Fetched::Items(m) => Some(m),
+                    Fetched::Gone | Fetched::TooLarge => None,
+                },
+            };
+            for leaf in &leaves {
+                let mime = match leaf.root {
+                    true => header,
+                    false => match mimes.as_ref().and_then(|m| m.section(&format!("BODY[{}.MIME]", leaf.section))) {
+                        Some(m) => m,
+                        None => continue,
+                    },
+                };
+                let Some((filename, image)) = pick(mime, leaf, opts.include_images) else { continue };
+                if handled(lib, &key, &leaf.section)? {
+                    continue;
+                }
+                let file = Attachment {
+                    slot: format!("imap-{validity}-{uid}-{}", leaf.section.replace('.', "_")),
+                    idempotency_key: format!("mail:{key}:{}", leaf.section),
+                    origin: format!("{origin}{uid}/{filename}"),
+                    filename: &filename,
+                    image,
+                };
+                let outcome = Self::imap_attachment(lib, s, uid, leaf, mime, &file)?;
+                record(lib, &key, &leaf.section, &Info { filename: Some(filename.clone()), ..info.clone() }, &outcome)?;
+            }
+        }
+        record(lib, &key, "", &Info::default(), &Outcome::Message)?;
+        Ok(())
+    }
+
+    /// Downloads one attachment part (its declared size checked first, the read bounded) and
+    /// imports it. Bad bytes are this attachment's failure; the connection's are the check's.
+    fn imap_attachment(lib: &Library, s: &mut imap::Session, uid: u32, leaf: &imap::Leaf, mime: &[u8], file: &Attachment) -> Result<Outcome, Stop> {
+        let failed = |why: &str| Ok(Outcome::Failed(why.into()));
+        if decoded_size(leaf) > MAX_ATTACHMENT_BYTES {
             return failed("larger than 50 MB");
         }
-        let media = import::sniff(&bytes[..bytes.len().min(1024)], Path::new(&part.filename));
-        let fits = media == "application/pdf" || (part.image && matches!(media, "image/jpeg" | "image/png" | "image/tiff"));
-        if !fits {
-            return failed(if part.image { "not a PDF or a supported image" } else { "not a PDF" });
+        // Base64 of at most MAX_ATTACHMENT_BYTES with its line breaks, and one byte more to
+        // tell a part that is larger than its structure said.
+        let limit = (MAX_ATTACHMENT_BYTES / 3 * 4 / 76 * 78) as usize + (64 << 10);
+        let body = match s.fetch(uid, &format!("BODY.PEEK[{}]<0.{}>", leaf.section, limit + 1), limit + (64 << 10))? {
+            Fetched::Gone => return failed("no longer in the mailbox"),
+            Fetched::TooLarge => return failed("larger than 50 MB"),
+            Fetched::Items(f) => match f.section(&format!("BODY[{}]", leaf.section)) {
+                Some(b) if b.len() <= limit => b.to_vec(),
+                Some(_) => return failed("larger than 50 MB"),
+                None => return failed("the mail server's answer was malformed"),
+            },
+        };
+        // The part as a message of its own, its MIME header then its body, for the decoder.
+        let mut raw = mime.to_vec();
+        while !raw.ends_with(b"\r\n\r\n") && !raw.ends_with(b"\n\n") {
+            raw.extend_from_slice(b"\r\n");
         }
+        raw.extend_from_slice(&body);
+        let Some(msg) = MessageParser::new().parse(&raw) else { return failed("could not be decoded") };
+        let (bytes, problems) = msg.root_part().decoded_checked();
+        if problems.contains(DecodeProblems::MALFORMED_TRANSFER_ENCODING) {
+            return failed("could not be decoded");
+        }
+        import_bytes(lib, file, &bytes)
+    }
 
-        // Import reads files: the bytes go to a temporary folder outside the library (import
-        // never reads from inside it), named by library, message and part so a retry after a
-        // crash finds the same path, and are removed afterwards.
-        let dir = std::env::temp_dir().join("folio-mail").join(lib.id()).join(format!("{msg}-{}", part.key.replace('.', "_")));
-        std::fs::create_dir_all(&dir).map_err(FolioError::from)?;
-        let file = dir.join(&part.filename);
-        let written = std::fs::write(&file, &bytes).map_err(FolioError::from);
-        let receipt = written.and_then(|()| {
-            import::import_batch(
-                lib,
-                ImportBatchRequest {
-                    paths: vec![file.to_string_lossy().into_owned()],
-                    keep_subfolders: false,
-                    target_folder_id: None,
-                    on_duplicate: DuplicatePolicy::Skip,
-                    idempotency_key: format!("mail:{msg}:{}", part.key),
-                },
-            )
-        });
-        let _ = std::fs::remove_dir_all(&dir);
-        // And the library's and Folio's folders once empty (`remove_dir` refuses otherwise).
-        dir.ancestors().skip(1).take(2).for_each(|d| drop(std::fs::remove_dir(d)));
-        let receipt = receipt?;
-        // The temporary path means nothing later; say where the bytes came from instead.
-        lib.write(|tx| {
-            tx.execute(
-                "UPDATE import_source SET original_path = ?2 WHERE batch_id = ?1",
-                (&receipt.batch_id, format!("gmail:{msg}/{}", part.filename)),
-            )?;
-            Ok(())
-        })?;
-        Ok(match (receipt.document_ids.first(), receipt.duplicates.is_empty()) {
-            (Some(doc), _) => Outcome::Imported(doc.clone()),
-            (None, false) => Outcome::Duplicate,
-            (None, true) => Outcome::Failed("could not be read".into()),
-        })
+    fn dial(&self, server: &str) -> Result<imap::Session, Fail> {
+        #[cfg(any(test, debug_assertions))]
+        if let Some(port) = self.imap_fake {
+            return imap::Session::plain(port);
+        }
+        imap::Session::tls(server)
     }
 
     // -----------------------------------------------------------------------------------
@@ -576,6 +831,134 @@ impl Mail {
         *cache = Some(Access { key: acct.key.clone(), token: tokens.access.clone(), until: expiry(tokens.expires_in) });
         Ok(tokens.access)
     }
+}
+
+/// One attachment on its way into the library.
+struct Attachment<'a> {
+    /// The temporary folder's name: by message and part, so a retry after a crash finds it.
+    slot: String,
+    idempotency_key: String,
+    /// Where the bytes came from, kept as the import's original path.
+    origin: String,
+    /// Sanitised: the import's original filename.
+    filename: &'a str,
+    image: bool,
+}
+
+/// Imports one attachment's bytes into the Inbox: they must sniff as a PDF (or a supported
+/// image when the part is one), then go through `import_batch` like a dropped file.
+fn import_bytes(lib: &Library, file: &Attachment, bytes: &[u8]) -> Result<Outcome, Stop> {
+    let failed = |why: &str| Ok(Outcome::Failed(why.into()));
+    if bytes.is_empty() {
+        return failed("empty");
+    }
+    if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
+        return failed("larger than 50 MB");
+    }
+    let media = import::sniff(&bytes[..bytes.len().min(1024)], Path::new(file.filename));
+    let fits = media == "application/pdf" || (file.image && matches!(media, "image/jpeg" | "image/png" | "image/tiff"));
+    if !fits {
+        return failed(if file.image { "not a PDF or a supported image" } else { "not a PDF" });
+    }
+
+    // Import reads files: the bytes go to a temporary folder outside the library (import
+    // never reads from inside it), named by library, message and part so a retry after a
+    // crash finds the same path, and are removed afterwards.
+    let dir = std::env::temp_dir().join("folio-mail").join(lib.id()).join(&file.slot);
+    std::fs::create_dir_all(&dir).map_err(FolioError::from)?;
+    let path = dir.join(file.filename);
+    let written = std::fs::write(&path, bytes).map_err(FolioError::from);
+    let receipt = written.and_then(|()| {
+        import::import_batch(
+            lib,
+            ImportBatchRequest {
+                paths: vec![path.to_string_lossy().into_owned()],
+                keep_subfolders: false,
+                target_folder_id: None,
+                on_duplicate: DuplicatePolicy::Skip,
+                idempotency_key: file.idempotency_key.clone(),
+            },
+        )
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    // And the library's and Folio's folders once empty (`remove_dir` refuses otherwise).
+    dir.ancestors().skip(1).take(2).for_each(|d| drop(std::fs::remove_dir(d)));
+    let receipt = receipt?;
+    // The temporary path means nothing later; say where the bytes came from instead.
+    lib.write(|tx| {
+        tx.execute("UPDATE import_source SET original_path = ?2 WHERE batch_id = ?1", (&receipt.batch_id, &file.origin))?;
+        Ok(())
+    })?;
+    Ok(match (receipt.document_ids.first(), receipt.duplicates.is_empty()) {
+        (Some(doc), _) => Outcome::Imported(doc.clone()),
+        (None, false) => Outcome::Duplicate,
+        (None, true) => Outcome::Failed("could not be read".into()),
+    })
+}
+
+/// The folder an app-password connection watches: the `label` option, else the Inbox.
+fn folder_of(opts: &MailOptions) -> String {
+    if opts.label.is_empty() { "INBOX".into() } else { opts.label.clone() }
+}
+
+/// A part's size once transfer-decoded, from its declared (encoded) size.
+fn decoded_size(leaf: &imap::Leaf) -> u64 {
+    if leaf.base64 { leaf.size / 4 * 3 } else { leaf.size }
+}
+
+/// Whether an IMAP part is a wanted attachment, from its MIME header: the same rules as
+/// `collect` (a named PDF; a named, attached image of 20 KB or more when `images`). Returns
+/// the sanitised filename and whether it is an image.
+fn pick(mime: &[u8], leaf: &imap::Leaf, images: bool) -> Option<(String, bool)> {
+    let parsed = MessageParser::new().parse_headers(mime)?;
+    let part = parsed.root_part();
+    let name = part.attachment_name().unwrap_or_default().trim();
+    let media = part.content_type().map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or_default())).unwrap_or_default();
+    let image = document_kind(name, &media)?;
+    let inline = part.content_disposition().is_some_and(|d| d.is_inline()) || part.content_id().is_some();
+    (!image || (images && !inline && decoded_size(leaf) >= MIN_IMAGE_BYTES)).then(|| (safe_filename(name), image))
+}
+
+/// For a named attachment: `Some(false)` for a PDF, `Some(true)` for a JPEG, PNG or TIFF
+/// image, by extension or media type; `None` otherwise.
+fn document_kind(name: &str, media: &str) -> Option<bool> {
+    if name.is_empty() {
+        return None;
+    }
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let media = media.to_ascii_lowercase();
+    if ext == "pdf" || media == "application/pdf" {
+        Some(false)
+    } else if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "tif" | "tiff") || matches!(media.as_str(), "image/jpeg" | "image/png" | "image/tiff") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// For an app-password request: the validated address to sign in with and the mail server it
+/// will connect to (port 993), derived from the address for providers Folio knows, else the
+/// one given. `None` for the Google route. The host names both in its confirmation.
+pub fn password_target(req: &ConnectMailRequest) -> R<Option<(String, String)>> {
+    if req.method != MailMethod::Password {
+        return Ok(None);
+    }
+    let Some(address) = imap::login_address(&req.address) else {
+        return Err(FolioError::Invalid("that is not an email address".into()));
+    };
+    let domain = address.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+    let server = match (req.server.trim(), imap::known_server(domain)) {
+        ("", Some(known)) => known.to_owned(),
+        ("", None) if imap::microsoft(domain) => {
+            return Err(FolioError::Invalid(
+                "Outlook.com and Hotmail no longer let apps sign in with a password, so Folio cannot connect to this mailbox".into(),
+            ));
+        }
+        ("", None) => return Err(FolioError::Invalid("enter your provider's mail (IMAP) server, such as imap.example.com".into())),
+        (given, _) => imap::hostname(given)
+            .ok_or_else(|| FolioError::Invalid("that is not a mail server name (such as imap.example.com, without a port)".into()))?,
+    };
+    Ok(Some((address, server)))
 }
 
 /// When to refresh: a minute before Google says the token expires, within 1 to 60 minutes.
@@ -614,9 +997,9 @@ pub fn status(lib: &Library) -> R<MailStatus> {
     lib.read(|c| {
         let row = c
             .query_row(
-                "SELECT state, address, client_id, last_check_at, last_error FROM mail_account WHERE library_id = ?1",
+                "SELECT state, address, client_id, last_check_at, last_error, method, server FROM mail_account WHERE library_id = ?1",
                 [lib.id()],
-                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?, r.get(4)?, r.get::<_, String>(5)?, r.get(6)?)),
             )
             .optional()?;
         let (imported, duplicates, failed) = c.query_row(
@@ -638,17 +1021,21 @@ pub fn status(lib: &Library) -> R<MailStatus> {
                 duplicates,
                 failed,
                 options,
+                method: None,
+                server: None,
             },
-            Some((state, address, client_id, last_check_at, last_error)) => MailStatus {
+            Some((state, address, client_id, last_check_at, last_error, method, server)) => MailStatus {
                 state: if state == "connected" { MailState::Connected } else { MailState::NeedsReconnect },
                 address: Some(address),
-                client_id: Some(client_id),
+                client_id: (!client_id.is_empty()).then_some(client_id),
                 last_check_at,
                 last_error,
                 imported,
                 duplicates,
                 failed,
                 options,
+                method: Some(if method == "password" { MailMethod::Password } else { MailMethod::Google }),
+                server,
             },
         })
     })
@@ -674,7 +1061,7 @@ pub fn set_options(lib: &Library, opts: MailOptions) -> R<MailStatus> {
     }
     let label = opts.label.trim();
     if label.chars().count() > 225 || label.chars().any(char::is_control) {
-        return Err(FolioError::Invalid("that is not a Gmail label name".into()));
+        return Err(FolioError::Invalid("that is not a folder or Gmail label name".into()));
     }
     lib.write(|tx| {
         tx.execute(
@@ -701,7 +1088,8 @@ pub fn source(lib: &Library, document_id: &str) -> R<Option<MailSource>> {
 
 fn account(c: &Connection, lib_id: &str) -> R<Option<Account>> {
     Ok(c.query_row(
-        "SELECT state, client_id, credential_key, history_id, backfill_after, connected_at, last_check_at, failures, retry_at
+        "SELECT state, client_id, credential_key, history_id, backfill_after, connected_at, last_check_at, failures, retry_at,
+                method, address, server, folder, uid_validity, uid_next
          FROM mail_account WHERE library_id = ?1",
         [lib_id],
         |r| {
@@ -715,6 +1103,12 @@ fn account(c: &Connection, lib_id: &str) -> R<Option<Account>> {
                 last_check_at: r.get(6)?,
                 failures: r.get(7)?,
                 retry_at: r.get(8)?,
+                method: r.get(9)?,
+                address: r.get(10)?,
+                server: r.get(11)?,
+                folder: r.get(12)?,
+                uid_validity: r.get(13)?,
+                uid_next: r.get(14)?,
             })
         },
     )
@@ -846,12 +1240,8 @@ fn collect(p: &MessagePart, images: bool, depth: usize, out: &mut Vec<Part>) {
         return;
     }
     let name = p.filename.trim();
-    if !name.is_empty() {
-        let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let mime = p.mime_type.to_ascii_lowercase();
-        let pdf = ext == "pdf" || mime == "application/pdf";
-        let image = !pdf
-            && (matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "tif" | "tiff") || matches!(mime.as_str(), "image/jpeg" | "image/png" | "image/tiff"));
+    if let Some(image) = document_kind(name, &p.mime_type) {
+        let pdf = !image;
         let header = |n: &str| p.headers.iter().find(|h| h.name.eq_ignore_ascii_case(n)).map(|h| h.value.trim().to_ascii_lowercase());
         let inline = header("Content-Disposition").is_some_and(|d| d.starts_with("inline")) || header("Content-ID").is_some();
         let key = if p.part_id.is_empty() { Some(ROOT_PART.to_owned()) } else { part_id(&p.part_id).then(|| p.part_id.clone()) };

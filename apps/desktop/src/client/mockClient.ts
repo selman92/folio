@@ -27,6 +27,7 @@ import type {
   WatchFolderStatus,
 } from './generated';
 import type { MailSource, MailStatus } from './generated';
+import { isMailServerName, isMicrosoftMail, knownMailServer, mailDomain } from './mailProviders';
 
 /**
  * In-memory library seeded from the mockup (Design studies/Folio-Refined.html). Implements
@@ -1109,8 +1110,9 @@ export function createMockClient(): DocumentClient {
 }
 
 // ---------------------------------------------------------------------------
-// Mail intake (Gmail): a pretend mailbox. Connecting succeeds at once for a Google-shaped
-// client ID; each "Check now" brings one new PDF into the Inbox.
+// Mail intake: a pretend mailbox. Connecting succeeds at once for a well-formed address with
+// any app password (or a Google-shaped client ID); each "Check now" brings one new PDF into the
+// Inbox.
 // ---------------------------------------------------------------------------
 
 type MailOps = Pick<DocumentClient, 'getMailStatus' | 'connectMail' | 'disconnectMail' | 'setMailOptions' | 'checkMailNow' | 'getMailSource'>;
@@ -1118,7 +1120,7 @@ type MailOps = Pick<DocumentClient, 'getMailStatus' | 'connectMail' | 'disconnec
 function mockMail(addPdf: (name: string) => string): MailOps {
   let status: MailStatus = {
     state: 'off', address: null, clientId: null, lastCheckAt: null, lastError: null,
-    imported: 0, duplicates: 0, failed: 0, options: { includeImages: false, senders: [], label: '' },
+    imported: 0, duplicates: 0, failed: 0, options: { includeImages: false, senders: [], label: '' }, method: null, server: null,
   };
   const sources = new Map<string, MailSource>();
   const SENDERS = ['"Northwind Energy" <billing@northwind.example>', '"City Clinic" <no-reply@clinic.example>', '"Harbor Bank" <statements@harbor.example>'];
@@ -1128,16 +1130,27 @@ function mockMail(addPdf: (name: string) => string): MailOps {
       return now();
     },
     async connectMail(req) {
+      if (req.backfillDays > 90) throw fail('invalid', 'import at most the last 90 days');
+      if (req.method === 'password') {
+        const domain = mailDomain(req.address);
+        if (!domain) throw fail('invalid', 'that is not an email address');
+        const server = req.server.trim() ? req.server.trim().toLowerCase() : knownMailServer(domain);
+        if (!server && isMicrosoftMail(domain)) throw fail('invalid', 'Outlook.com and Hotmail no longer let apps sign in with a password, so Folio cannot connect to this mailbox');
+        if (!server) throw fail('invalid', "enter your provider's mail (IMAP) server, such as imap.example.com");
+        if (!isMailServerName(server)) throw fail('invalid', 'that is not a mail server name (such as imap.example.com, without a port)');
+        if (!req.password.replace(/ /g, '').trim()) throw fail('invalid', 'enter the app password (letters, digits and symbols, spaces are ignored)');
+        status = { ...status, state: 'connected', method: 'password', address: req.address.trim(), server, clientId: null, lastCheckAt: Date.now(), lastError: null };
+        return now();
+      }
       const id = req.clientId.trim();
       if (!/^[A-Za-z0-9._-]{1,200}$/.test(id) || !id.endsWith('.apps.googleusercontent.com')) {
         throw fail('invalid', 'that is not a Google OAuth client ID (it ends in .apps.googleusercontent.com)');
       }
-      if (req.backfillDays > 90) throw fail('invalid', 'import at most the last 90 days');
-      status = { ...status, state: 'connected', address: 'you@example.com', clientId: id, lastCheckAt: Date.now(), lastError: null };
+      status = { ...status, state: 'connected', method: 'google', address: 'you@example.com', server: null, clientId: id, lastCheckAt: Date.now(), lastError: null };
       return now();
     },
     async disconnectMail() {
-      status = { ...status, state: 'off', address: null, clientId: null, lastCheckAt: null, lastError: null };
+      status = { ...status, state: 'off', method: null, address: null, server: null, clientId: null, lastCheckAt: null, lastError: null };
       return now();
     },
     async setMailOptions(options) {

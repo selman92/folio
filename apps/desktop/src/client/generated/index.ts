@@ -47,6 +47,7 @@ export type { JobProgress } from './JobProgress';
 export type { JobStage } from './JobStage';
 export type { LibraryStatus } from './LibraryStatus';
 export type { ListDocumentsRequest } from './ListDocumentsRequest';
+export type { MailMethod } from './MailMethod';
 export type { MailOptions } from './MailOptions';
 export type { MailSource } from './MailSource';
 export type { MailState } from './MailState';

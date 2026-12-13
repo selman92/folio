@@ -165,10 +165,11 @@ export interface DocumentClient {
   /** Returns the unsubscribe function. */
   onFileDrop(listener: (event: FileDropEvent) => void): () => void;
 
-  // Mail intake (Gmail). Only `connectMail`, behind the host's own confirmation and Google's
-  // consent page, turns it on; the webview never sees a token or talks to Google.
+  // Mail intake (an app password over IMAP, or Gmail's API). Only `connectMail`, behind the
+  // host's own confirmation (and Google's consent page on that route), turns it on; the webview
+  // never sees a stored password or token, or talks to a mail server.
   getMailStatus(): Promise<MailStatus>;
-  /** Resolves once the browser answered; `conflict` when declined there or in the host's dialog. */
+  /** Resolves once connected; `conflict` when declined in the host's dialog or on Google's page. */
   connectMail(req: ConnectMailRequest): Promise<MailStatus>;
   disconnectMail(): Promise<MailStatus>;
   setMailOptions(options: MailOptions): Promise<MailStatus>;

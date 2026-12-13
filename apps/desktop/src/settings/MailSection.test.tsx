@@ -28,35 +28,82 @@ const button = (name: RegExp | string) => screen.getByRole<HTMLButtonElement>('b
 const field = (name: RegExp) => screen.getByLabelText<HTMLInputElement>(name);
 
 describe('Mail settings', () => {
-  it('starts off, connects only through connectMail and clears the secret', async () => {
+  it('starts off, connects with an address and app password through connectMail and clears the password', async () => {
     const client = createMockClient();
     const update = vi.spyOn(client, 'updateSettings');
     const connect = vi.spyOn(client, 'connectMail');
     setup(client);
 
     expect(await screen.findByText('Off')).toBeTruthy();
-    expect(screen.getByText(/does not contact Google/)).toBeTruthy();
-    const go = button('Connect Gmail…');
+    expect(screen.getByText(/does not contact any mail server/)).toBeTruthy();
+    // The help line names the page and the 2-Step Verification requirement.
+    expect(screen.getByText('myaccount.google.com/apppasswords')).toBeTruthy();
+    expect(screen.getByText(/requires 2-Step Verification/)).toBeTruthy();
+    expect(field(/App password/).type).toBe('password');
+    const go = button('Connect');
     expect(go.disabled).toBe(true);
-    fireEvent.change(field(/Client ID/), { target: { value: 'not-a-google-id' } });
+    fireEvent.change(field(/Email address/), { target: { value: 'not an address' } });
+    fireEvent.change(field(/App password/), { target: { value: 'abcd efgh ijkl mnop' } });
     expect(go.disabled).toBe(true);
-    expect(field(/Client ID/).getAttribute('aria-invalid')).toBe('true');
+    expect(field(/Email address/).getAttribute('aria-invalid')).toBe('true');
 
-    fireEvent.change(field(/Client ID/), { target: { value: CLIENT_ID } });
-    fireEvent.change(field(/Client secret/), { target: { value: 'GOCSPX-shh' } });
+    fireEvent.change(field(/Email address/), { target: { value: ' you@gmail.com ' } });
+    // A provider Folio knows: no server to enter.
+    expect(screen.queryByLabelText(/Mail server/)).toBeNull();
     fireEvent.change(screen.getByLabelText(/Mail already in the mailbox/), { target: { value: '30' } });
     fireEvent.click(go);
 
-    expect(await screen.findByText('Connected: you@example.com')).toBeTruthy();
-    expect(connect).toHaveBeenCalledWith({ clientId: CLIENT_ID, clientSecret: 'GOCSPX-shh', backfillDays: 30 });
+    expect(await screen.findByText('Connected: you@gmail.com (imap.gmail.com)')).toBeTruthy();
+    expect(connect).toHaveBeenCalledWith({
+      method: 'password', address: 'you@gmail.com', password: 'abcd efgh ijkl mnop', server: '', clientId: '', clientSecret: '', backfillDays: 30,
+    });
     expect(update).not.toHaveBeenCalled();
-    expect(screen.queryByDisplayValue('GOCSPX-shh')).toBeNull();
-    expect(screen.queryByLabelText(/Client secret/)).toBeNull();
+    expect(screen.queryByDisplayValue('abcd efgh ijkl mnop')).toBeNull();
+    expect(screen.queryByLabelText(/App password/)).toBeNull();
+  });
+
+  it('asks for the mail server of other providers and says Outlook cannot connect this way', async () => {
+    const client = createMockClient();
+    const connect = vi.spyOn(client, 'connectMail');
+    setup(client);
+    fireEvent.change(await screen.findByLabelText(/Email address/), { target: { value: 'me@example.org' } });
+    fireEvent.change(field(/App password/), { target: { value: 'secret-1' } });
+    const go = button('Connect');
+    expect(go.disabled).toBe(true);
+    fireEvent.change(field(/Mail server/), { target: { value: 'imap.example.org:993' } });
+    expect(field(/Mail server/).getAttribute('aria-invalid')).toBe('true');
+    expect(go.disabled).toBe(true);
+    fireEvent.change(field(/Mail server/), { target: { value: 'imap.example.org' } });
+    expect(go.disabled).toBe(false);
+
+    fireEvent.change(field(/Email address/), { target: { value: 'me@hotmail.com' } });
+    expect(screen.getByText(/Outlook.com and Hotmail no longer let apps sign in with a password/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Mail server/)).toBeNull();
+    expect(go.disabled).toBe(true);
+
+    fireEvent.change(field(/Email address/), { target: { value: 'me@example.org' } });
+    fireEvent.change(field(/Mail server/), { target: { value: 'imap.example.org' } });
+    fireEvent.click(go);
+    expect(await screen.findByText('Connected: me@example.org (imap.example.org)')).toBeTruthy();
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ method: 'password', server: 'imap.example.org' }));
+  });
+
+  it('a failed connection says why, stays off and clears the password too', async () => {
+    const client = createMockClient();
+    client.connectMail = async () => { throw { class: 'invalid', message: 'the mail server did not accept this address and app password' }; };
+    setup(client);
+    fireEvent.change(await screen.findByLabelText(/Email address/), { target: { value: 'you@gmail.com' } });
+    fireEvent.change(field(/App password/), { target: { value: 'wrong one' } });
+    fireEvent.click(button('Connect'));
+    expect(await screen.findByText('The mail server did not accept this address and app password')).toBeTruthy();
+    expect(screen.getByText('Off')).toBeTruthy();
+    expect(field(/App password/).value).toBe('');
+    expect(field(/Email address/).value).toBe('you@gmail.com');
   });
 
   it('check now imports a document and shows the counts; disconnect turns it off', async () => {
     const client = createMockClient();
-    await client.connectMail({ clientId: CLIENT_ID, clientSecret: '', backfillDays: 0 });
+    await client.connectMail({ method: 'password', address: 'you@gmail.com', password: 'x', server: '', clientId: '', clientSecret: '', backfillDays: 0 });
     setup(client);
     expect(await screen.findByText(/0 imported/)).toBeTruthy();
 
@@ -72,7 +119,34 @@ describe('Mail settings', () => {
     expect((await client.getDocument(doc.id)).id).toBe(doc.id);
   });
 
-  it('a declined or failed connection says why and stays off', async () => {
+  it('keeps the Google sign-in route under Advanced, collapsed', async () => {
+    const client = createMockClient();
+    const connect = vi.spyOn(client, 'connectMail');
+    setup(client);
+    const summary = await screen.findByText('Advanced: read-only access with your own Google sign-in');
+    const details = summary.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    expect(details.textContent).toContain('Gmail API');
+
+    const go = button('Connect Gmail…');
+    expect(go.disabled).toBe(true);
+    fireEvent.change(field(/Client ID/), { target: { value: 'not-a-google-id' } });
+    expect(go.disabled).toBe(true);
+    expect(field(/Client ID/).getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(field(/Client ID/), { target: { value: CLIENT_ID } });
+    fireEvent.change(field(/Client secret/), { target: { value: 'GOCSPX-shh' } });
+    fireEvent.change(screen.getByLabelText(/Mail already in the mailbox/), { target: { value: '7' } });
+    fireEvent.click(go);
+
+    expect(await screen.findByText('Connected: you@example.com')).toBeTruthy();
+    expect(connect).toHaveBeenCalledWith({ method: 'google', clientId: CLIENT_ID, clientSecret: 'GOCSPX-shh', backfillDays: 7, address: '', password: '', server: '' });
+    expect(screen.queryByDisplayValue('GOCSPX-shh')).toBeNull();
+    expect(screen.queryByLabelText(/Client secret/)).toBeNull();
+  });
+
+  it('a declined Google connection says why and stays off', async () => {
     const client = createMockClient();
     client.connectMail = async () => { throw { class: 'conflict', message: 'connecting Gmail was cancelled' }; };
     setup(client);
@@ -82,19 +156,38 @@ describe('Mail settings', () => {
     expect(screen.getByText('Off')).toBeTruthy();
   });
 
-  it('shows needs-reconnecting with the stored client and the last error', async () => {
+  it('shows needs-reconnecting for an app password with the server and why', async () => {
+    const client = createMockClient();
+    const stale: MailStatus = {
+      state: 'needsReconnect', address: 'you@gmail.com', clientId: null, lastCheckAt: 1,
+      lastError: 'the mail server did not accept this address and app password', imported: 4, duplicates: 1, failed: 0,
+      options: { includeImages: false, senders: [], label: '' }, method: 'password', server: 'imap.gmail.com',
+    };
+    client.getMailStatus = async () => stale;
+    setup(client);
+    expect(await screen.findByText('Needs reconnecting: you@gmail.com (imap.gmail.com)')).toBeTruthy();
+    expect(screen.getByText(/The mail server did not accept this address and app password\. Folio has stopped checking/)).toBeTruthy();
+    expect(field(/Email address/).value).toBe('you@gmail.com');
+    expect(button('Reconnect').disabled).toBe(true);
+    fireEvent.change(field(/App password/), { target: { value: 'new pass' } });
+    expect(button('Reconnect').disabled).toBe(false);
+    expect(button('Disconnect')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    expect(screen.getByText('Advanced: read-only access with your own Google sign-in').closest('details')!.open).toBe(false);
+  });
+
+  it('shows needs-reconnecting for Google with the stored client, Advanced open', async () => {
     const client = createMockClient();
     const stale: MailStatus = {
       state: 'needsReconnect', address: 'you@example.com', clientId: CLIENT_ID, lastCheckAt: 1, lastError: 'Google no longer accepts this Gmail connection (revoked or expired)',
-      imported: 4, duplicates: 1, failed: 0, options: { includeImages: false, senders: [], label: '' },
+      imported: 4, duplicates: 1, failed: 0, options: { includeImages: false, senders: [], label: '' }, method: 'google', server: null,
     };
     client.getMailStatus = async () => stale;
     setup(client);
     expect(await screen.findByText('Needs reconnecting: you@example.com')).toBeTruthy();
+    expect(screen.getByText('Advanced: read-only access with your own Google sign-in').closest('details')!.open).toBe(true);
     expect(field(/Client ID/).value).toBe(CLIENT_ID);
     expect(button('Reconnect Gmail…').disabled).toBe(false);
-    expect(button('Disconnect')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
   });
 
   it('saves filters through setMailOptions and shows refusals in place', async () => {
@@ -108,7 +201,7 @@ describe('Mail settings', () => {
     expect(await screen.findByText(/is not an address or domain/)).toBeTruthy();
 
     fireEvent.change(field(/Only from these senders/), { target: { value: '@Bank.example\nbills@power.example' } });
-    fireEvent.change(field(/Gmail label/), { target: { value: ' Paperwork ' } });
+    fireEvent.change(field(/folder or Gmail label/), { target: { value: ' Paperwork ' } });
     fireEvent.click(button('Save filters'));
     await waitFor(() => expect(field(/Only from these senders/).value).toBe('bank.example\nbills@power.example'));
     expect(set).toHaveBeenLastCalledWith({ includeImages: true, senders: ['@Bank.example', 'bills@power.example'], label: 'Paperwork' });

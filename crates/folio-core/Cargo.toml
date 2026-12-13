@@ -29,6 +29,12 @@ keyring = "4"
 # percent-encoding for the consent URL and the loopback answer.
 base64 = "0.23"
 percent-encoding = "2"
+# Mail over IMAP with an app password (`mail/imap.rs`): the IMAP commands are Folio's own,
+# TLS is the OS stack again (native-tls is already in the tree through ureq), and the MIME
+# of attachment parts (RFC 2047/2231 names, base64, quoted-printable, charsets through the
+# encoding_rs already used here) is decoded by mail-parser.
+native-tls = "0.2"
+mail-parser = { version = "1", features = ["full_encoding"] }
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree; job objects for extraction workers, change times for the watch folder.

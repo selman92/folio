@@ -555,7 +555,7 @@ fn safe_filename(name: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------------------
-// Mail intake (Gmail)
+// Mail intake
 // ---------------------------------------------------------------------------------------
 
 use folio_core::contract::{ConnectMailRequest, MailOptions, MailStatus};
@@ -569,8 +569,9 @@ impl Host {
         mail::status(&self.lib())
     }
 
-    /// Only after the command's native confirmation. `open` shows Google's consent page in
-    /// the default browser; this blocks until the browser answers or the sign-in times out.
+    /// Only after the command's native confirmation. With an app password this signs in to
+    /// the mail server; with Google, `open` shows the consent page in the default browser and
+    /// this blocks until the browser answers or the sign-in times out.
     pub fn connect_mail(&self, req: ConnectMailRequest, open: impl FnOnce(&str) -> R<()>) -> R<MailStatus> {
         self.mail.connect(&self.lib(), req, open)
     }
@@ -869,8 +870,15 @@ mod tests {
         let s = h.set_mail_options(MailOptions { include_images: true, ..MailOptions::default() }).unwrap();
         assert_eq!((s.state, s.options.include_images), (MailState::Off, true));
         // A client ID that is not Google's is refused before any browser opens.
-        let req = ConnectMailRequest { client_id: "evil.example".into(), client_secret: String::new(), backfill_days: 0 };
+        let req = ConnectMailRequest { client_id: "evil.example".into(), client_secret: String::new(), backfill_days: 0, ..Default::default() };
         assert_eq!(h.connect_mail(req, |_| panic!("opened a browser")).unwrap_err().class(), "invalid");
+        // An app-password request that is not well-formed is refused before any connection (the
+        // host's own Mail has no fake server: a valid one would reach the network).
+        use folio_core::contract::MailMethod;
+        for (address, password, server) in [("me@example.org", "pw", ""), ("me@gmail.com", "", ""), ("me@example.org", "pw", "10.0.0.1"), ("me\r\n@gmail.com", "pw", "")] {
+            let req = ConnectMailRequest { method: MailMethod::Password, address: address.into(), password: password.into(), server: server.into(), ..Default::default() };
+            assert_eq!(h.connect_mail(req, |_| panic!("opened a browser")).unwrap_err().class(), "invalid", "{address:?}");
+        }
         assert_eq!(h.disconnect_mail().unwrap().state, MailState::Off);
     }
 }

@@ -46,14 +46,18 @@ pub fn parse_receipt(lib: &Library, req: ParseReceiptRequest) -> Result<ParsedRe
     let raw_text = drop_overlaps(&parts).join("\n\n");
     let ai = settings::get(lib)?.ai;
 
-    if !raw_text.trim().is_empty()
-        && let Some(parsed) = parse_with_cli(lib, &parts, &raw_text, &ai.title_language, translate, source, &progress)?
-    {
-        return Ok(parsed);
-    }
+    let ai_error = if raw_text.trim().is_empty() {
+        None
+    } else {
+        match parse_with_cli(lib, &parts, &raw_text, &ai.title_language, translate, source, &progress)? {
+            Ok(parsed) => return Ok(parsed),
+            Err(why) => why,
+        }
+    };
     progress.send(ReceiptStage::Local, 0, &raw_text, None, None);
     let mut parsed = parse_locally(&raw_text, &ai.title_language);
     parsed.source_language = source.map(|(code, _)| code.to_owned());
+    parsed.ai_error = ai_error;
     Ok(parsed)
 }
 
@@ -492,13 +496,18 @@ fn parse_with_cli(
     translate: Option<(&str, &str)>,
     source: Option<(&str, &str)>,
     progress: &Progress,
-) -> Result<Option<ParsedReceipt>, FolioError> {
+) -> Result<Result<ParsedReceipt, Option<String>>, FolioError> {
     let payload = cli_payload(parts, title_language, translate.map(|(_, name)| name), source.map(|(_, name)| name));
     let starting = |provider: &str| progress.send(ReceiptStage::Structuring, 0, raw_text, None, Some(provider.to_owned()));
-    let Some((provider, stdout)) = suggest::run_cli_raw(lib, payload.as_bytes(), starting)? else {
-        return Ok(None);
+    // `Err(None)`: no agent enabled. `Err(Some(why))`: one is enabled but gave nothing usable.
+    // A long receipt with translations is a long answer: three times the usual CLI timeout.
+    let Some((provider, out)) = suggest::run_cli_raw(lib, payload.as_bytes(), 3, starting)? else {
+        return Ok(Err(None));
     };
-    Ok(parse_cli_json(&stdout, raw_text, &provider, translate.map(|(code, _)| code), source.map(|(code, _)| code)))
+    Ok(out.map_err(Some).and_then(|stdout| {
+        parse_cli_json(&stdout, raw_text, &provider, translate.map(|(code, _)| code), source.map(|(code, _)| code))
+            .ok_or_else(|| Some("its answer was not a receipt in the expected format".to_owned()))
+    }))
 }
 
 /// The agent's stdin: fixed instructions, then the OCR text of every photo. Several photos are
@@ -628,6 +637,7 @@ fn parse_cli_json(
             let code = str_opt("language", 8)?.to_ascii_lowercase();
             (code.len() == 2 && code.bytes().all(|b| b.is_ascii_lowercase())).then_some(code)
         }),
+        ai_error: None,
     })
 }
 
@@ -739,6 +749,7 @@ pub(crate) fn parse_locally(raw_text: &str, title_language: &str) -> ParsedRecei
         parser: "rules".into(),
         translated_to: None,
         source_language: None,
+        ai_error: None,
     }
 }
 

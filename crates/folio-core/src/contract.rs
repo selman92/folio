@@ -301,6 +301,11 @@ contract! {
         /// The page's text, only for formats with no page image (plain text, Markdown):
         /// the reader shows it in place of the image.
         pub text: Option<String>,
+        /// Extracted or OCR text for image/PDF pages (including structured receipt lines),
+        /// used by the reader's Items / Text view toggle.
+        #[serde(default)]
+        #[ts(optional)]
+        pub extracted_text: Option<String>,
     }
 
     /// A rectangle as fractions of the page (0..1), origin top-left.
@@ -636,6 +641,10 @@ contract! {
         /// detected one; None when unknown.
         #[ts(optional)]
         pub source_language: Option<String>,
+        /// Why the enabled AI agent was not used and the local rules parsed instead (timed
+        /// out, failed, unusable answer); None when it was used or none is enabled.
+        #[ts(optional)]
+        pub ai_error: Option<String>,
     }
 
     /// Runs OCR + receipt parsing on picked image/PDF paths before the user confirms saving.
@@ -953,6 +962,8 @@ contract! {
         CatalogChanged { seq: u64 },
         /// Coalesced: at most a few per second.
         JobProgress(JobProgress),
+        /// Per-document stage lifecycle update for live intake and processing UI.
+        DocumentStage(DocumentStageEvent),
         LibraryStatus(LibraryStatus),
         ReceiptProgress(ReceiptProgress),
     }
@@ -963,6 +974,22 @@ contract! {
         pub done: u32,
         pub total: u32,
         pub failed: u32,
+    }
+
+    pub enum DocumentStageState { Started, Done, Failed }
+
+    pub struct DocumentStageEvent {
+        pub document_id: String,
+        pub stage: JobStage,
+        pub state: DocumentStageState,
+        /// Optional concise metric (e.g. `"3 pages · OCR"` or error message on failure).
+        #[ts(optional)]
+        pub detail: Option<String>,
+        /// Elapsed milliseconds for a completed or failed stage.
+        #[ts(optional)]
+        pub elapsed_ms: Option<u64>,
+        /// Queued or running jobs still remaining for this document's revision.
+        pub remaining_jobs: u32,
     }
 
     pub enum JobStage { Import, Extract, Ocr, Thumbnail, Index, Suggest }

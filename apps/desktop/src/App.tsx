@@ -25,6 +25,7 @@ type Presence = { mounted: boolean; closing: boolean };
  */
 export function App() {
   const layout = useApp((s) => s.layout);
+  const selectedId = useApp((s) => s.selectedId);
   const inspector = usePresence(useApp((s) => s.inspectorOpen));
   const readerOpen = useApp((s) => s.readerOpen);
   const narrowSplit = useMedia(NARROW_SPLIT);
@@ -33,7 +34,9 @@ export function App() {
   useFrameShortcuts();
   useAutoInspector();
   useEffect(() => installFocusRescue(), []);
-  const split = layout === 'split' && !narrowSplit;
+  // Hide the split reader/inspector when nothing is selected (e.g. empty Inbox or empty folder)
+  // so stale previews from another scope never linger and empty states get the full canvas.
+  const split = layout === 'split' && !narrowSplit && selectedId !== null;
   const overlay = readerOpen && !split;
 
   return (

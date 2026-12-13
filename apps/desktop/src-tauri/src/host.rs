@@ -281,6 +281,7 @@ impl Host {
                 text_boxes: Vec::new(),
                 highlights: Vec::new(),
                 text: None,
+                extracted_text: None,
             },
             Err(e) => return Err(e),
         };

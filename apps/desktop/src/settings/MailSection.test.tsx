@@ -226,6 +226,27 @@ describe('Mail settings', () => {
     expect(inbox.items.length).toBeGreaterThanOrEqual(3);
   });
 
+  it('reopened mid-run shows the run busy, and Stop stops it once', async () => {
+    const client = createMockClient();
+    await client.connectMail({ method: 'password', address: 'you@gmail.com', password: 'x', server: '', clientId: '', clientSecret: '', backfillDays: 0 });
+    const stop = vi.spyOn(client, 'stopMailImport');
+    // Started earlier (Settings since closed): about four seconds in the mock.
+    const running = client.importPastMail({ days: null, cap: 100 });
+    setup(client);
+    const busy = await screen.findByRole<HTMLButtonElement>('button', { name: 'Importing…' });
+    expect(busy.disabled).toBe(true);
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+    expect(button('Check now').disabled).toBe(true);
+    const halt = button('Stop');
+    fireEvent.click(halt);
+    fireEvent.click(halt);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(button('Stopping…').disabled).toBe(true);
+    expect((await running).stopped).toBe('stopped');
+    expect(await screen.findByText(/Stopped as you asked; running it again continues from here\./)).toBeTruthy();
+    expect(button('Import from past mail').disabled).toBe(false);
+  });
+
   it('the cap must be a whole number from 1 to 5000', async () => {
     const client = createMockClient();
     await client.connectMail({ method: 'password', address: 'you@gmail.com', password: 'x', server: '', clientId: '', clientSecret: '', backfillDays: 0 });

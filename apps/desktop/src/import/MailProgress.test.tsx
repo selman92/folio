@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, type FolioEvent, type MailProgress } from '../client';
@@ -21,39 +21,49 @@ const RUN: MailProgress = {
 
 /** The dock with a mock client whose events the test sends. */
 function setup() {
-  let emit: (e: FolioEvent) => void = () => {};
+  const listeners = new Set<(e: FolioEvent) => void>();
+  const emit = (e: FolioEvent) => listeners.forEach((l) => l(e));
   const client = createMockClient();
-  const subscribe = client.subscribe.bind(client);
   client.subscribe = (l) => {
-    emit = l;
-    return subscribe(l);
+    listeners.add(l);
+    return () => listeners.delete(l);
   };
   render(
     <ClientProvider client={client}>
       <ImportHost />
     </ClientProvider>,
   );
-  const send = (p: Partial<MailProgress>) => act(() => emit({ type: 'mailProgress', ...RUN, ...p }));
+  // React Query tells its readers on a timer: let it run.
+  const send = (p: Partial<MailProgress>) =>
+    act(async () => {
+      emit({ type: 'mailProgress', ...RUN, ...p });
+      await new Promise((r) => setTimeout(r, 1));
+    });
   return { client, send };
 }
 
 const bar = () => screen.queryByRole('progressbar', { name: 'Mail import progress' });
+/** The dock over the sidebar footer (the live region repeats its words for screen readers). */
+const dock = () => within(screen.getByRole('region', { name: 'Import progress' }));
+const said = () => document.querySelector('p.sr-only[aria-live]:not([role])')!.textContent;
 
 describe('Mail import indicator', () => {
   it('is not there when idle, then shows a run with its counts and a labelled bar', async () => {
     const { send } = setup();
     await act(async () => {}); // the first getMailProgress (null)
-    expect(screen.queryByText('Importing from mail')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
     expect(bar()).toBeNull();
 
     // Before the mailbox is listed: no total, an indeterminate bar.
-    send({ imported: 0, messages: 0, total: null });
-    expect(screen.getByText('Importing from mail')).toBeTruthy();
-    expect(screen.getByText('Looking through the mailbox…')).toBeTruthy();
+    await send({ imported: 0, messages: 0, total: null });
+    expect(dock().getByText('Importing from mail')).toBeTruthy();
+    expect(dock().getByText('Looking through the mailbox…')).toBeTruthy();
+    expect(said()).toBe('Importing from mail');
     expect(bar()!.hasAttribute('value')).toBe(false);
 
-    send({});
-    expect(screen.getByText('12 of 100 documents · 340 of 1,200 emails')).toBeTruthy();
+    await send({});
+    expect(dock().getByText('12 of 100 documents · 340 of 1,200 emails')).toBeTruthy();
+    expect(said()).toBe('Importing from mail'); // not every tick
     // The emails are further along (28%) than the documents (12%): the bar follows them.
     expect(bar()!.getAttribute('value')).toBe('28');
     expect(bar()!.getAttribute('max')).toBe('100');
@@ -61,22 +71,23 @@ describe('Mail import indicator', () => {
 
   it('shows the outcome, then clears; a failure stays until dismissed', async () => {
     const { send } = setup();
-    send({});
-    vi.useFakeTimers();
-    send({ running: false, imported: 100, stopped: 'cap' });
-    expect(screen.getByText('Imported from mail')).toBeTruthy();
-    expect(screen.getByText(/^100 imported · 1 already in your library · 0 could not be imported\. Stopped at your limit of 100/)).toBeTruthy();
+    await send({});
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await send({ running: false, imported: 100, stopped: 'cap' });
+    expect(dock().getByText('Imported from mail')).toBeTruthy();
+    expect(dock().getByText(/^100 imported · 1 already in your library · 0 could not be imported\. Stopped at your limit of 100/)).toBeTruthy();
+    expect(said()).toMatch(/^Imported from mail\. 100 imported/);
     expect(bar()).toBeNull();
     act(() => vi.advanceTimersByTime(OUTCOME_MS));
-    expect(screen.queryByText('Imported from mail')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
 
-    send({ startedAt: 2 });
-    send({ startedAt: 2, running: false, stopped: 'interrupted', error: 'the mail server did not answer in time' });
+    await send({ startedAt: 2 });
+    await send({ startedAt: 2, running: false, stopped: 'interrupted', error: 'the mail server did not answer in time' });
     act(() => vi.advanceTimersByTime(OUTCOME_MS * 10));
-    expect(screen.getByText('Mail import stopped early')).toBeTruthy();
-    expect(screen.getByText(/Stopped early: the mail server did not answer in time\./)).toBeTruthy();
+    expect(dock().getByText('Mail import stopped early')).toBeTruthy();
+    expect(dock().getByText(/Stopped early: the mail server did not answer in time\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByText('Mail import stopped early')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
   });
 
   it('a finished run it never saw going is not shown, a failed one is', async () => {
@@ -84,30 +95,31 @@ describe('Mail import indicator', () => {
     client.getMailProgress = async () => ({ ...RUN, running: false, stopped: 'end' });
     render(<ClientProvider client={client}><ImportHost /></ClientProvider>);
     await act(async () => {});
-    expect(screen.queryByText('Imported from mail')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
     cleanup();
     client.getMailProgress = async () => ({ ...RUN, running: false, failed: 2, stopped: 'end' });
     render(<ClientProvider client={client}><ImportHost /></ClientProvider>);
-    expect(await screen.findByText('Imported from mail, with problems')).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Import progress' })).toBeTruthy();
+    expect(dock().getByText('Imported from mail, with problems')).toBeTruthy();
   });
 
-  it('Stop calls the command once', () => {
+  it('Stop calls the command once', async () => {
     const { client, send } = setup();
     const stop = vi.spyOn(client, 'stopMailImport');
-    send({});
+    await send({});
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Stop importing from mail' });
     fireEvent.click(button);
     fireEvent.click(button);
     expect(stop).toHaveBeenCalledTimes(1);
     expect(button.disabled).toBe(true);
-    expect(screen.getByText('Stopping…')).toBeTruthy();
+    expect(dock().getByText('Stopping…')).toBeTruthy();
   });
 
-  it('a new-mail check has no Stop; clicking the text opens Settings > Mail', () => {
+  it('a new-mail check has no Stop; clicking the text opens Settings > Mail', async () => {
     const { send } = setup();
-    send({ past: false, cap: null, imported: 2, messages: 3, total: 5 });
-    expect(screen.getByText('Importing from new mail')).toBeTruthy();
-    expect(screen.getByText('2 documents · 3 of 5 emails')).toBeTruthy();
+    await send({ past: false, cap: null, imported: 2, messages: 3, total: 5 });
+    expect(dock().getByText('Importing from new mail')).toBeTruthy();
+    expect(dock().getByText('2 documents · 3 of 5 emails')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Stop importing from mail' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Importing from new mail/ }));
     expect(useApp.getState().settings).toBe('mail');

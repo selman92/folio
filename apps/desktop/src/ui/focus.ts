@@ -46,7 +46,7 @@ export const modalOpen = () => !!document.querySelector('.dialog[aria-modal="tru
 
 /**
  * When the focused control leaves the DOM (a removed chip, a closed inline field, a batch bar that
- * went away), focus would drop to <body>. This moves it to the first tab stop in the nearest
+ * went away) or turns disabled (a Save that just saved), focus would drop to <body>. This moves it to the first tab stop in the nearest
  * ancestor that is still there, so keyboard users keep their place. Modals and the virtual list
  * handle their own focus and are left alone.
  * ponytail: "nearest surviving group, first stop"; record sibling order if users want the next item instead.
@@ -62,12 +62,16 @@ export function installFocusRescue(doc: Document = document): () => void {
     for (let p = last?.parentElement; p; p = p.parentElement) chain.push(p);
   };
 
+  const gone = (el: HTMLElement) => !el.isConnected || el.matches(':disabled');
+
   const rescue = () => {
     const lost = last;
-    if (!lost || lost.isConnected) return;
+    if (!lost || !gone(lost)) return;
     if (doc.activeElement && doc.activeElement !== doc.body) return;
     last = null;
     const modal = lost.closest<HTMLElement>('[aria-modal="true"]');
+    // A disabled control in an open dialog: back to the dialog, so Tab stays trapped inside it.
+    if (modal?.isConnected && lost.isConnected) return modal.focus({ preventScroll: true });
     if ((modal && !modal.isConnected) || lost.closest('[data-index]')) return;
     for (const a of chain) {
       if (!a.isConnected) continue;
@@ -77,12 +81,12 @@ export function installFocusRescue(doc: Document = document): () => void {
   };
 
   const observer = new MutationObserver(() => {
-    if (!last || last.isConnected) return;
+    if (!last || !gone(last)) return;
     clearTimeout(timer);
     // After React's effects, so a dialog or overlay returning focus to its trigger wins.
     timer = setTimeout(rescue);
   });
-  observer.observe(doc.body, { childList: true, subtree: true });
+  observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
   doc.addEventListener('focusin', onFocusIn);
   return () => {
     observer.disconnect();

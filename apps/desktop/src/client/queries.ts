@@ -1,11 +1,12 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useClient } from './ClientProvider';
-import type { GetPageRequest, ListDocumentsRequest, SearchRequest } from './generated';
+import type { FilterFacetsRequest, GetPageRequest, ListDocumentsRequest, SearchRequest } from './generated';
 
 /** Shared cache keys, so any view's mutation (via core events) refreshes every other view. */
 export const queryKeys = {
   documents: (req: ListDocumentsRequest) => ['documents', req] as const,
+  filterFacets: (req: FilterFacetsRequest) => ['documents', 'filterFacets', req] as const,
   search: (req: Omit<SearchRequest, 'requestId'>) => ['search', req] as const,
   document: (id: string) => ['document', id] as const,
   page: (req: GetPageRequest) => ['page', req] as const,
@@ -34,6 +35,16 @@ export function useMailProgress() {
 export function useDocuments(req: ListDocumentsRequest) {
   const client = useClient();
   return useQuery({ queryKey: queryKeys.documents(req), queryFn: () => client.listDocuments(req), placeholderData: keepPreviousData });
+}
+
+export function useFilterFacets(req: FilterFacetsRequest, enabled = true) {
+  const client = useClient();
+  return useQuery({
+    queryKey: queryKeys.filterFacets(req),
+    queryFn: () => client.getFilterFacets(req),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
 }
 
 /** Superseded requests are dropped by the cache key; `requestId` is set per call. */

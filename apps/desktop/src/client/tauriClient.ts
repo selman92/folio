@@ -23,6 +23,7 @@ export function createTauriClient(): DocumentClient {
   return {
     listDocuments: (req) => call('list_documents', { req }),
     search: (req) => call('search', { req }),
+    getFilterFacets: (req) => call('get_filter_facets', { req }),
     getDocument: (documentId) => call('get_document', { documentId }),
     getPage: (req) => call('get_page', { req }),
     getSidebar: () => call('sidebar'),

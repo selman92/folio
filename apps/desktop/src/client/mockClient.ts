@@ -9,6 +9,7 @@ import type {
   DocumentPage,
   DocumentRecord,
   FieldKey,
+  FilterFacets,
   Filters,
   Folder,
   FolioError,
@@ -371,6 +372,7 @@ export function createMockClient(): DocumentClient {
       case 'starred': return r.starred;
       case 'recent': return r.addedAt >= Math.max(...active().map((d) => d.rec.addedAt)) - 3 * DAY;
       case 'folder': return r.folderId !== null && folderAndDescendants(scope.id).has(r.folderId);
+      case 'category': return r.categoryId === scope.id;
       case 'person': return r.people.some((p) => p.personId === scope.id);
       case 'savedView': {
         const view = cat.savedViews.find((v) => v.id === scope.id);
@@ -382,11 +384,21 @@ export function createMockClient(): DocumentClient {
   function matches(r: DocumentRecord, f: Filters): boolean {
     const anyOrAll = (want: string[], have: string[], all: boolean) =>
       !want.length || (all ? want.every((w) => have.includes(w)) : want.some((w) => have.includes(w)));
+    const personIds = r.people.map((p) => p.personId);
     return (
-      (!f.folderIds.length || (r.folderId !== null && f.folderIds.includes(r.folderId))) &&
+      (!f.folderIds.length || (r.folderId !== null && f.folderIds.some((id) => folderAndDescendants(id).has(r.folderId!)))) &&
+      (!f.excludeFolderIds.length || r.folderId === null || !f.excludeFolderIds.some((id) => folderAndDescendants(id).has(r.folderId!))) &&
       (!f.categoryIds.length || (r.categoryId !== null && f.categoryIds.includes(r.categoryId))) &&
+      (!f.excludeCategoryIds.length || r.categoryId === null || !f.excludeCategoryIds.includes(r.categoryId)) &&
       anyOrAll(f.tagIds, r.tagIds, f.matchAllTags) &&
-      anyOrAll(f.personIds, r.people.map((p) => p.personId), f.matchAllPeople) &&
+      (!f.excludeTagIds.length || !f.excludeTagIds.some((id) => r.tagIds.includes(id))) &&
+      anyOrAll(f.personIds, personIds, f.matchAllPeople) &&
+      (!f.excludePersonIds.length || !f.excludePersonIds.some((id) => personIds.includes(id))) &&
+      (!f.unfiledOnly || r.folderId === null) &&
+      (!f.uncategorizedOnly || r.categoryId === null) &&
+      (!f.undatedOnly || r.date === null) &&
+      (!f.hasNotes || r.noteCount > 0) &&
+      (!f.starredOnly || r.starred) &&
       (!f.dateFrom || (!!r.date && r.date.value >= f.dateFrom)) &&
       (!f.dateTo || (!!r.date && r.date.value <= f.dateTo))
     );
@@ -592,6 +604,86 @@ export function createMockClient(): DocumentClient {
       const list = sorted(all().filter((m) => inScope(m, req.scope) && matches(m.rec, req.filters)), req.sort);
       const { slice, next } = page(list, req.cursor, req.limit);
       return { items: slice.map(out), total: list.length, nextCursor: next };
+    },
+
+    async getFilterFacets(req): Promise<FilterFacets> {
+      const inReqScope = all().filter((m) => inScope(m, req.scope));
+      const pool = (f: Filters) => inReqScope.filter((m) => matches(m.rec, f));
+      const bump = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
+      const toList = (map: Map<string, number>) =>
+        [...map.entries()]
+          .map(([id, count]) => ({ id, count }))
+          .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+
+      const fForFolders: Filters = { ...req.filters, folderIds: [], excludeFolderIds: [], unfiledOnly: false };
+      let folders: { id: string; count: number }[] = [];
+      let unfiledCount = 0;
+      if (req.scope.kind !== 'folder') {
+        const docs = pool(fForFolders);
+        const parentOf = new Map(cat.folders.map((f) => [f.id, f.parentId]));
+        const map = new Map<string, number>();
+        for (const m of docs) {
+          if (!m.rec.folderId) {
+            unfiledCount++;
+            continue;
+          }
+          const seen = new Set<string>();
+          let cur: string | null = m.rec.folderId;
+          while (cur && !seen.has(cur)) {
+            seen.add(cur);
+            bump(map, cur);
+            cur = parentOf.get(cur) ?? null;
+          }
+        }
+        folders = toList(map);
+      }
+
+      const fForCategories: Filters = { ...req.filters, categoryIds: [], excludeCategoryIds: [], uncategorizedOnly: false };
+      let categories: { id: string; count: number }[] = [];
+      let uncategorizedCount = 0;
+      if (req.scope.kind !== 'category') {
+        const docs = pool(fForCategories);
+        const map = new Map<string, number>();
+        for (const m of docs) {
+          if (!m.rec.categoryId) uncategorizedCount++;
+          else bump(map, m.rec.categoryId);
+        }
+        categories = toList(map);
+      }
+
+      let people: { id: string; count: number }[] = [];
+      if (req.scope.kind !== 'person') {
+        const fForPeople: Filters = {
+          ...req.filters,
+          personIds: req.filters.matchAllPeople ? req.filters.personIds : [],
+          excludePersonIds: [],
+        };
+        const map = new Map<string, number>();
+        for (const m of pool(fForPeople)) {
+          for (const pid of new Set(m.rec.people.map((p) => p.personId))) bump(map, pid);
+        }
+        people = toList(map);
+      }
+
+      const fForTags: Filters = {
+        ...req.filters,
+        tagIds: req.filters.matchAllTags ? req.filters.tagIds : [],
+        excludeTagIds: [],
+      };
+      const tagMap = new Map<string, number>();
+      for (const m of pool(fForTags)) {
+        for (const tid of new Set(m.rec.tagIds)) bump(tagMap, tid);
+      }
+      const tags = toList(tagMap);
+
+      const undatedCount = pool({ ...req.filters, dateFrom: null, dateTo: null, undatedOnly: false }).filter((m) => m.rec.date === null).length;
+      const hasNotesCount = pool({ ...req.filters, hasNotes: false }).filter((m) => m.rec.noteCount > 0).length;
+      const starredCount =
+        req.scope.kind === 'starred'
+          ? 0
+          : pool({ ...req.filters, starredOnly: false }).filter((m) => m.rec.starred).length;
+
+      return { folders, categories, people, tags, unfiledCount, uncategorizedCount, undatedCount, hasNotesCount, starredCount };
     },
 
     async search(req) {

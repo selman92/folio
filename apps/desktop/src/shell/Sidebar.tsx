@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useApp } from '../app/state';
-import { emptyFilters, isFolioError, queryKeys, useClient, useSidebar, type CatalogKind, type Folder, type JobProgress, type Scope } from '../client';
+import { emptyFilters, isFolioError, queryKeys, useClient, useSidebar, type CatalogKind, type Category, type Folder, type JobProgress, type Scope } from '../client';
 import { pickAndPreview } from '../import/actions';
-import { InboxOrganizer } from '../inbox/InboxOrganizer';
 import { exportDocuments, saveCurrentView } from '../library/actions';
 import { hasFilters, viewFilters } from '../library/filters';
 import { NameInput } from '../library/LibraryHead';
@@ -24,20 +23,25 @@ export function Sidebar() {
   const setScope = useApp((s) => s.setScope);
   const filters = useApp((s) => s.filters);
   const setManage = useApp((s) => s.setManage);
+  const openOrganizer = useApp((s) => s.openOrganizer);
   const showToast = useApp((s) => s.showToast);
   const collapsedFolders = useApp((s) => s.collapsedFolders);
   const toggleFolderCollapsed = useApp((s) => s.toggleFolderCollapsed);
   const expandFolders = useApp((s) => s.expandFolders);
-  const [naming, setNaming] = useState<'folder' | 'view' | 'person' | null>(null);
+  const browseBy = useApp((s) => s.browseBy);
+  const setBrowseBy = useApp((s) => s.setBrowseBy);
+  const [naming, setNaming] = useState<'folder' | 'category' | 'view' | 'person' | null>(null);
   const [subfolderOf, setSubfolderOf] = useState<string | null>(null);
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [renamingCategoryId, setRenamingCategoryId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ folder: Folder | null; x: number; y: number } | null>(null);
-  const [reorganizeFolder, setReorganizeFolder] = useState<Folder | null>(null);
+  const [categoryMenu, setCategoryMenu] = useState<{ category: Category | null; x: number; y: number } | null>(null);
   const navWrapRef = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<{ top: number; height: number } | null>(null);
   const viewable = hasFilters(viewFilters(scope, filters));
 
   const folders = data?.folders ?? [];
+  const categories = data?.categories ?? [];
   const people = data?.people ?? [];
   const hasHierarchy = folders.some((f) => f.parentId !== null);
 
@@ -78,7 +82,7 @@ export function Sidebar() {
     // Re-measure after folder accordion animation settles so the pill tracks cleanly.
     const t = setTimeout(measurePill, 240);
     return () => clearTimeout(t);
-  }, [measurePill, view, current, collapsedFolders, folders.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId]);
+  }, [measurePill, view, current, browseBy, collapsedFolders, folders.length, categories.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId, renamingCategoryId]);
 
   useEffect(() => {
     const wrap = navWrapRef.current;
@@ -89,11 +93,16 @@ export function Sidebar() {
   }, [measurePill]);
 
   // Roving tab stop: Tab enters at the current view/scope (Home at startup, or Library until a scope is on screen), arrows move.
-  const shown = new Set(['home', 'library', 'inbox', 'starred', 'recent', 'trash',
-    ...folders.map((f) => `folder:${f.id}`), ...people.map((p) => `person:${p.id}`), ...(data?.savedViews ?? []).map((v) => `savedView:${v.id}`)]);
+  const shown = new Set([
+    'home', 'library', 'inbox', 'starred', 'recent', 'trash',
+    ...(browseBy === 'folders' ? folders.map((f) => `folder:${f.id}`) : categories.map((c) => `category:${c.id}`)),
+    ...people.map((p) => `person:${p.id}`),
+    ...(data?.savedViews ?? []).map((v) => `savedView:${v.id}`),
+  ]);
   const stop = view === 'home' ? 'home' : (shown.has(current) ? current : 'library');
 
   const openFolderMenuAt = (folder: Folder | null, x: number, y: number) => {
+    setCategoryMenu(null);
     setMenu({ folder, x, y });
   };
 
@@ -102,13 +111,23 @@ export function Sidebar() {
     openFolderMenuAt(folder, r.right - 8, r.bottom + 2);
   };
 
-  const exportFolder = async (folder: Folder) => {
+  const openCategoryMenuAt = (category: Category | null, x: number, y: number) => {
+    setMenu(null);
+    setCategoryMenu({ category, x, y });
+  };
+
+  const openCategoryMenuForEl = (category: Category, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    openCategoryMenuAt(category, r.right - 8, r.bottom + 2);
+  };
+
+  const exportScope = async (targetScope: Scope, label: string, noun: string) => {
     try {
       const ids: string[] = [];
       let cursor: string | null = null;
       do {
         const page = await client.listDocuments({
-          scope: { kind: 'folder', id: folder.id },
+          scope: targetScope,
           filters: emptyFilters(),
           sort: 'title',
           cursor: cursor ?? undefined,
@@ -118,12 +137,12 @@ export function Sidebar() {
         cursor = page.nextCursor;
       } while (cursor);
       if (ids.length === 0) {
-        showToast(`“${folder.name}” has no documents to export`);
+        showToast(`“${label}” has no documents to export`);
         return;
       }
       await exportDocuments(client, ids);
     } catch (e) {
-      showToast(isFolioError(e) ? `Could not export folder: ${e.message}` : 'Could not export folder');
+      showToast(isFolioError(e) ? `Could not export ${noun}: ${e.message}` : `Could not export ${noun}`);
     }
   };
 
@@ -135,6 +154,17 @@ export function Sidebar() {
       showToast(`Renamed folder to “${trimmed}”`);
     } catch (e) {
       showToast(isFolioError(e) ? `Could not rename folder: ${e.message}` : 'Could not rename folder');
+    }
+  };
+
+  const renameCategory = async (category: Category, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === category.name) return;
+    try {
+      await client.saveCategory({ id: category.id, name: trimmed, color: category.color ?? undefined });
+      showToast(`Renamed category to “${trimmed}”`);
+    } catch (e) {
+      showToast(isFolioError(e) ? `Could not rename category: ${e.message}` : 'Could not rename category');
     }
   };
 
@@ -174,7 +204,7 @@ export function Sidebar() {
         label: 'Reorganize with AI',
         icon: 'spark',
         disabled: folder.documentCount === 0,
-        onSelect: () => setReorganizeFolder(folder),
+        onSelect: () => openOrganizer({ kind: 'folder', id: folder.id }, folder.name),
       },
       {
         id: 'rename',
@@ -188,7 +218,7 @@ export function Sidebar() {
         icon: 'download',
         disabled: folder.documentCount === 0,
         hint: folder.documentCount > 0 ? String(folder.documentCount) : undefined,
-        onSelect: () => void exportFolder(folder),
+        onSelect: () => void exportScope({ kind: 'folder', id: folder.id }, folder.name, 'folder'),
       },
       { kind: 'separator', id: 'sep-1' },
       {
@@ -214,6 +244,68 @@ export function Sidebar() {
         icon: 'trash',
         danger: true,
         onSelect: () => setManage({ kind: 'folder', id: folder.id, step: 'delete' }),
+      },
+    );
+    return items;
+  };
+
+  const categoryMenuItems = (category: Category | null): ContextMenuItem[] => {
+    if (!category) {
+      return [
+        {
+          id: 'new-category',
+          label: 'New category',
+          icon: 'plus',
+          onSelect: () => setNaming('category'),
+        },
+      ];
+    }
+    const items: ContextMenuItem[] = [
+      {
+        id: 'reorganize-ai',
+        label: 'Reorganize with AI',
+        icon: 'spark',
+        disabled: category.documentCount === 0,
+        onSelect: () => openOrganizer({ kind: 'category', id: category.id }, category.name),
+      },
+      {
+        id: 'rename',
+        label: 'Rename',
+        icon: 'edit',
+        onSelect: () => setRenamingCategoryId(category.id),
+      },
+      {
+        id: 'export',
+        label: 'Export category…',
+        icon: 'download',
+        disabled: category.documentCount === 0,
+        hint: category.documentCount > 0 ? String(category.documentCount) : undefined,
+        onSelect: () => void exportScope({ kind: 'category', id: category.id }, category.name, 'category'),
+      },
+      { kind: 'separator', id: 'sep-1' },
+      {
+        id: 'manage',
+        label: 'Edit or recolour…',
+        icon: 'tag',
+        onSelect: () => setManage({ kind: 'category', id: category.id }),
+      },
+    ];
+    if (categories.length > 1) {
+      items.push({
+        id: 'merge',
+        label: 'Merge into…',
+        icon: 'right',
+        onSelect: () => setManage({ kind: 'category', id: category.id, step: 'merge' }),
+      });
+    }
+    items.push(
+      { kind: 'separator', id: 'sep-2' },
+      {
+        id: 'delete',
+        label: 'Delete category…',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => setManage({ kind: 'category', id: category.id, step: 'delete' }),
       },
     );
     return items;
@@ -326,6 +418,58 @@ export function Sidebar() {
     );
   };
 
+  const categoryRow = (c: Category): ReactNode => {
+    if (renamingCategoryId === c.id) {
+      return (
+        <div key={`rename:${c.id}`}>
+          <NameInput
+            className="shell-name-input"
+            label={`Rename ${c.name}`}
+            defaultValue={c.name}
+            onDone={(name) => {
+              setRenamingCategoryId(null);
+              if (name) void renameCategory(c, name);
+            }}
+          />
+        </div>
+      );
+    }
+    const target: Scope & { id: string } = { kind: 'category', id: c.id };
+    return (
+      <div
+        key={scopeKey(target)}
+        className="shell-nav-row"
+        onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
+          e.preventDefault();
+          e.currentTarget.querySelector<HTMLElement>('.shell-nav-item')?.focus();
+          openCategoryMenuAt(c, e.clientX, e.clientY);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+            e.preventDefault();
+            openCategoryMenuForEl(c, e.currentTarget);
+          }
+        }}
+      >
+        {nav(
+          target,
+          c.name,
+          <span className="shell-cat-dot" style={{ '--cat-color': c.color ?? 'var(--ink-3)' } as CSSProperties} aria-hidden="true" />,
+          c.documentCount,
+          false,
+        )}
+        <IconButton
+          icon="more"
+          label={`Category actions for ${c.name}`}
+          size={14}
+          tabIndex={-1}
+          className="shell-nav-manage"
+          onClick={(e) => openCategoryMenuForEl(c, e.currentTarget)}
+        />
+      </div>
+    );
+  };
+
   const tree = (parentId: string | null, depth: number): ReactNode[] =>
     folders
       .filter((f) => f.parentId === parentId)
@@ -382,20 +526,72 @@ export function Sidebar() {
         {nav({ kind: 'recent' }, 'Recent', <NavIcon name="recent" active={view === 'library' && current === 'recent'} />)}
 
         <div className="shell-divider" aria-hidden="true" />
-        <Section
-          title="Folders"
-          addLabel={view === 'library' && scope.kind === 'folder' ? 'New folder inside this one' : 'New folder'}
-          onAdd={() => {
-            setSubfolderOf(null);
-            setNaming('folder');
-          }}
+        <div
+          className="shell-org-head"
           onContextMenu={(e) => {
             e.preventDefault();
-            openFolderMenuAt(null, e.clientX, e.clientY);
+            if (browseBy === 'folders') openFolderMenuAt(null, e.clientX, e.clientY);
+            else openCategoryMenuAt(null, e.clientX, e.clientY);
           }}
-        />
-        {naming === 'folder' && <NewFolder parent={view === 'library' && scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined} onDone={() => setNaming(null)} />}
-        {tree(null, 0)}
+        >
+          <div className="shell-org-seg" data-active={browseBy} role="tablist" aria-label="Browse by">
+            <span className="shell-org-thumb" aria-hidden="true" />
+            <button
+              type="button"
+              role="tab"
+              className="shell-org-tab"
+              aria-selected={browseBy === 'folders'}
+              onClick={() => {
+                setNaming(null);
+                setSubfolderOf(null);
+                setBrowseBy('folders');
+              }}
+            >
+              Folders
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="shell-org-tab"
+              aria-selected={browseBy === 'categories'}
+              onClick={() => {
+                setNaming(null);
+                setSubfolderOf(null);
+                setBrowseBy('categories');
+              }}
+            >
+              Categories
+            </button>
+          </div>
+          <IconButton
+            icon="plus"
+            label={
+              browseBy === 'folders'
+                ? view === 'library' && scope.kind === 'folder'
+                  ? 'New folder inside this one'
+                  : 'New folder'
+                : 'New category'
+            }
+            size={13}
+            className="shell-section-add shell-org-add"
+            onClick={() => {
+              setSubfolderOf(null);
+              setNaming(browseBy === 'folders' ? 'folder' : 'category');
+            }}
+          />
+        </div>
+        {browseBy === 'folders' ? (
+          <>
+            {naming === 'folder' && <NewFolder parent={view === 'library' && scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined} onDone={() => setNaming(null)} />}
+            {tree(null, 0)}
+          </>
+        ) : (
+          <>
+            {naming === 'category' && <NewCategory onDone={() => setNaming(null)} />}
+            {categories.map((c) => categoryRow(c))}
+            {categories.length === 0 && naming !== 'category' && <p className="shell-empty-hint">No categories yet</p>}
+          </>
+        )}
 
         <div className="shell-divider" aria-hidden="true" />
         <Section title="People" addLabel="New person" onAdd={() => setNaming('person')} />
@@ -435,11 +631,13 @@ export function Sidebar() {
           onClose={() => setMenu(null)}
         />
       )}
-      {reorganizeFolder && (
-        <InboxOrganizer
-          scope={{ kind: 'folder', id: reorganizeFolder.id }}
-          scopeLabel={reorganizeFolder.name}
-          onClose={() => setReorganizeFolder(null)}
+      {categoryMenu && (
+        <ContextMenu
+          label={categoryMenu.category ? `${categoryMenu.category.name} category actions` : 'Category actions'}
+          x={categoryMenu.x}
+          y={categoryMenu.y}
+          items={categoryMenuItems(categoryMenu.category)}
+          onClose={() => setCategoryMenu(null)}
         />
       )}
     </div>
@@ -495,6 +693,31 @@ function NewFolder({ parent, onDone }: { parent?: Folder; onDone: () => void }) 
       className="shell-name-input"
       label="Folder name"
       placeholder={parent ? `New folder in ${parent.name}` : 'New folder'}
+      onDone={(name) => {
+        onDone();
+        if (name) void save(name);
+      }}
+    />
+  );
+}
+
+function NewCategory({ onDone }: { onDone: () => void }) {
+  const client = useClient();
+  const setScope = useApp((s) => s.setScope);
+  const showToast = useApp((s) => s.showToast);
+  const save = async (name: string) => {
+    try {
+      const c = await client.saveCategory({ name });
+      setScope({ kind: 'category', id: c.id });
+    } catch (e) {
+      showToast(isFolioError(e) ? `Could not create category: ${e.message}` : 'Could not create category');
+    }
+  };
+  return (
+    <NameInput
+      className="shell-name-input"
+      label="Category name"
+      placeholder="New category"
       onDone={(name) => {
         onDone();
         if (name) void save(name);

@@ -1,0 +1,1575 @@
+<!DOCTYPE html>
+<html lang="en" data-concept="atelier" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio — 3 Clean-Slate Modern Concepts (Light &amp; Dark)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&family=Onest:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+
+:root {
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-spring: cubic-bezier(.22, 1, .36, 1);
+}
+
+/* =====================================================================
+   CONCEPT 1: ATELIER — Floating Tactile Studio (Arc / Apple Craft feel)
+   ===================================================================== */
+[data-concept="atelier"][data-mode="light"] {
+  --font-ui: 'Plus Jakarta Sans', -apple-system, sans-serif;
+  --font-display: 'Instrument Serif', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --frame: #EAE6DF;
+  --surface: #FCFBF8;
+  --surface-2: #F5F2EC;
+  --surface-card: #FFFFFF;
+  --well: #EFECE5;
+  --hover: rgba(28, 30, 26, .048);
+  --active: #FFFFFF;
+  --ink: #171916;
+  --ink-2: #585D55;
+  --ink-3: #83887F;
+  --line: rgba(24, 28, 22, .085);
+  --line-soft: rgba(24, 28, 22, .05);
+  --accent: #2C5E48;
+  --accent-soft: #E3EFE9;
+  --accent-ink: #1E4635;
+  --accent-on: #FFFFFF;
+  --alert: #C4532E;
+  --alert-soft: #FCECE6;
+  --highlight: #E7F3D8;
+  --highlight-ink: #1D3D26;
+  --shadow-canvas: 0 2px 6px rgba(24, 28, 22, .05), 0 18px 44px rgba(24, 28, 22, .075);
+  --shadow-pill: 0 1px 3px rgba(24, 28, 22, .07), inset 0 1px 0 rgba(255,255,255,.9);
+  --shadow-paper: 0 1px 3px rgba(24, 28, 22, .06), 0 14px 36px rgba(24, 28, 22, .09);
+  --paper-filter: none;
+  color-scheme: light;
+}
+[data-concept="atelier"][data-mode="dark"] {
+  --font-ui: 'Plus Jakarta Sans', -apple-system, sans-serif;
+  --font-display: 'Instrument Serif', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --frame: #0B0C0E;
+  --surface: #141619;
+  --surface-2: #1A1D21;
+  --surface-card: #1B1E23;
+  --well: #101215;
+  --hover: rgba(255, 255, 255, .055);
+  --active: #23272D;
+  --ink: #F2F1EE;
+  --ink-2: #9EA3AC;
+  --ink-3: #6C727D;
+  --line: rgba(255, 255, 255, .08);
+  --line-soft: rgba(255, 255, 255, .045);
+  --accent: #DFC08B;
+  --accent-soft: rgba(223, 192, 139, .15);
+  --accent-ink: #F3D9AB;
+  --accent-on: #12110E;
+  --alert: #E8825D;
+  --alert-soft: rgba(232, 130, 93, .16);
+  --highlight: rgba(223, 192, 139, .24);
+  --highlight-ink: #FFEAC2;
+  --shadow-canvas: 0 4px 12px rgba(0,0,0,.35), 0 22px 54px rgba(0,0,0,.45);
+  --shadow-pill: inset 0 1px 0 rgba(255,255,255,.07), 0 2px 6px rgba(0,0,0,.3);
+  --shadow-paper: 0 4px 12px rgba(0,0,0,.4), 0 18px 42px rgba(0,0,0,.52);
+  --paper-filter: brightness(.94) contrast(1.01);
+  color-scheme: dark;
+}
+
+/* =====================================================================
+   CONCEPT 2: MONOLITH — Swiss Modernist / Icon Dock + Top Ribbon
+   ===================================================================== */
+[data-concept="monolith"][data-mode="light"] {
+  --font-ui: 'Onest', -apple-system, sans-serif;
+  --font-display: 'Bricolage Grotesque', -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --frame: #F4F4F1;
+  --surface: #FAF9F6;
+  --surface-2: #F0EFEA;
+  --surface-card: #FFFFFF;
+  --well: #ECEBE5;
+  --hover: rgba(16, 16, 16, .048);
+  --active: #141414;
+  --active-ink: #FFFFFF;
+  --ink: #111111;
+  --ink-2: #575753;
+  --ink-3: #878781;
+  --line: rgba(17, 17, 17, .09);
+  --line-soft: rgba(17, 17, 17, .05);
+  --accent: #D64926;
+  --accent-soft: #FDECE7;
+  --accent-ink: #AE3719;
+  --accent-on: #FFFFFF;
+  --alert: #D64926;
+  --alert-soft: #FDECE7;
+  --highlight: #FFF0B3;
+  --highlight-ink: #4D3600;
+  --shadow-pill: 0 1px 2px rgba(0,0,0,.06);
+  --shadow-paper: 0 1px 2px rgba(0,0,0,.05), 0 12px 32px rgba(0,0,0,.08);
+  --paper-filter: none;
+  color-scheme: light;
+}
+[data-concept="monolith"][data-mode="dark"] {
+  --font-ui: 'Onest', -apple-system, sans-serif;
+  --font-display: 'Bricolage Grotesque', -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --frame: #09090A;
+  --surface: #0F0F11;
+  --surface-2: #161619;
+  --surface-card: #151518;
+  --well: #0B0B0D;
+  --hover: rgba(255, 255, 255, .055);
+  --active: #F4F4F2;
+  --active-ink: #0D0D0E;
+  --ink: #F4F4F2;
+  --ink-2: #9A9AA2;
+  --ink-3: #66666E;
+  --line: rgba(255, 255, 255, .085);
+  --line-soft: rgba(255, 255, 255, .048);
+  --accent: #F07B4A;
+  --accent-soft: rgba(240, 123, 74, .16);
+  --accent-ink: #FFA57D;
+  --accent-on: #120B08;
+  --alert: #F07B4A;
+  --alert-soft: rgba(240, 123, 74, .16);
+  --highlight: rgba(240, 123, 74, .25);
+  --highlight-ink: #FFD5C2;
+  --shadow-pill: inset 0 1px 0 rgba(255,255,255,.06);
+  --shadow-paper: 0 2px 10px rgba(0,0,0,.45), 0 16px 38px rgba(0,0,0,.55);
+  --paper-filter: brightness(.93) contrast(1.02);
+  color-scheme: dark;
+}
+
+/* =====================================================================
+   CONCEPT 3: PAPERBOOK — Warm Editorial Desk & Living Fact Archive
+   ===================================================================== */
+[data-concept="paperbook"][data-mode="light"] {
+  --font-ui: 'Figtree', -apple-system, sans-serif;
+  --font-display: 'Newsreader', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --frame: #F2EBDD;
+  --surface: #FAF6EC;
+  --surface-2: #F0E8D9;
+  --surface-card: #FFFDF8;
+  --well: #E9E0CE;
+  --hover: rgba(36, 28, 20, .05);
+  --active: #FFFDF8;
+  --ink: #1F1A15;
+  --ink-2: #5F554A;
+  --ink-3: #837768;
+  --line: rgba(42, 32, 20, .10);
+  --line-soft: rgba(42, 32, 20, .055);
+  --accent: #496234;
+  --accent-soft: #E5EEDB;
+  --accent-ink: #344823;
+  --accent-on: #FAF6EC;
+  --alert: #B54F2D;
+  --alert-soft: #F6E2DA;
+  --highlight: #F5E5A8;
+  --highlight-ink: #4A3706;
+  --shadow-pill: 0 1px 3px rgba(36, 28, 20, .07), inset 0 1px 0 rgba(255,253,248,.95);
+  --shadow-paper: 0 1px 3px rgba(36, 28, 20, .07), 0 16px 38px rgba(36, 28, 20, .10);
+  --paper-filter: sepia(3%);
+  color-scheme: light;
+}
+[data-concept="paperbook"][data-mode="dark"] {
+  --font-ui: 'Figtree', -apple-system, sans-serif;
+  --font-display: 'Newsreader', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --frame: #13100D;
+  --surface: #1A1612;
+  --surface-2: #211C17;
+  --surface-card: #221D18;
+  --well: #15120E;
+  --hover: rgba(248, 236, 218, .055);
+  --active: #2A241E;
+  --ink: #F3ECE2;
+  --ink-2: #AEA191;
+  --ink-3: #7E7264;
+  --line: rgba(248, 236, 218, .09);
+  --line-soft: rgba(248, 236, 218, .05);
+  --accent: #DFB97B;
+  --accent-soft: rgba(223, 185, 123, .16);
+  --accent-ink: #F3D5A3;
+  --accent-on: #18130D;
+  --alert: #E0805B;
+  --alert-soft: rgba(224, 128, 91, .16);
+  --highlight: rgba(223, 185, 123, .26);
+  --highlight-ink: #FFEBCA;
+  --shadow-pill: inset 0 1px 0 rgba(248,236,218,.07), 0 2px 6px rgba(0,0,0,.35);
+  --shadow-paper: 0 3px 10px rgba(0,0,0,.46), 0 18px 42px rgba(0,0,0,.55);
+  --paper-filter: brightness(.93) sepia(5%);
+  color-scheme: dark;
+}
+
+/* =====================================================================
+   BASE RESET
+   ===================================================================== */
+body {
+  font: 13.5px/1.45 var(--font-ui);
+  letter-spacing: -0.01em;
+  background: var(--frame);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: background 240ms var(--ease), color 240ms var(--ease);
+}
+button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 0; background: transparent; padding: 0; cursor: pointer;
+  border-radius: 8px; white-space: nowrap;
+  transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease), transform 110ms var(--ease), box-shadow 160ms var(--ease), opacity 140ms ease;
+}
+button:active { transform: scale(.982); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+svg { flex: none; display: block; }
+h1, h2, h3, p { margin: 0; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.grow { flex: 1; min-width: 0; }
+
+/* =====================================================================
+   CONCEPT STUDIO SWITCHER BAR (TOP CHROME)
+   ===================================================================== */
+.studio {
+  flex: none;
+  height: 50px;
+  background: #101114;
+  color: #D8DBE2;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  gap: 12px;
+  font-family: 'Figtree', -apple-system, sans-serif;
+  font-size: 12px;
+  user-select: none;
+  z-index: 40;
+}
+.studio-left { display: flex; align-items: center; gap: 10px; }
+.studio-tag {
+  font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+  color: #848B98; padding-right: 4px;
+}
+.concept-tabs {
+  display: flex; align-items: center; gap: 3px;
+  background: rgba(255,255,255,.05); padding: 3px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.06);
+}
+.concept-tab {
+  height: 30px; padding: 0 12px; border-radius: 7px;
+  color: #A2A8B4; font-size: 12px; font-weight: 500; gap: 7px;
+}
+.concept-tab:hover { background: rgba(255,255,255,.07); color: #FFF; }
+.concept-tab.active {
+  background: #252932; color: #FFF;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.11), 0 1px 4px rgba(0,0,0,.35);
+}
+.concept-num { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; color: #7F8796; }
+.concept-tab.active .concept-num { color: #DFC08B; }
+.concept-sub { color: #7C8390; font-size: 11px; font-weight: 400; }
+.concept-tab.active .concept-sub { color: #B5BCC8; }
+
+.studio-right { display: flex; align-items: center; gap: 10px; }
+.mode-toggle {
+  display: inline-flex; padding: 3px; border-radius: 9px;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08);
+  gap: 2px;
+}
+.mode-btn {
+  height: 26px; padding: 0 10px; border-radius: 6px;
+  color: #A2A8B4; font-size: 11.5px; font-weight: 550; gap: 5px;
+}
+.mode-btn.active { background: #F2F3F6; color: #101114; }
+.mode-btn[data-mode-pick="dark"].active { background: #2B303B; color: #FFF; }
+.studio-note {
+  font-size: 11.5px; color: #8B92A0; max-width: 310px;
+}
+
+/* =====================================================================
+   STAGE HOST
+   ===================================================================== */
+.stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Shared reusable micro-components */
+.dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--c);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 17%, transparent);
+  flex: none;
+}
+.cat-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 21px; padding: 0 8px; border-radius: 99px;
+  font-size: 11px; font-weight: 560;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+}
+.cat-badge i { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--c); display: block; }
+.avatar {
+  width: 20px; height: 20px; border-radius: 50%;
+  display: inline-grid; place-items: center;
+  font-size: 9.5px; font-weight: 650; color: #FFF; flex: none;
+}
+.avatars { display: inline-flex; }
+.avatars .avatar { width: 18px; height: 18px; font-size: 8.5px; margin-left: -4px; border: 1.5px solid var(--surface-card); }
+.avatars .avatar:first-child { margin-left: 0; }
+.review-pill {
+  font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 99px;
+  background: var(--alert-soft); color: var(--alert);
+}
+.fact-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; padding: 2px 8px; border-radius: 6px;
+  background: var(--surface-2); color: var(--ink-2);
+  border: 1px solid var(--line-soft);
+}
+.paper-sheet {
+  width: 100%; max-width: 540px; min-height: 610px;
+  background: #FFFFFF; color: #191917; border-radius: 8px;
+  box-shadow: var(--shadow-paper); padding: 36px 40px;
+  filter: var(--paper-filter);
+  display: flex; flex-direction: column; gap: 16px;
+  font-family: 'Figtree', -apple-system, sans-serif;
+}
+.paper-top {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 10px; letter-spacing: .09em; text-transform: uppercase;
+  color: #6B6A64; padding-bottom: 12px; border-bottom: 1.5px solid #1C1B18;
+}
+.paper-title {
+  font-family: var(--font-display); font-size: 26px; font-weight: 500;
+  line-height: 1.15; letter-spacing: -0.02em; color: #141412;
+}
+.paper-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px;
+  padding: 13px 15px; border-radius: 7px; background: #F7F6F2; font-size: 12px;
+}
+.paper-k { font-size: 9.5px; letter-spacing: .07em; text-transform: uppercase; color: #787670; }
+.paper-v { font-weight: 560; color: #191917; margin-top: 2px; }
+.paper-body { font-size: 12.5px; line-height: 1.65; color: #3A3935; }
+.paper-hl { background: var(--highlight); color: var(--highlight-ink); padding: 2px 5px; border-radius: 4px; font-weight: 520; }
+.paper-foot {
+  margin-top: auto; padding-top: 18px; border-top: 1px dashed #D6D2C8;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 20px; font-size: 11px; color: #76746E;
+}
+.paper-sig {
+  height: 24px; border-bottom: 1px solid #C2BDB2; margin-bottom: 5px;
+  font-family: 'Instrument Serif', Georgia, serif; font-style: italic; font-size: 19px; color: #262521;
+}
+.mini-sheet {
+  width: 36px; height: 48px; border-radius: 5px; background: #FFF;
+  border: 1px solid rgba(0,0,0,.1); box-shadow: 0 1px 3px rgba(0,0,0,.07);
+  padding: 4px; flex: none; display: flex; flex-direction: column; gap: 2.5px;
+  filter: var(--paper-filter);
+}
+.ms-a { height: 3.5px; border-radius: 1.5px; width: 55%; margin-bottom: 1px; }
+.ms-b { height: 2.5px; border-radius: 1px; background: #222; opacity: .68; width: 82%; }
+.ms-l { height: 2px; border-radius: 1px; background: #9CA1AA; opacity: .5; }
+
+/* =====================================================================
+   CONCEPT 1 LAYOUT: ATELIER (Floating Detached Canvas + Slide-Over Insp)
+   ===================================================================== */
+.at-shell {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 238px minmax(0, 1fr);
+  padding: 10px 10px 10px 0; background: var(--frame);
+}
+.at-rail {
+  padding: 8px 12px 10px 14px; display: flex; flex-direction: column; min-height: 0;
+}
+.at-brand {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 8px 14px;
+}
+.at-brand-l { display: flex; align-items: center; gap: 9px; }
+.at-logo-badge {
+  width: 24px; height: 24px; border-radius: 7px;
+  background: var(--accent); color: var(--accent-on);
+  display: grid; place-items: center;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.at-brand-word {
+  font-family: var(--font-display); font-size: 1.42rem; font-weight: 400; letter-spacing: -0.01em; line-height: 1;
+}
+.at-nav-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.at-item {
+  width: 100%; height: 33px; padding: 0 10px; border-radius: 9px;
+  justify-content: flex-start; gap: 9px; font-size: 13px; font-weight: 480; color: var(--ink-2);
+}
+.at-item:hover { background: var(--hover); color: var(--ink); }
+.at-item.active {
+  background: var(--active); color: var(--ink); font-weight: 580;
+  box-shadow: var(--shadow-pill);
+}
+.at-item .cnt { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.at-item.active .cnt { color: var(--ink-2); }
+.at-item .cnt.alert { padding: 2px 7px; border-radius: 99px; background: var(--alert-soft); color: var(--alert); font-weight: 600; }
+
+.at-seg {
+  display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent); margin: 10px 0 6px;
+}
+.at-seg button { height: 24px; font-size: 11px; font-weight: 600; color: var(--ink-3); border-radius: 6.5px; }
+.at-seg button.active { background: var(--active); color: var(--ink); box-shadow: var(--shadow-pill); }
+
+.at-sec-lbl {
+  font-size: 10px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ink-3); padding: 12px 10px 4px;
+}
+.at-footer {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 8px 2px; margin-top: 8px; border-top: 1px solid var(--line);
+  font-size: 11.5px; color: var(--ink-3);
+}
+
+/* Detached floating studio canvas */
+.at-canvas {
+  background: var(--surface); border-radius: 16px; border: 1px solid var(--line);
+  box-shadow: var(--shadow-canvas);
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  position: relative;
+}
+.at-top {
+  height: 58px; flex: none; padding: 0 18px; border-bottom: 1px solid var(--line-soft);
+  display: flex; align-items: center; gap: 14px;
+}
+.at-scope-title {
+  font-family: var(--font-display); font-size: 1.72rem; font-weight: 400; line-height: 1;
+  display: flex; align-items: center; gap: 9px;
+}
+.at-omni {
+  flex: 1; max-width: 400px; margin: 0 auto; position: relative;
+}
+.at-omni input {
+  width: 100%; height: 34px; padding: 0 42px 0 34px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--surface-2); font-size: 12.5px;
+}
+.at-omni input:focus { background: var(--surface-card); border-color: var(--accent); outline: none; }
+.at-omni svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--ink-3); }
+.at-omni kbd {
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  font-size: 10px; color: var(--ink-3); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line);
+}
+.at-top-actions { display: flex; align-items: center; gap: 8px; }
+.at-btn {
+  height: 32px; padding: 0 11px; border-radius: 9px; font-size: 12px; font-weight: 560;
+  border: 1px solid var(--line); background: var(--surface-card); color: var(--ink-2);
+}
+.at-btn:hover { color: var(--ink); background: var(--surface-2); }
+.at-btn.active { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+.at-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
+.at-btn.primary:hover { opacity: .92; }
+
+.at-body {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 350px minmax(0, 1fr);
+  position: relative;
+}
+.at-list-col {
+  border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; min-height: 0;
+}
+.at-chips {
+  padding: 10px 14px 6px; display: flex; gap: 5px; flex-wrap: wrap;
+}
+.at-chip {
+  height: 25px; padding: 0 9px; border-radius: 99px; font-size: 11.5px; font-weight: 520;
+  background: var(--surface-2); color: var(--ink-2);
+}
+.at-chip.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.at-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 16px; display: flex; flex-direction: column; gap: 4px; }
+.at-card {
+  width: 100%; padding: 11px 12px; border-radius: 12px; text-align: left;
+  display: flex; align-items: flex-start; gap: 11px;
+  border: 1px solid transparent;
+}
+.at-card:hover { background: var(--hover); }
+.at-card.active {
+  background: var(--surface-card); border-color: var(--line); box-shadow: var(--shadow-pill);
+}
+
+.at-reader-col {
+  background: var(--well); display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative;
+}
+.at-reader-strip {
+  padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: color-mix(in srgb, var(--surface) 75%, var(--well));
+  border-bottom: 1px solid var(--line-soft); font-size: 12px;
+}
+.at-meta-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.at-reader-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 26px 32px 40px;
+  display: flex; justify-content: center; align-items: flex-start;
+}
+
+/* Floating slide-over inspector sheet */
+.at-insp-sheet {
+  position: absolute; top: 54px; right: 14px; bottom: 14px; width: 290px;
+  background: var(--surface-card); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: var(--shadow-canvas); padding: 16px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 14px;
+  transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none;
+  transition: transform 240ms var(--ease-spring), opacity 180ms ease;
+  z-index: 10;
+}
+.at-insp-sheet.open { transform: translateX(0); opacity: 1; pointer-events: auto; }
+
+/* =====================================================================
+   CONCEPT 2 LAYOUT: MONOLITH (Slim Icon Dock + Top Taxonomy Ribbon)
+   ===================================================================== */
+.mo-shell {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 58px minmax(0, 1fr);
+  background: var(--surface);
+}
+.mo-dock {
+  background: var(--frame); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 6px;
+}
+.mo-mark {
+  width: 34px; height: 34px; border-radius: 10px; background: var(--ink); color: var(--surface);
+  display: grid; place-items: center; margin-bottom: 10px;
+  font-family: var(--font-display); font-weight: 700; font-size: 16px;
+}
+.mo-dock-btn {
+  width: 38px; height: 38px; border-radius: 10px; color: var(--ink-2); position: relative;
+}
+.mo-dock-btn:hover { background: var(--hover); color: var(--ink); }
+.mo-dock-btn.active { background: var(--active); color: var(--active-ink); }
+.mo-dock-dot {
+  position: absolute; top: 6px; right: 6px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--accent); border: 1.5px solid var(--frame);
+}
+.mo-dock-sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
+
+.mo-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.mo-header {
+  padding: 14px 24px 0; background: var(--surface); border-bottom: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.mo-top-row { display: flex; align-items: center; gap: 14px; }
+.mo-title {
+  font-family: var(--font-display); font-size: 1.55rem; font-weight: 600; letter-spacing: -0.03em;
+  display: flex; align-items: center; gap: 10px;
+}
+.mo-search {
+  flex: 1; max-width: 380px; margin-left: auto; position: relative;
+}
+.mo-search input {
+  width: 100%; height: 34px; padding: 0 12px 0 33px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface-2); font-size: 12.5px;
+}
+.mo-search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--ink-3); }
+.mo-ribbon {
+  display: flex; align-items: center; gap: 8px; padding-bottom: 12px; overflow-x: auto;
+}
+.mo-mode-pill {
+  display: inline-flex; padding: 2.5px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--line); flex: none;
+}
+.mo-mode-pill button {
+  height: 24px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: var(--ink-3);
+}
+.mo-mode-pill button.active { background: var(--surface-card); color: var(--ink); box-shadow: var(--shadow-pill); }
+.mo-rib-sep { width: 1px; height: 18px; background: var(--line); flex: none; }
+.mo-pill {
+  height: 29px; padding: 0 11px; border-radius: 99px; font-size: 12px; font-weight: 520;
+  color: var(--ink-2); background: transparent; border: 1px solid var(--line); gap: 6px; flex: none;
+}
+.mo-pill:hover { background: var(--hover); color: var(--ink); }
+.mo-pill.active {
+  background: var(--active); color: var(--active-ink); border-color: var(--active); font-weight: 580;
+}
+.mo-pill .cnt { font-size: 10.5px; opacity: .7; }
+
+.mo-work {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+}
+.mo-work.is-grid { grid-template-columns: minmax(0, 1fr); }
+.mo-work.is-grid .mo-reader { display: none; }
+
+.mo-catalog {
+  overflow-y: auto; padding: 14px 20px 24px; border-right: 1px solid var(--line);
+}
+.mo-work.is-grid .mo-catalog {
+  border-right: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 14px; align-content: start; padding: 20px 24px 30px;
+}
+.mo-row {
+  width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1.4fr) auto auto;
+  align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
+  text-align: left; border-bottom: 1px solid var(--line-soft);
+}
+.mo-row:hover { background: var(--hover); }
+.mo-row.active { background: var(--surface-2); border-color: transparent; }
+
+.mo-gcard {
+  display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+  border: 1px solid var(--line); background: var(--surface-card); text-align: left;
+}
+.mo-gcard:hover { border-color: var(--ink-3); transform: translateY(-2px); }
+.mo-gcover {
+  height: 148px; width: 100%; background: var(--well); display: grid; place-items: center;
+}
+.mo-gsheet {
+  width: 88px; height: 118px; background: #FFF; border-radius: 4px; padding: 9px;
+  box-shadow: var(--shadow-paper); display: flex; flex-direction: column; gap: 4px;
+  filter: var(--paper-filter);
+}
+.mo-ginfo { padding: 12px; display: flex; flex-direction: column; gap: 6px; width: 100%; }
+
+.mo-reader {
+  background: var(--well); display: flex; flex-direction: column; min-height: 0;
+}
+.mo-reader-head {
+  padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.mo-reader-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 22px 26px 36px;
+  display: flex; justify-content: center; align-items: flex-start;
+}
+
+/* =====================================================================
+   CONCEPT 3 LAYOUT: PAPERBOOK (Warm Editorial Desk + Fact Cards + Tabs)
+   ===================================================================== */
+.pb-shell {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 244px minmax(0, 1fr);
+  background: var(--surface);
+}
+.pb-rail {
+  background: var(--frame); border-right: 1px solid var(--line);
+  padding: 16px 12px 12px; display: flex; flex-direction: column; min-height: 0;
+}
+.pb-masthead {
+  padding: 2px 8px 14px; display: flex; align-items: baseline; justify-content: space-between;
+}
+.pb-word {
+  font-family: var(--font-display); font-size: 1.55rem; font-weight: 500;
+  letter-spacing: -0.025em; font-style: italic;
+}
+.pb-edition { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+
+/* Proactive Living-Archive Micro Widget in Paperbook sidebar */
+.pb-radar {
+  margin: 0 2px 12px; padding: 10px 12px; border-radius: 11px;
+  background: var(--surface-card); border: 1px solid var(--line);
+  box-shadow: var(--shadow-pill);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.pb-radar-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+.pb-radar-k { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-weight: 500; }
+.pb-radar-v { font-size: 11px; font-weight: 600; padding: 1.5px 7px; border-radius: 99px; }
+
+.pb-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.pb-item {
+  width: 100%; height: 32px; padding: 0 10px; border-radius: 8px;
+  justify-content: flex-start; gap: 9px; font-size: 13px; color: var(--ink-2);
+}
+.pb-item:hover { background: var(--hover); color: var(--ink); }
+.pb-item.active { background: var(--active); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-pill); }
+.pb-item .cnt { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+
+.pb-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pb-top {
+  height: 56px; flex: none; padding: 0 22px; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 14px; background: var(--surface);
+}
+.pb-search { flex: 1; max-width: 420px; position: relative; }
+.pb-search input {
+  width: 100%; height: 34px; padding: 0 12px 0 34px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--surface-card); font-size: 12.5px;
+}
+.pb-search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--ink-3); }
+
+.pb-desk {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 385px minmax(0, 1fr) 280px;
+}
+.pb-feed-col {
+  border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0;
+  background: var(--surface);
+}
+.pb-feed-head { padding: 16px 18px 10px; display: flex; flex-direction: column; gap: 8px; }
+.pb-feed-title {
+  font-family: var(--font-display); font-size: 1.65rem; font-weight: 500;
+  letter-spacing: -0.02em; line-height: 1.1; display: flex; align-items: center; gap: 9px;
+}
+.pb-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 12px 20px; display: flex; flex-direction: column; gap: 8px; }
+.pb-card {
+  width: 100%; padding: 12px 13px; border-radius: 12px; text-align: left;
+  background: var(--surface-card); border: 1px solid var(--line-soft);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.pb-card:hover { border-color: var(--line); transform: translateY(-1px); }
+.pb-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent), var(--shadow-pill);
+}
+
+.pb-reader {
+  background: var(--well); border-right: 1px solid var(--line);
+  overflow-y: auto; padding: 26px 28px 36px; display: flex; justify-content: center; align-items: flex-start;
+}
+.pb-insp {
+  background: var(--surface); display: flex; flex-direction: column; min-height: 0; padding: 16px; gap: 14px; overflow-y: auto;
+}
+.pb-tabs {
+  display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; border-radius: 9px;
+  background: var(--surface-2);
+}
+.pb-tabs button { height: 26px; font-size: 11.5px; font-weight: 560; color: var(--ink-3); border-radius: 6.5px; }
+.pb-tabs button.active { background: var(--surface-card); color: var(--ink); box-shadow: var(--shadow-pill); }
+
+.insp-grid { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px 10px; align-items: center; font-size: 12.5px; }
+.insp-k { color: var(--ink-3); font-size: 11.5px; }
+.insp-sec-t { font-size: 10px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 6px; }
+.note-card {
+  padding: 10px 11px; border-radius: 9px; background: var(--surface-card); border: 1px solid var(--line-soft);
+  font-size: 12px; line-height: 1.5; color: var(--ink-2);
+}
+.trail-item {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px;
+  background: var(--surface-card); border: 1px solid var(--line-soft); font-size: 12px;
+}
+
+@media (max-width: 1180px) {
+  .pb-desk { grid-template-columns: 330px minmax(0, 1fr); }
+  .pb-insp { display: none; }
+}
+@media (max-width: 900px) {
+  .at-body, .mo-work { grid-template-columns: minmax(0, 1fr); }
+  .at-reader-col, .mo-reader, .pb-reader { display: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- STUDIO SWITCHER -->
+<header class="studio">
+  <div class="studio-left">
+    <span class="studio-tag">Clean Slate</span>
+    <div class="concept-tabs" role="tablist" aria-label="Design concepts">
+      <button type="button" class="concept-tab active" data-concept-pick="atelier">
+        <span class="concept-num">01</span>
+        <span>Atelier</span>
+        <span class="concept-sub">· Floating Studio</span>
+      </button>
+      <button type="button" class="concept-tab" data-concept-pick="monolith">
+        <span class="concept-num">02</span>
+        <span>Monolith</span>
+        <span class="concept-sub">· Dock &amp; Top Ribbon</span>
+      </button>
+      <button type="button" class="concept-tab" data-concept-pick="paperbook">
+        <span class="concept-num">03</span>
+        <span>Paperbook</span>
+        <span class="concept-sub">· Living Editorial Desk</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="studio-right">
+    <span class="studio-note trunc" id="studioNote"></span>
+    <div class="mode-toggle" role="group" aria-label="Color mode">
+      <button type="button" class="mode-btn active" data-mode-pick="light">☀ Light</button>
+      <button type="button" class="mode-btn" data-mode-pick="dark">☾ Dark</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage" id="stage"></main>
+
+<script>
+const CATEGORIES = [
+  { id: 'c_contract',  name: 'Contract',  color: '#B84A27' },
+  { id: 'c_invoice',   name: 'Invoice',   color: '#2B62B8' },
+  { id: 'c_receipt',   name: 'Receipt',   color: '#C27A1E' },
+  { id: 'c_statement', name: 'Statement', color: '#276B50' },
+  { id: 'c_policy',    name: 'Policy',    color: '#8D476B' },
+  { id: 'c_medical',   name: 'Medical',   color: '#177E89' },
+  { id: 'c_tax',       name: 'Tax',       color: '#5B5EA6' },
+];
+
+const FOLDERS = [
+  { id: 'f_home',       name: 'Home',       parentId: null },
+  { id: 'f_apartment',  name: 'Apartment',  parentId: 'f_home' },
+  { id: 'f_renovation', name: 'Renovation', parentId: 'f_home' },
+  { id: 'f_finance',    name: 'Finance',    parentId: null },
+  { id: 'f_work',       name: 'Work',       parentId: null },
+  { id: 'f_health',     name: 'Health',     parentId: null },
+];
+
+const PEOPLE = [
+  { id: 'p_selman', name: 'Selman Kaya', initials: 'SK', color: '#2D6A4F' },
+  { id: 'p_ada',    name: 'Ada Kaya',    initials: 'AK', color: '#B84A27' },
+  { id: 'p_emre',   name: 'Emre Kaya',   initials: 'EK', color: '#3B6CB7' },
+];
+
+const DOCS = [
+  {
+    id: 'd_lease', title: 'Kadıköy Apartment Lease', orig: 'lease_scan_final_v2.pdf', size: '385 KB',
+    date: '2026-12-09', categoryId: 'c_contract', folderId: 'f_apartment', starred: true, inbox: false,
+    people: [{ id: 'p_selman', role: 'Tenant' }, { id: 'p_ada', role: 'Tenant' }],
+    tags: ['Rent', 'Signed', '24 Garden St'], issuer: 'Bosphorus Property Mgmt',
+    fact: 'Deposit: 1 mo rent · Notice 60d',
+    kicker: 'RESIDENTIAL LEASE · PAGE 2 OF 6',
+    clause: 'The security deposit equals one month of rent and shall be returned within 14 calendar days of handover following joint inspection.',
+    body: ['Renews for 12 months unless written notice is delivered at least 60 days prior to the renewal date.', 'Monthly rent payable on the 1st business day via wire transfer.'],
+    notes: [{ date: 'Dec 10', text: 'Landlord verbally agreed to waive late fee for Jan 2027.' }],
+    trail: ['Deposit Receipt · Nov 2025', 'Move-in Inspection Photos · Nov 2025'],
+  },
+  {
+    id: 'd_migros', title: '2026-12-12 Migros Market Fişi', orig: 'IMG_4821.jpg', size: '1.1 MB',
+    date: '2026-12-12', categoryId: 'c_receipt', folderId: null, starred: false, inbox: true,
+    people: [{ id: 'p_ada', role: 'Buyer' }], tags: ['Groceries', 'Household'], issuer: 'Migros Ticaret A.Ş.',
+    fact: '1,428.50 TRY · Parsed items',
+    kicker: 'PARSED RECEIPT · ORIGINAL KEPT',
+    clause: 'Total Paid: 1,428.50 TRY (KDV Included) · Card **** 4821 · Store 02 Moda.',
+    body: ['Organic Olive Oil 1L — 395.00 TRY · Sourdough Loaf — 95.00 TRY · Fresh Produce — 938.50 TRY.', 'Structured line items saved; thermal scan preserved as original revision.'],
+    notes: [],
+    trail: ['Signal Bank Statement · Dec 2026'],
+  },
+  {
+    id: 'd_invoice', title: 'Nord Studio Design Invoice', orig: 'INV-2026-0031.pdf', size: '142 KB',
+    date: '2026-12-11', categoryId: 'c_invoice', folderId: 'f_renovation', starred: false, inbox: false,
+    people: [{ id: 'p_selman', role: 'Client' }], tags: ['Paid', 'Renovation', 'Tax 2026'], issuer: 'Atelier Nord Studio',
+    fact: '$1,850.00 · Paid Dec 11',
+    kicker: 'TAX INVOICE · INV-2026/0031',
+    clause: 'Amount Due: $1,850.00 · Paid in full via EFT ref #99412 on 2026-12-11.',
+    body: ['Elevation drawings, acoustic timber millwork schedule, and lighting plan for Residence 04.', 'Retain for 2026 capital improvement cost basis.'],
+    notes: [{ date: 'Dec 11', text: 'Paid via EFT ref #99412 — accountant copied.' }],
+    trail: ['Residence 04 Concept Drawings · Dec 2026'],
+  },
+  {
+    id: 'd_policy', title: 'Family Health Insurance Policy', orig: 'Policy_2026_Family.pdf', size: '610 KB',
+    date: '2026-11-28', categoryId: 'c_policy', folderId: 'f_health', starred: true, inbox: false,
+    people: [{ id: 'p_selman', role: 'Insured' }, { id: 'p_ada', role: 'Insured' }, { id: 'p_emre', role: 'Dependent' }],
+    tags: ['Active', 'Auto-Renew'], issuer: 'Allianz Sigorta',
+    fact: 'Renews in 18d · €250 deductible',
+    kicker: 'POLICY SCHEDULE · #ALZ-994821',
+    clause: 'Annual deductible: €250 per member · Outpatient dental & vision covered up to 80%.',
+    body: ['Coverage valid Jan 1 – Dec 31, 2026 with worldwide emergency evacuation.', 'Cancellation window closes 30 days before renewal.'],
+    notes: [{ date: 'Nov 29', text: 'Compare 2027 renewal premium before Dec 20.' }],
+    trail: ['2025 Allianz Policy (Superseded)', 'SGK Sağlık Kurulu Raporu'],
+  },
+  {
+    id: 'd_bank', title: 'Signal Bank December Statement', orig: 'SignalBank_2026_12.pdf', size: '268 KB',
+    date: '2026-12-05', categoryId: 'c_statement', folderId: 'f_finance', starred: false, inbox: false,
+    people: [{ id: 'p_selman', role: 'Holder' }, { id: 'p_ada', role: 'Co-holder' }],
+    tags: ['Banking', 'Tax 2026'], issuer: 'Signal Private Bank',
+    fact: 'Balance $18,420.15',
+    kicker: 'MONTHLY STATEMENT · DEC 2026',
+    clause: 'Closing Balance: $18,420.15 · Interest Earned YTD: $412.80.',
+    body: ['Joint household checking & reserve account summary for Nov 5 – Dec 5, 2026.', 'All recurring rent and utility transfers settled cleanly.'],
+    notes: [],
+    trail: ['Signal Bank November Statement'],
+  },
+  {
+    id: 'd_sgk', title: 'SGK Sağlık Kurulu Raporu', orig: 'sgk_rapor_202611.pdf', size: '490 KB',
+    date: '2026-11-19', categoryId: 'c_medical', folderId: 'f_health', starred: false, inbox: false,
+    people: [{ id: 'p_emre', role: 'Patient' }], tags: ['Pediatric', 'Verified'], issuer: 'Acıbadem Kadıköy',
+    fact: 'E-signed · Valid to Nov 2027',
+    kicker: 'MEDICAL RECORD · E-İMZALI',
+    clause: 'Annual pediatric checkup completed — immunization schedule up to date for school enrollment.',
+    body: ['Digitally signed medical report archived with original signature intact.', 'Next scheduled checkup recommended for Nov 2027.'],
+    notes: [],
+    trail: ['Family Health Insurance Policy'],
+  },
+  {
+    id: 'd_tax', title: '2026 Q4 Provisional Tax Filing', orig: 'Q4_Tax_Voucher_2026.pdf', size: '215 KB',
+    date: '2026-11-14', categoryId: 'c_tax', folderId: 'f_finance', starred: false, inbox: true,
+    people: [{ id: 'p_selman', role: 'Taxpayer' }], tags: ['Tax 2026', 'Submitted'], issuer: 'Revenue Administration',
+    fact: 'Ref #TR-8841209 · Keep 5 yrs',
+    kicker: 'FILING RECEIPT · 2026-Q4',
+    clause: 'Filing accepted electronically · Confirmation #TR-8841209 · Retain original for 5 years.',
+    body: ['Quarterly provisional income declaration including consulting invoices and hardware deductions.'],
+    notes: [],
+    trail: ['Nord Studio Design Invoice'],
+  },
+  {
+    id: 'd_desk', title: '2026-12-03 Oak Desk Warranty', orig: 'FORMA_Store02_Receipt.jpg', size: '840 KB',
+    date: '2026-12-03', categoryId: 'c_receipt', folderId: 'f_renovation', starred: false, inbox: true,
+    people: [{ id: 'p_ada', role: 'Buyer' }], tags: ['Warranty', 'Renovation'], issuer: 'FORMA Store 02',
+    fact: '$650.00 · Warranty → Dec 2028',
+    kicker: 'STORE RECEIPT · 24-MO WARRANTY',
+    clause: 'Oak Desk 120 cm — $620.00 + Delivery $30.00 · Total $650.00 · Keep for 2-year warranty.',
+    body: ['Serial #FRM-26-4410 · Covered against structural defects through Dec 3, 2028.'],
+    notes: [],
+    trail: ['Nord Studio Design Invoice'],
+  },
+];
+
+const CONCEPT_NOTES = {
+  atelier:   'Floating canvas · Plus Jakarta + Instrument Serif · Slide-over Inspector sheet',
+  monolith:  '58px Icon Dock + Top Categories/Folders Ribbon · Bricolage + Onest · Grid/Split',
+  paperbook: 'Warm editorial desk · Newsreader + Figtree · Extracted fact pills & tabbed Inspector',
+};
+
+const state = {
+  concept: 'atelier',
+  mode: 'light',
+  orgTab: 'categories',
+  scope: { kind: 'library' },
+  chipCat: null,
+  query: '',
+  selectedId: 'd_lease',
+  atelierInspectorOpen: false,
+  monolithView: 'split', // 'split' | 'grid'
+  pbTab: 'details', // 'details' | 'notes' | 'trail'
+};
+
+const byId = (arr, id) => arr.find(x => x.id === id);
+function folderSubtree(id) {
+  const s = new Set([id]);
+  FOLDERS.forEach(f => { if (f.parentId && s.has(f.parentId)) s.add(f.id); });
+  return s;
+}
+function folderPath(id) {
+  const out = [];
+  let c = byId(FOLDERS, id);
+  while (c) { out.unshift(c.name); c = c.parentId ? byId(FOLDERS, c.parentId) : null; }
+  return out.join(' / ');
+}
+function filteredDocs(scope = state.scope, ignoreChip = false) {
+  let list = DOCS.slice();
+  if (scope.kind === 'inbox') list = list.filter(d => d.inbox);
+  else if (scope.kind === 'starred') list = list.filter(d => d.starred);
+  else if (scope.kind === 'category') list = list.filter(d => d.categoryId === scope.id);
+  else if (scope.kind === 'folder') { const set = folderSubtree(scope.id); list = list.filter(d => d.folderId && set.has(d.folderId)); }
+  else if (scope.kind === 'person') list = list.filter(d => d.people.some(p => p.id === scope.id));
+  if (!ignoreChip && state.chipCat && scope.kind !== 'category') list = list.filter(d => d.categoryId === state.chipCat);
+  if (state.query.trim()) {
+    const q = state.query.trim().toLowerCase();
+    list = list.filter(d =>
+      d.title.toLowerCase().includes(q) || d.issuer.toLowerCase().includes(q) ||
+      d.fact.toLowerCase().includes(q) || d.clause.toLowerCase().includes(q)
+    );
+  }
+  return list;
+}
+function scopeTitle() {
+  const s = state.scope;
+  if (s.kind === 'library') return 'Library';
+  if (s.kind === 'inbox') return 'Inbox';
+  if (s.kind === 'starred') return 'Starred';
+  if (s.kind === 'category') return byId(CATEGORIES, s.id)?.name ?? 'Category';
+  if (s.kind === 'folder') return byId(FOLDERS, s.id)?.name ?? 'Folder';
+  if (s.kind === 'person') return byId(PEOPLE, s.id)?.name ?? 'Person';
+  return 'Library';
+}
+function isScope(kind, id) {
+  return state.scope.kind === kind && (id ? state.scope.id === id : true);
+}
+function pickScope(next) {
+  state.scope = next;
+  state.chipCat = null;
+  const list = filteredDocs(next);
+  if (list.length && !list.some(d => d.id === state.selectedId)) state.selectedId = list[0].id;
+  render();
+}
+function ic(name, sz = 15) {
+  const a = `width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"`;
+  if (name === 'lib') return `<svg ${a}><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg>`;
+  if (name === 'inbox') return `<svg ${a}><path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7"/><path d="M4 13h4.5l1.5 2.5h4L15.5 13H20v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5Z"/></svg>`;
+  if (name === 'star') return `<svg ${a}><path d="m12 3.5 2.6 5.3 5.9.8-4.3 4.1 1 5.8L12 16.7 6.8 19.5l1-5.8-4.3-4.1 5.9-.8L12 3.5Z"/></svg>`;
+  if (name === 'search') return `<svg ${a}><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`;
+  if (name === 'folder') return `<svg ${a}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`;
+  if (name === 'panel') return `<svg ${a}><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>`;
+  if (name === 'plus') return `<svg ${a}><path d="M12 5v14M5 12h14"/></svg>`;
+  if (name === 'grid') return `<svg ${a}><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg>`;
+  if (name === 'split') return `<svg ${a}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M11 4v16"/></svg>`;
+  if (name === 'user') return `<svg ${a}><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>`;
+  return '';
+}
+
+function paperHtml(doc) {
+  const cat = byId(CATEGORIES, doc.categoryId);
+  return `
+    <article class="paper-sheet">
+      <div class="paper-top mono">
+        <span>${doc.issuer}</span>
+        <span>${doc.kicker}</span>
+      </div>
+      <h2 class="paper-title">${doc.title}</h2>
+      <div class="paper-grid">
+        <div><div class="paper-k">Document Date</div><div class="paper-v mono">${doc.date}</div></div>
+        <div><div class="paper-k">Category</div><div class="paper-v">${cat?.name ?? 'Document'}</div></div>
+        <div><div class="paper-k">Linked People</div><div class="paper-v">${doc.people.map(p => byId(PEOPLE, p.id).name).join(', ')}</div></div>
+        <div><div class="paper-k">Key Fact</div><div class="paper-v">${doc.fact}</div></div>
+      </div>
+      <p class="paper-body"><span class="paper-hl">${doc.clause}</span></p>
+      ${doc.body.map(p => `<p class="paper-body">${p}</p>`).join('')}
+      <div class="paper-foot">
+        <div><div class="paper-sig">Selman Kaya</div><span>Original preserved · ${doc.orig}</span></div>
+        <div><div class="paper-sig">${doc.issuer.split(' ')[0]}</div><span class="mono">${doc.date}</span></div>
+      </div>
+    </article>
+  `;
+}
+
+function avatarsHtml(doc) {
+  return `<span class="avatars">${doc.people.map(p => {
+    const per = byId(PEOPLE, p.id);
+    return `<span class="avatar" style="background:${per.color}" title="${per.name}">${per.initials}</span>`;
+  }).join('')}</span>`;
+}
+
+function miniThumbHtml(color) {
+  return `<span class="mini-sheet"><span class="ms-a" style="background:${color}"></span><span class="ms-b"></span><span class="ms-l" style="width:94%"></span><span class="ms-l" style="width:76%"></span><span class="ms-l" style="width:86%"></span></span>`;
+}
+
+/* =====================================================================
+   RENDER CONCEPT 1: ATELIER (Floating Studio Canvas + Slide-Over Insp)
+   ===================================================================== */
+function renderAtelier() {
+  const docs = filteredDocs();
+  const doc = byId(DOCS, state.selectedId) ?? docs[0] ?? DOCS[0];
+  const cat = byId(CATEGORIES, doc.categoryId);
+  const fPath = doc.folderId ? folderPath(doc.folderId) : null;
+  const inboxN = DOCS.filter(d => d.inbox).length;
+
+  const orgRows = state.orgTab === 'categories'
+    ? CATEGORIES.map(c => {
+        const n = DOCS.filter(d => d.categoryId === c.id).length;
+        return `<button type="button" class="at-item${isScope('category', c.id) ? ' active' : ''}" data-scope='${JSON.stringify({ kind: 'category', id: c.id })}'>
+          <span class="dot" style="--c:${c.color}"></span><span class="trunc">${c.name}</span><span class="cnt mono">${n}</span>
+        </button>`;
+      }).join('')
+    : FOLDERS.map(f => {
+        const n = filteredDocs({ kind: 'folder', id: f.id }, true).length;
+        const pad = f.parentId ? 24 : 10;
+        return `<button type="button" class="at-item${isScope('folder', f.id) ? ' active' : ''}" style="padding-left:${pad}px" data-scope='${JSON.stringify({ kind: 'folder', id: f.id })}'>
+          ${ic('folder', 14)}<span class="trunc">${f.name}</span><span class="cnt mono">${n}</span>
+        </button>`;
+      }).join('');
+
+  const showChips = state.scope.kind !== 'category' && state.orgTab === 'folders';
+
+  document.getElementById('stage').innerHTML = `
+    <div class="at-shell">
+      <aside class="at-rail">
+        <div class="at-brand">
+          <div class="at-brand-l">
+            <span class="at-logo-badge">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 7h14M5 12h9M5 17h6"/></svg>
+            </span>
+            <span class="at-brand-word">Folio</span>
+          </div>
+          <span class="mono" style="font-size:10px;color:var(--ink-3);">LOCAL</span>
+        </div>
+
+        <div class="at-nav-scroll">
+          <button type="button" class="at-item${isScope('library') ? ' active' : ''}" data-scope='{"kind":"library"}'>${ic('lib', 14)}<span>Library</span><span class="cnt mono">${DOCS.length}</span></button>
+          <button type="button" class="at-item${isScope('inbox') ? ' active' : ''}" data-scope='{"kind":"inbox"}'>${ic('inbox', 14)}<span>Inbox</span><span class="cnt alert mono">${inboxN}</span></button>
+          <button type="button" class="at-item${isScope('starred') ? ' active' : ''}" data-scope='{"kind":"starred"}'>${ic('star', 14)}<span>Starred</span><span class="cnt mono">${DOCS.filter(d => d.starred).length}</span></button>
+
+          <div class="at-seg" role="tablist">
+            <button type="button" class="${state.orgTab === 'categories' ? 'active' : ''}" data-org="categories">Categories</button>
+            <button type="button" class="${state.orgTab === 'folders' ? 'active' : ''}" data-org="folders">Folders</button>
+          </div>
+          ${orgRows}
+
+          <div class="at-sec-lbl">Household</div>
+          ${PEOPLE.map(p => `
+            <button type="button" class="at-item${isScope('person', p.id) ? ' active' : ''}" data-scope='${JSON.stringify({ kind: 'person', id: p.id })}'>
+              <span class="avatar" style="background:${p.color}">${p.initials}</span>
+              <span class="trunc">${p.name}</span>
+              <span class="cnt mono">${DOCS.filter(d => d.people.some(x => x.id === p.id)).length}</span>
+            </button>`).join('')}
+        </div>
+
+        <div class="at-footer">
+          <span style="display:flex;align-items:center;gap:6px;"><span class="dot" style="--c:#3A8F67;width:6px;height:6px;"></span>Indexed · 8 docs</span>
+          <span class="mono" style="font-size:10.5px;">Trash</span>
+        </div>
+      </aside>
+
+      <div class="at-canvas">
+        <header class="at-top">
+          <h1 class="at-scope-title">
+            ${state.scope.kind === 'category' ? `<span class="dot" style="--c:${byId(CATEGORIES, state.scope.id)?.color}"></span>` : ''}
+            <span>${scopeTitle()}</span>
+            <span class="mono" style="font-size:12px;color:var(--ink-3);font-family:var(--font-mono);">${docs.length}</span>
+          </h1>
+          <div class="at-omni">
+            ${ic('search', 14)}
+            <input id="liveSearch" type="search" value="${state.query}" placeholder="Search clauses, issuers, amounts…">
+            <kbd class="mono">⌘K</kbd>
+          </div>
+          <div class="at-top-actions">
+            <button type="button" class="at-btn${state.atelierInspectorOpen ? ' active' : ''}" id="toggleAtInsp">${ic('panel', 14)}Details</button>
+            <button type="button" class="at-btn primary">${ic('plus', 14)}Add</button>
+          </div>
+        </header>
+
+        <div class="at-body">
+          <div class="at-list-col">
+            ${showChips ? `
+              <div class="at-chips">
+                <button type="button" class="at-chip${!state.chipCat ? ' active' : ''}" data-chip="">All</button>
+                ${CATEGORIES.map(c => `<button type="button" class="at-chip${state.chipCat === c.id ? ' active' : ''}" data-chip="${c.id}">${c.name}</button>`).join('')}
+              </div>` : ''}
+            <div class="at-list">
+              ${docs.map(d => {
+                const c = byId(CATEGORIES, d.categoryId);
+                return `
+                  <button type="button" class="at-card${d.id === doc.id ? ' active' : ''}" data-doc="${d.id}">
+                    ${miniThumbHtml(c?.color ?? '#888')}
+                    <div class="grow" style="display:flex;flex-direction:column;gap:4px;">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                        <span class="trunc" style="font-weight:600;font-size:13px;">${d.title}</span>
+                        ${d.inbox ? `<span class="review-pill">Inbox</span>` : ''}
+                      </div>
+                      <div style="font-size:11.5px;color:var(--ink-3);display:flex;gap:5px;">
+                        <span class="mono">${d.date}</span><span>·</span><span class="trunc">${d.issuer}</span>
+                      </div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:2px;">
+                        <span class="cat-badge" style="--c:${c.color}"><i></i>${c.name}</span>
+                        ${avatarsHtml(d)}
+                      </div>
+                    </div>
+                  </button>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="at-reader-col">
+            <div class="at-reader-strip">
+              <div class="at-meta-bar">
+                <span class="cat-badge" style="--c:${cat.color}"><i></i>${cat.name}</span>
+                ${fPath ? `<span class="fact-pill">${ic('folder', 12)}${fPath}</span>` : ''}
+                <span class="fact-pill mono">${doc.date}</span>
+                <span class="fact-pill">${doc.fact}</span>
+              </div>
+              <button type="button" class="at-btn" id="toggleAtInsp2" style="height:26px;font-size:11.5px;">${state.atelierInspectorOpen ? 'Hide info' : 'Edit info'}</button>
+            </div>
+            <div class="at-reader-scroll">${paperHtml(doc)}</div>
+
+            <aside class="at-insp-sheet${state.atelierInspectorOpen ? ' open' : ''}">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                <div>
+                  <h3 style="font-family:var(--font-display);font-size:1.35rem;font-weight:400;line-height:1.15;">${doc.title}</h3>
+                  <div class="mono" style="font-size:10.5px;color:var(--ink-3);margin-top:3px;">${doc.orig} · ${doc.size}</div>
+                </div>
+                <button type="button" id="closeAtInsp" style="width:24px;height:24px;color:var(--ink-3);">✕</button>
+              </div>
+              <div class="insp-grid" style="padding-top:10px;border-top:1px solid var(--line-soft);">
+                <span class="insp-k">Category</span><span class="cat-badge" style="--c:${cat.color};width:fit-content;"><i></i>${cat.name}</span>
+                <span class="insp-k">Folder</span><span style="font-size:12px;">${fPath ?? '<span style="color:var(--ink-3)">None (optional)</span>'}</span>
+                <span class="insp-k">Date</span><span class="mono" style="font-size:12px;">${doc.date}</span>
+                <span class="insp-k">Issuer</span><span style="font-size:12px;">${doc.issuer}</span>
+              </div>
+              <div style="padding-top:10px;border-top:1px solid var(--line-soft);">
+                <div class="insp-sec-t">People</div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  ${doc.people.map(p => {
+                    const per = byId(PEOPLE, p.id);
+                    return `<span class="fact-pill" style="border-radius:99px;padding:3px 9px 3px 4px;"><span class="avatar" style="background:${per.color};width:17px;height:17px;font-size:8.5px;">${per.initials}</span>${per.name} · ${p.role}</span>`;
+                  }).join('')}
+                </div>
+              </div>
+              <div style="padding-top:10px;border-top:1px solid var(--line-soft);">
+                <div class="insp-sec-t">Tags</div>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                  ${doc.tags.map(t => `<span class="fact-pill"># ${t}</span>`).join('')}
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('toggleAtInsp')?.addEventListener('click', () => { state.atelierInspectorOpen = !state.atelierInspectorOpen; render(); });
+  document.getElementById('toggleAtInsp2')?.addEventListener('click', () => { state.atelierInspectorOpen = !state.atelierInspectorOpen; render(); });
+  document.getElementById('closeAtInsp')?.addEventListener('click', () => { state.atelierInspectorOpen = false; render(); });
+  bindCommon();
+}
+
+/* =====================================================================
+   CONCEPT 2: MONOLITH (58px Icon Dock + Top Taxonomy Ribbon)
+   ===================================================================== */
+function renderMonolith() {
+  const docs = filteredDocs();
+  const doc = byId(DOCS, state.selectedId) ?? docs[0] ?? DOCS[0];
+  const cat = byId(CATEGORIES, doc.categoryId);
+  const fPath = doc.folderId ? folderPath(doc.folderId) : null;
+
+  const ribbonPills = state.orgTab === 'categories'
+    ? CATEGORIES.map(c => {
+        const n = DOCS.filter(d => d.categoryId === c.id).length;
+        return `<button type="button" class="mo-pill${isScope('category', c.id) ? ' active' : ''}" data-scope='${JSON.stringify({ kind: 'category', id: c.id })}'>
+          <span class="dot" style="--c:${c.color};width:6.5px;height:6.5px;box-shadow:none;"></span>${c.name}<span class="cnt mono">${n}</span>
+        </button>`;
+      }).join('')
+    : FOLDERS.map(f => {
+        const n = filteredDocs({ kind: 'folder', id: f.id }, true).length;
+        const lbl = f.parentId ? `${byId(FOLDERS, f.parentId).name} / ${f.name}` : f.name;
+        return `<button type="button" class="mo-pill${isScope('folder', f.id) ? ' active' : ''}" data-scope='${JSON.stringify({ kind: 'folder', id: f.id })}'>
+          ${ic('folder', 12)}${lbl}<span class="cnt mono">${n}</span>
+        </button>`;
+      }).join('');
+
+  document.getElementById('stage').innerHTML = `
+    <div class="mo-shell">
+      <nav class="mo-dock" aria-label="Primary">
+        <div class="mo-mark" title="Folio">F</div>
+        <button type="button" class="mo-dock-btn${isScope('library') ? ' active' : ''}" data-scope='{"kind":"library"}' title="Library">${ic('lib', 17)}</button>
+        <button type="button" class="mo-dock-btn${isScope('inbox') ? ' active' : ''}" data-scope='{"kind":"inbox"}' title="Inbox (3)">${ic('inbox', 17)}<span class="mo-dock-dot"></span></button>
+        <button type="button" class="mo-dock-btn${isScope('starred') ? ' active' : ''}" data-scope='{"kind":"starred"}' title="Starred">${ic('star', 17)}</button>
+        <div class="mo-dock-sep"></div>
+        ${PEOPLE.map(p => `
+          <button type="button" class="mo-dock-btn${isScope('person', p.id) ? ' active' : ''}" data-scope='${JSON.stringify({ kind: 'person', id: p.id })}' title="${p.name}">
+            <span class="avatar" style="background:${p.color};width:24px;height:24px;font-size:10px;">${p.initials}</span>
+          </button>`).join('')}
+      </nav>
+
+      <div class="mo-main">
+        <header class="mo-header">
+          <div class="mo-top-row">
+            <h1 class="mo-title">
+              <span>${scopeTitle()}</span>
+              <span class="mono" style="font-size:12px;color:var(--ink-3);font-weight:500;">${docs.length}</span>
+            </h1>
+            <div class="mo-search">
+              ${ic('search', 14)}
+              <input id="liveSearch" type="search" value="${state.query}" placeholder="Filter library by text, clause, or issuer…">
+            </div>
+            <div class="mo-mode-pill">
+              <button type="button" class="${state.monolithView === 'split' ? 'active' : ''}" id="moSplit" title="Split reader">${ic('split', 13)}Split</button>
+              <button type="button" class="${state.monolithView === 'grid' ? 'active' : ''}" id="moGrid" title="Gallery grid">${ic('grid', 13)}Grid</button>
+            </div>
+            <button type="button" style="height:32px;padding:0 13px;border-radius:8px;background:var(--accent);color:var(--accent-on);font-size:12px;font-weight:600;">${ic('plus', 13)}Import</button>
+          </div>
+
+          <div class="mo-ribbon">
+            <div class="mo-mode-pill" role="tablist">
+              <button type="button" class="${state.orgTab === 'categories' ? 'active' : ''}" data-org="categories">Categories</button>
+              <button type="button" class="${state.orgTab === 'folders' ? 'active' : ''}" data-org="folders">Folders</button>
+            </div>
+            <span class="mo-rib-sep"></span>
+            <button type="button" class="mo-pill${isScope('library') ? ' active' : ''}" data-scope='{"kind":"library"}'>All<span class="cnt mono">${DOCS.length}</span></button>
+            ${ribbonPills}
+          </div>
+        </header>
+
+        <div class="mo-work${state.monolithView === 'grid' ? ' is-grid' : ''}">
+          <div class="mo-catalog">
+            ${state.monolithView === 'grid'
+              ? docs.map(d => {
+                  const c = byId(CATEGORIES, d.categoryId);
+                  return `
+                    <button type="button" class="mo-gcard" data-doc="${d.id}">
+                      <div class="mo-gcover">
+                        <div class="mo-gsheet">
+                          <span class="ms-a" style="background:${c.color}"></span>
+                          <span class="ms-b"></span>
+                          <span class="ms-l" style="width:94%;margin-top:4px"></span>
+                          <span class="ms-l" style="width:80%"></span>
+                          <span class="ms-l" style="width:88%"></span>
+                          <span class="ms-l" style="width:65%"></span>
+                          <span class="ms-l" style="width:90%;margin-top:8px"></span>
+                        </div>
+                      </div>
+                      <div class="mo-ginfo">
+                        <span class="trunc" style="font-weight:600;font-size:13px;">${d.title}</span>
+                        <span class="trunc" style="font-size:11.5px;color:var(--ink-3);">${d.fact}</span>
+                        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:3px;">
+                          <span class="cat-badge" style="--c:${c.color}"><i></i>${c.name}</span>
+                          <span class="mono" style="font-size:11px;color:var(--ink-3);">${d.date}</span>
+                        </div>
+                      </div>
+                    </button>`;
+                }).join('')
+              : docs.map(d => {
+                  const c = byId(CATEGORIES, d.categoryId);
+                  return `
+                    <button type="button" class="mo-row${d.id === doc.id ? ' active' : ''}" data-doc="${d.id}">
+                      ${miniThumbHtml(c.color)}
+                      <div style="min-width:0;display:flex;flex-direction:column;gap:2px;">
+                        <div style="display:flex;align-items:center;gap:7px;">
+                          <span class="trunc" style="font-weight:600;font-size:13px;">${d.title}</span>
+                          ${d.inbox ? `<span class="review-pill">Review</span>` : ''}
+                        </div>
+                        <span class="trunc" style="font-size:11.5px;color:var(--ink-3);">${d.issuer} · ${d.fact}</span>
+                      </div>
+                      <span class="cat-badge" style="--c:${c.color}"><i></i>${c.name}</span>
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        ${avatarsHtml(d)}
+                        <span class="mono" style="font-size:11.5px;color:var(--ink-3);">${d.date}</span>
+                      </div>
+                    </button>`;
+                }).join('')
+            }
+          </div>
+
+          <section class="mo-reader">
+            <div class="mo-reader-head">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <h2 style="font-family:var(--font-display);font-size:1.18rem;font-weight:600;letter-spacing:-0.025em;" class="trunc">${doc.title}</h2>
+                <span class="mono" style="font-size:11px;color:var(--ink-3);">${doc.orig}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                <span class="cat-badge" style="--c:${cat.color}"><i></i>${cat.name}</span>
+                ${fPath ? `<span class="fact-pill">${ic('folder', 12)}${fPath}</span>` : ''}
+                <span class="fact-pill mono">${doc.date}</span>
+                ${doc.tags.map(t => `<span class="fact-pill">#${t}</span>`).join('')}
+                <span style="margin-left:auto;">${avatarsHtml(doc)}</span>
+              </div>
+            </div>
+            <div class="mo-reader-scroll">${paperHtml(doc)}</div>
+          </section>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('moSplit')?.addEventListener('click', () => { state.monolithView = 'split'; render(); });
+  document.getElementById('moGrid')?.addEventListener('click', () => { state.monolithView = 'grid'; render(); });
+  bindCommon();
+}
+
+/* =====================================================================
+   CONCEPT 3: PAPERBOOK (Warm Editorial Desk + Fact Cards + Tabbed Insp)
+   ===================================================================== */
+function renderPaperbook() {
+  const docs = filteredDocs();
+  const doc = byId(DOCS, state.selectedId) ?? docs[0] ?? DOCS[0];
+  const cat = byId(CATEGORIES, doc.categoryId);
+  const fPath = doc.folderId ? folderPath(doc.folderId) : null;
+  const inboxN = DOCS.filter(d => d.inbox).length;
+
+  const orgList = state.orgTab === 'categories'
+    ? CATEGORIES.map(c => {
+        const n = DOCS.filter(d => d.categoryId === c.id).length;
+        return `<button type="button" class="pb-item${isScope('category', c.id) ? ' active' : ''}" data-scope='${JSON.stringify({ kind: 'category', id: c.id })}'>
+          <span class="dot" style="--c:${c.color}"></span><span class="trunc">${c.name}</span><span class="cnt mono">${n}</span>
+        </button>`;
+      }).join('')
+    : FOLDERS.map(f => {
+        const n = filteredDocs({ kind: 'folder', id: f.id }, true).length;
+        return `<button type="button" class="pb-item${isScope('folder', f.id) ? ' active' : ''}" style="padding-left:${f.parentId ? 24 : 10}px" data-scope='${JSON.stringify({ kind: 'folder', id: f.id })}'>
+          ${ic('folder', 14)}<span class="trunc">${f.name}</span><span class="cnt mono">${n}</span>
+        </button>`;
+      }).join('');
+
+  let tabBody = '';
+  if (state.pbTab === 'details') {
+    tabBody = `
+      <div class="insp-grid">
+        <span class="insp-k">Category</span><span class="cat-badge" style="--c:${cat.color};width:fit-content;"><i></i>${cat.name}</span>
+        <span class="insp-k">Folder</span><span style="font-size:12px;">${fPath ?? '<span style="color:var(--ink-3)">Optional</span>'}</span>
+        <span class="insp-k">Date</span><span class="mono" style="font-size:12px;">${doc.date}</span>
+        <span class="insp-k">Issuer</span><span style="font-size:12px;">${doc.issuer}</span>
+      </div>
+      <div style="padding-top:10px;border-top:1px solid var(--line-soft);">
+        <div class="insp-sec-t">Extracted Fact</div>
+        <div class="note-card" style="color:var(--ink);font-weight:500;">${doc.fact}</div>
+      </div>
+      <div style="padding-top:10px;border-top:1px solid var(--line-soft);">
+        <div class="insp-sec-t">People</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          ${doc.people.map(p => {
+            const per = byId(PEOPLE, p.id);
+            return `<span class="fact-pill" style="border-radius:99px;padding:3px 9px 3px 4px;"><span class="avatar" style="background:${per.color};width:17px;height:17px;font-size:8.5px;">${per.initials}</span>${per.name} · ${p.role}</span>`;
+          }).join('')}
+        </div>
+      </div>
+      <div style="padding-top:10px;border-top:1px solid var(--line-soft);">
+        <div class="insp-sec-t">Tags</div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;">
+          ${doc.tags.map(t => `<span class="fact-pill"># ${t}</span>`).join('')}
+        </div>
+      </div>
+    `;
+  } else if (state.pbTab === 'notes') {
+    tabBody = `
+      <div class="insp-sec-t">Document Notes</div>
+      ${doc.notes.length
+        ? doc.notes.map(n => `<div class="note-card"><div class="mono" style="font-size:10px;color:var(--ink-3);margin-bottom:4px;">${n.date}</div>${n.text}</div>`).join('')
+        : `<div class="note-card" style="color:var(--ink-3);">No notes yet. Jot down confirmation numbers, call summaries, or verbal agreements.</div>`}
+    `;
+  } else {
+    tabBody = `
+      <div class="insp-sec-t">Linked Paper Trail</div>
+      <div style="display:flex;flex-direction:column;gap:7px;">
+        ${doc.trail.map(t => `<div class="trail-item"><span class="dot" style="--c:var(--accent);width:6px;height:6px;"></span><span class="trunc">${t}</span></div>`).join('')}
+      </div>
+    `;
+  }
+
+  document.getElementById('stage').innerHTML = `
+    <div class="pb-shell">
+      <aside class="pb-rail">
+        <div class="pb-masthead">
+          <span class="pb-word">Folio</span>
+          <span class="pb-edition mono">ARCHIVE</span>
+        </div>
+
+        <div class="pb-radar">
+          <button type="button" class="pb-radar-row" style="width:100%;padding:2px 0;" data-scope='{"kind":"inbox"}'>
+            <span class="pb-radar-k"><span class="dot" style="--c:var(--alert);width:6px;height:6px;"></span>Inbox to review</span>
+            <span class="pb-radar-v mono" style="background:var(--alert-soft);color:var(--alert);">${inboxN}</span>
+          </button>
+          <button type="button" class="pb-radar-row" style="width:100%;padding:2px 0;" data-doc="d_policy">
+            <span class="pb-radar-k"><span class="dot" style="--c:var(--accent);width:6px;height:6px;"></span>Allianz renews</span>
+            <span class="pb-radar-v mono" style="background:var(--accent-soft);color:var(--accent-ink);">18d</span>
+          </button>
+        </div>
+
+        <div class="pb-scroll">
+          <button type="button" class="pb-item${isScope('library') ? ' active' : ''}" data-scope='{"kind":"library"}'>${ic('lib', 14)}<span>All Documents</span><span class="cnt mono">${DOCS.length}</span></button>
+          <button type="button" class="pb-item${isScope('starred') ? ' active' : ''}" data-scope='{"kind":"starred"}'>${ic('star', 14)}<span>Starred</span><span class="cnt mono">${DOCS.filter(d => d.starred).length}</span></button>
+
+          <div class="at-seg" role="tablist">
+            <button type="button" class="${state.orgTab === 'categories' ? 'active' : ''}" data-org="categories">Categories</button>
+            <button type="button" class="${state.orgTab === 'folders' ? 'active' : ''}" data-org="folders">Folders</button>
+          </div>
+          ${orgList}
+
+          <div class="at-sec-lbl">People</div>
+          ${PEOPLE.map(p => `
+            <button type="button" class="pb-item${isScope('person', p.id) ? ' active' : ''}" data-scope='${JSON.stringify({ kind: 'person', id: p.id })}'>
+              <span class="avatar" style="background:${p.color};width:18px;height:18px;font-size:9px;">${p.initials}</span>
+              <span class="trunc">${p.name}</span>
+              <span class="cnt mono">${DOCS.filter(d => d.people.some(x => x.id === p.id)).length}</span>
+            </button>`).join('')}
+        </div>
+      </aside>
+
+      <div class="pb-main">
+        <header class="pb-top">
+          <div class="pb-search">
+            ${ic('search', 14)}
+            <input id="liveSearch" type="search" value="${state.query}" placeholder="Search documents, clauses, notes, or amounts…">
+          </div>
+          <div style="margin-left:auto;display:flex;align-items:center;gap:8px;">
+            <span class="mono" style="font-size:11px;color:var(--ink-3);">● Local · Encrypted backup OK</span>
+            <button type="button" class="at-btn primary">${ic('plus', 13)}Add files</button>
+          </div>
+        </header>
+
+        <div class="pb-desk">
+          <section class="pb-feed-col">
+            <div class="pb-feed-head">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;">
+                <h1 class="pb-feed-title">
+                  ${state.scope.kind === 'category' ? `<span class="dot" style="--c:${byId(CATEGORIES, state.scope.id)?.color}"></span>` : ''}
+                  <span>${scopeTitle()}</span>
+                </h1>
+                <span class="mono" style="font-size:11.5px;color:var(--ink-3);">${docs.length} items</span>
+              </div>
+            </div>
+            <div class="pb-feed">
+              ${docs.map(d => {
+                const c = byId(CATEGORIES, d.categoryId);
+                return `
+                  <button type="button" class="pb-card${d.id === doc.id ? ' active' : ''}" data-doc="${d.id}">
+                    <div style="display:flex;align-items:flex-start;gap:10px;">
+                      ${miniThumbHtml(c.color)}
+                      <div class="grow" style="display:flex;flex-direction:column;gap:3px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                          <span class="trunc" style="font-family:var(--font-display);font-size:15.5px;font-weight:500;line-height:1.2;">${d.title}</span>
+                          ${d.inbox ? `<span class="review-pill">Review</span>` : ''}
+                        </div>
+                        <span class="trunc" style="font-size:11.5px;color:var(--ink-3);">${d.issuer} · <span class="mono">${d.date}</span></span>
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                      <span class="fact-pill">${d.fact}</span>
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        <span class="cat-badge" style="--c:${c.color}"><i></i>${c.name}</span>
+                        ${avatarsHtml(d)}
+                      </div>
+                    </div>
+                  </button>`;
+              }).join('')}
+            </div>
+          </section>
+
+          <section class="pb-reader">${paperHtml(doc)}</section>
+
+          <aside class="pb-insp">
+            <div>
+              <h2 style="font-family:var(--font-display);font-size:1.32rem;font-weight:500;line-height:1.2;">${doc.title}</h2>
+              <div class="mono" style="font-size:10.5px;color:var(--ink-3);margin-top:4px;">${doc.orig} · ${doc.size}</div>
+            </div>
+            <div class="pb-tabs" role="tablist">
+              <button type="button" class="${state.pbTab === 'details' ? 'active' : ''}" data-pbtab="details">Details</button>
+              <button type="button" class="${state.pbTab === 'notes' ? 'active' : ''}" data-pbtab="notes">Notes (${doc.notes.length})</button>
+              <button type="button" class="${state.pbTab === 'trail' ? 'active' : ''}" data-pbtab="trail">Trail (${doc.trail.length})</button>
+            </div>
+            ${tabBody}
+          </aside>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.querySelectorAll('[data-pbtab]').forEach(b => b.addEventListener('click', () => { state.pbTab = b.dataset.pbtab; render(); }));
+  bindCommon();
+}
+
+function bindCommon() {
+  document.querySelectorAll('[data-scope]').forEach(b => b.addEventListener('click', () => pickScope(JSON.parse(b.dataset.scope))));
+  document.querySelectorAll('[data-org]').forEach(b => b.addEventListener('click', () => {
+    const next = b.dataset.org;
+    if (state.orgTab === next) return;
+    state.orgTab = next;
+    if (next === 'categories' && state.scope.kind === 'folder') state.scope = { kind: 'library' };
+    if (next === 'folders' && state.scope.kind === 'category') state.scope = { kind: 'library' };
+    render();
+  }));
+  document.querySelectorAll('[data-chip]').forEach(b => b.addEventListener('click', () => { state.chipCat = b.dataset.chip || null; render(); }));
+  document.querySelectorAll('[data-doc]').forEach(b => b.addEventListener('click', () => {
+    state.selectedId = b.dataset.doc;
+    if (state.concept === 'monolith' && state.monolithView === 'grid') state.monolithView = 'split';
+    render();
+  }));
+  const search = document.getElementById('liveSearch');
+  if (search) {
+    search.addEventListener('input', (e) => {
+      state.query = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const el = document.getElementById('liveSearch');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
+  }
+}
+
+function render() {
+  document.documentElement.dataset.concept = state.concept;
+  document.documentElement.dataset.mode = state.mode;
+  document.querySelectorAll('[data-concept-pick]').forEach(b => b.classList.toggle('active', b.dataset.conceptPick === state.concept));
+  document.querySelectorAll('[data-mode-pick]').forEach(b => b.classList.toggle('active', b.dataset.modePick === state.mode));
+  document.getElementById('studioNote').textContent = CONCEPT_NOTES[state.concept];
+
+  if (state.concept === 'atelier') renderAtelier();
+  else if (state.concept === 'monolith') renderMonolith();
+  else renderPaperbook();
+}
+
+document.querySelectorAll('[data-concept-pick]').forEach(b => b.addEventListener('click', () => { state.concept = b.dataset.conceptPick; render(); }));
+document.querySelectorAll('[data-mode-pick]').forEach(b => b.addEventListener('click', () => { state.mode = b.dataset.modePick; render(); }));
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input, textarea')) return;
+  if (e.key === '1') { state.concept = 'atelier'; render(); }
+  else if (e.key === '2') { state.concept = 'monolith'; render(); }
+  else if (e.key === '3') { state.concept = 'paperbook'; render(); }
+  else if (e.key.toLowerCase() === 'd') { state.mode = state.mode === 'light' ? 'dark' : 'light'; render(); }
+});
+
+render();
+</script>
+</body>
+</html>

@@ -219,6 +219,40 @@ describe('keyboard: layers, shortcuts and focus', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search documents' })));
   });
 
+  it('Escape closes the Filters panel before clearing the search', async () => {
+    renderApp();
+    await openLibrary();
+    act(() => useApp.setState({ filtersOpen: true, query: 'lease' }));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useApp.getState().filtersOpen).toBe(false);
+    expect(useApp.getState().query).toBe('lease');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useApp.getState().query).toBe('');
+  });
+
+  it('F toggles the Filters panel in Library view, but not while typing or behind a dialog', async () => {
+    renderApp();
+    await openLibrary();
+    expect(useApp.getState().filtersOpen).toBe(false);
+
+    fireEvent.keyDown(document.body, { key: 'f' });
+    expect(useApp.getState().filtersOpen).toBe(true);
+
+    // Typing inside the filter search box must not toggle the panel closed.
+    const filterSearch = screen.getByRole('searchbox', { name: 'Search filters' });
+    fireEvent.keyDown(filterSearch, { key: 'f' });
+    expect(useApp.getState().filtersOpen).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: 'f' });
+    expect(useApp.getState().filtersOpen).toBe(false);
+
+    // Behind a modal dialog, F does nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const tab = screen.getByRole('tab', { name: /General/ });
+    fireEvent.keyDown(tab, { key: 'f' });
+    expect(useApp.getState().filtersOpen).toBe(false);
+  });
+
   it('Tab stays inside the reader overlay, and Escape closes find before the reader', async () => {
     renderApp();
     act(() => useApp.getState().setLayout('gallery'));

@@ -8,12 +8,15 @@ import {
 import { categoryOptions, folderOptions, folderPath, tagOptions } from '../inspector/names';
 import { agentName, TITLE_LANGUAGES, titleLanguageLabel } from '../settings/AiSection';
 import { secureAi } from '../settings/shared';
-import { Button, CategoryPill, Checkbox, Chip, Dialog, Icon, OptionMenu, formatDocDate } from '../ui';
+import { Button, CategoryPill, Checkbox, Chip, Icon, OptionMenu, formatDocDate } from '../ui';
 import './organizer.css';
 
 const NONE = '__none';
+const MAX_ORGANIZE_DOCS = 500;
 
 type RowState = 'analyzing' | 'ready' | 'idle' | 'applied' | 'skipped' | 'error';
+type FilterMode = 'all' | 'changes' | 'new' | 'unchanged';
+type DensityMode = 'full' | 'compact';
 
 interface RowDraft {
   doc: DocumentRecord;
@@ -72,6 +75,10 @@ function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+function rowCreatesLabels(r: RowDraft): boolean {
+  return Boolean(r.newCategory || r.newFolder || r.newTags.length > 0);
+}
+
 function draftFrom(doc: DocumentRecord, s: Suggestion | null, state: RowState, previousSuggestionId: string | null = null): RowDraft {
   const cat = suggestedCategory(s, doc.categoryId);
   const folder = suggestedFolder(s, doc.folderId);
@@ -97,37 +104,49 @@ export interface OrganizerProps {
   onClose: () => void;
   /** Scope to organize; defaults to the Inbox. */
   scope?: Scope;
-  /** Display name of the folder when reorganizing an existing folder. */
+  /** Display name of the folder or category when reorganizing an existing scope. */
   scopeLabel?: string;
 }
 
 /**
- * AI-assisted organizer for the Inbox or an existing folder: walks through every document,
- * suggests a short explanatory name (in the user's preferred language), category, folder,
- * and tags, lets the user edit any field inline, and applies items individually or in one
- * batch. Automatically closes once all items have been applied or skipped.
+ * Full-canvas List View AI Organize Mode for Inbox, a folder, or a category.
+ * Shows every document's before/after diff (title, category, folder, tags, date)
+ * at a glance so 50+ files can be scanned and applied in one click, with optional
+ * single-row inline editing only for exceptions.
  */
 export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
   const client = useClient();
   const qc = useQueryClient();
   const catalog = useCatalog();
   const settings = useSettings().data;
+  const hideThumbnails = settings?.hideThumbnails ?? false;
+  const openDoc = useApp((s) => s.open);
   const ai = settings?.ai;
   const aiOff = !ai || ai.provider === 'off';
   const rulesOnly = ai?.provider === 'rules';
 
-  const folderId = scope?.kind === 'folder' ? scope.id : null;
-  const isFolder = folderId !== null;
-  const folderName = scopeLabel?.trim() || 'Folder';
+  const scopedKind = scope?.kind === 'folder' || scope?.kind === 'category' ? scope.kind : null;
+  const scopedId = scopedKind && scope && 'id' in scope ? scope.id : null;
+  const isScoped = scopedKind !== null;
+  const scopeNoun = scopedKind === 'category' ? 'category' : 'folder';
+  const scopeName =
+    scopeLabel?.trim() ||
+    (scopedKind === 'folder' && scopedId ? catalog.folders.get(scopedId)?.name : undefined) ||
+    (scopedKind === 'category' && scopedId ? catalog.categories.get(scopedId)?.name : undefined) ||
+    (scopedKind === 'category' ? 'Category' : 'Folder');
   const targetScope = useMemo<Scope>(
-    () => (folderId ? { kind: 'folder', id: folderId } : { kind: 'inbox' }),
-    [folderId],
+    () => (scopedKind && scopedId ? ({ kind: scopedKind, id: scopedId } as Scope) : { kind: 'inbox' }),
+    [scopedKind, scopedId],
   );
 
   const [rows, setRows] = useState<RowDraft[]>([]);
   const [loading, setLoading] = useState(true);
   const [applyingAll, setApplyingAll] = useState(false);
   const [notice, setNotice] = useState('');
+  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [density, setDensity] = useState<DensityMode>('full');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const runId = useRef(0);
   const queuedRun = useRef(0);
   const rowsRef = useRef<RowDraft[]>(rows);
@@ -140,8 +159,6 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
     if (analyzingSet.size === 0) return;
 
     const allQueued = queuedRun.current === activeRun;
-    // Check queue status before reading suggestions so if pendingJobs === 0,
-    // any suggestion written by the finished job is guaranteed to be visible.
     const queueIdle = allQueued ? (await client.getLibraryStatus()).pendingJobs === 0 : false;
     if (activeRun !== runId.current) return;
 
@@ -177,21 +194,28 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
     queuedRun.current = 0;
     setLoading(true);
     setNotice('');
+    setEditingId(null);
     try {
-      const page = await client.listDocuments({
-        scope: targetScope,
-        filters: emptyFilters(),
-        sort: isFolder ? 'title' : 'recentlyAdded',
-        limit: 200,
-      });
-      if (id !== runId.current) return;
-      const items = page.items;
+      const items: DocumentRecord[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await client.listDocuments({
+          scope: targetScope,
+          filters: emptyFilters(),
+          sort: isScoped ? 'title' : 'recentlyAdded',
+          cursor: cursor ?? undefined,
+          limit: 200,
+        });
+        if (id !== runId.current) return;
+        items.push(...page.items);
+        cursor = page.nextCursor;
+      } while (cursor && items.length < MAX_ORGANIZE_DOCS);
+
       const existing = await Promise.all(
         items.map(async (doc) => ({ doc, suggestion: await client.getSuggestion(doc.id) })),
       );
       if (id !== runId.current) return;
 
-      // If a real AI CLI agent is enabled, automatically upgrade any stale 'rules' suggestion.
       const needsUpgrade = (s: Suggestion | null) =>
         forceSuggest || !s || (ai?.provider === 'cli' && (!s.provider || s.provider === 'rules'));
 
@@ -223,10 +247,10 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       await refreshPending(id, toRun.map((x) => x.doc.id));
     } catch (e) {
       if (id !== runId.current) return;
-      setNotice(isFolioError(e) ? e.message : isFolder ? `Could not load “${folderName}”` : 'Could not load Inbox items');
+      setNotice(isFolioError(e) ? e.message : isScoped ? `Could not load “${scopeName}”` : 'Could not load Inbox items');
       setLoading(false);
     }
-  }, [client, aiOff, ai?.provider, targetScope, isFolder, folderName, refreshPending]);
+  }, [client, aiOff, ai?.provider, targetScope, isScoped, scopeName, refreshPending]);
 
   useEffect(() => {
     if (!settings) return;
@@ -258,8 +282,8 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       qc.setQueryData(queryKeys.settings, stored);
       setNotice(
         titleLanguage
-          ? `Name language set to ${titleLanguageLabel(titleLanguage)}. Re-analyzing ${isFolder ? `“${folderName}”` : 'Inbox'}…`
-          : `Name language set to match each document. Re-analyzing ${isFolder ? `“${folderName}”` : 'Inbox'}…`,
+          ? `Name language set to ${titleLanguageLabel(titleLanguage)}. Re-analyzing ${isScoped ? `“${scopeName}”` : 'Inbox'}…`
+          : `Name language set to match each document. Re-analyzing ${isScoped ? `“${scopeName}”` : 'Inbox'}…`,
       );
       if (stored.ai.provider !== 'off') {
         await loadScope(true);
@@ -288,7 +312,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
           extra.push({ op: 'setTitle', title: trimmedTitle });
         }
 
-        // Category (reuse suggestion's auto-create if unchanged, else pass edit or extra)
+        // Category
         const catF = fieldOf(s, 'category');
         const sugCat = suggestedCategory(s, row.doc.categoryId);
         if (catF) {
@@ -309,7 +333,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
           extra.push({ op: 'setCategory', categoryId: row.categoryId });
         }
 
-        // Folder (reuse suggestion's auto-create if unchanged, else pass edit or extra)
+        // Folder
         const folderF = fieldOf(s, 'folder');
         const sugFolder = suggestedFolder(s, row.doc.folderId);
         if (folderF) {
@@ -330,7 +354,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
           extra.push({ op: 'setFolder', folderId: row.folderId });
         }
 
-        // Tags (reuse suggestion's auto-create if unchanged, else resolve & send edit/extra)
+        // Tags
         const tagsF = fieldOf(s, 'tags');
         const sugTags = suggestedTags(s, row.doc.tagIds);
         if (tagsF) {
@@ -399,6 +423,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       }
 
       setRows((prev) => prev.map((r) => (r.doc.id === row.doc.id ? { ...r, state: 'applied', checked: false } : r)));
+      setEditingId((cur) => (cur === row.doc.id ? null : cur));
       if (showToast) {
         useApp.getState().showToast(`Organized "${trimmedTitle}"`, undoId);
         void qc.invalidateQueries();
@@ -427,20 +452,22 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       }
     }
     setRows((prev) => prev.map((r) => (r.doc.id === row.doc.id ? { ...r, state: 'skipped', checked: false } : r)));
+    setEditingId((cur) => (cur === row.doc.id ? null : cur));
   };
 
   const applyAllSelected = async () => {
     const targets = rows.filter((r) => r.checked && (r.state === 'ready' || r.state === 'idle'));
     if (targets.length === 0) return;
     setApplyingAll(true);
+    setEditingId(null);
     let applied = 0;
     for (const row of targets) {
       if (await applyRow(row, false)) applied++;
     }
     if (applied > 0) {
       useApp.getState().showToast(
-        isFolder
-          ? `Organized ${applied} ${applied === 1 ? 'document' : 'documents'} in “${folderName}”`
+        isScoped
+          ? `Organized ${applied} ${applied === 1 ? 'document' : 'documents'} in “${scopeName}”`
           : `Organized ${applied} ${applied === 1 ? 'document' : 'documents'} from Inbox`,
       );
     }
@@ -469,11 +496,53 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
     const idle = rows.filter((r) => r.state === 'idle').length;
     const analyzing = rows.filter((r) => r.state === 'analyzing').length;
     const applied = rows.filter((r) => r.state === 'applied').length;
-    const selected = rows.filter((r) => r.checked && (r.state === 'ready' || r.state === 'idle')).length;
+    const withNewLabels = rows.filter((r) => r.state !== 'applied' && r.state !== 'skipped' && rowCreatesLabels(r)).length;
+    const selectedRows = rows.filter((r) => r.checked && (r.state === 'ready' || r.state === 'idle'));
+    const selected = selectedRows.length;
+    const newCats = new Set(selectedRows.map((r) => r.newCategory).filter(Boolean)).size;
+    const newFolders = new Set(selectedRows.map((r) => r.newFolder).filter(Boolean)).size;
+    const newTags = new Set(selectedRows.flatMap((r) => r.newTags)).size;
     const done = total - analyzing;
     const pct = total > 0 ? Math.round((done / total) * 100) : 100;
-    return { total, ready, idle, analyzing, applied, selected, pct };
+    return { total, ready, idle, analyzing, applied, withNewLabels, selected, newCats, newFolders, newTags, pct };
   }, [rows]);
+
+  const createsSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (stats.newFolders > 0) parts.push(`${stats.newFolders} ${stats.newFolders === 1 ? 'folder' : 'folders'}`);
+    if (stats.newCats > 0) parts.push(`${stats.newCats} ${stats.newCats === 1 ? 'category' : 'categories'}`);
+    if (stats.newTags > 0) parts.push(`${stats.newTags} ${stats.newTags === 1 ? 'tag' : 'tags'}`);
+    return parts.length > 0 ? `Creates ${parts.join(', ')} on apply` : '';
+  }, [stats.newFolders, stats.newCats, stats.newTags]);
+
+  const visibleRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (filterMode === 'changes' && r.state !== 'ready') return false;
+      if (filterMode === 'unchanged' && r.state !== 'idle') return false;
+      if (filterMode === 'new' && !rowCreatesLabels(r)) return false;
+      if (!q) return true;
+      const catName = r.categoryId ? catalog.categories.get(r.categoryId)?.name ?? '' : (r.newCategory ?? '');
+      const fldName = r.folderId ? folderPath(catalog, r.folderId) ?? '' : (r.newFolder ?? '');
+      const tagStr = [
+        ...r.tagIds.map((id) => `#${catalog.tags.get(id)?.name ?? ''}`),
+        ...r.newTags.map((n) => `#${n}`),
+      ].join(' ');
+      const hay = `${r.doc.title} ${r.doc.originalFilename} ${r.title} ${catName} ${fldName} ${tagStr}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [rows, filterMode, searchQuery, catalog]);
+
+  const selectableVisible = useMemo(
+    () => visibleRows.filter((r) => r.state === 'ready' || r.state === 'idle'),
+    [visibleRows],
+  );
+  const allVisibleSelected = selectableVisible.length > 0 && selectableVisible.every((r) => r.checked);
+
+  const toggleSelectAllVisible = (checked: boolean) => {
+    const ids = new Set(selectableVisible.map((r) => r.doc.id));
+    setRows((prev) => prev.map((r) => (ids.has(r.doc.id) ? { ...r, checked } : r)));
+  };
 
   const providerLabel = !ai
     ? ''
@@ -486,333 +555,739 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
   const catOptions = [{ id: NONE, label: 'None' }, ...categoryOptions(catalog)];
   const fldOptions = [{ id: NONE, label: 'Unfiled' }, ...folderOptions(catalog)];
   const allTagOptions = tagOptions(catalog);
+  const headingTitle = isScoped ? `Reorganize “${scopeName}” with AI` : 'AI Inbox Organizer';
 
   return (
-    <Dialog
-      title={isFolder ? `Reorganize “${folderName}” with AI` : 'AI Inbox Organizer'}
-      onClose={onClose}
-      wide
-      className="org-dialog"
-      footer={
-        <div className="org-foot">
-          <div className="org-foot-left">
-            {!aiOff && stats.total > 0 && (
+    <section className="org-view" aria-label={headingTitle}>
+      <header className="org-head">
+        <div className="org-head-left">
+          <div className="org-crumb">
+            <span>{scopedKind === 'category' ? 'Categories' : scopedKind === 'folder' ? 'Folders' : 'Inbox'}</span>
+            {isScoped && (
               <>
-                <span>
-                  {stats.analyzing > 0
-                    ? `Analyzing… ${stats.total - stats.analyzing} of ${stats.total}`
-                    : `${stats.ready} ready${stats.applied > 0 ? ` · ${stats.applied} organized` : ''}${stats.idle > 0 ? ` · ${stats.idle} unchanged` : ''}`}
-                </span>
-                <Button disabled={loading || applyingAll} onClick={() => void loadScope(true)}>
-                  Re-analyze
-                </Button>
+                <span aria-hidden="true">/</span>
+                <span className="trunc">{scopeName}</span>
               </>
             )}
+            <span aria-hidden="true">·</span>
+            <span className="org-crumb-accent">AI Organize</span>
           </div>
-          <div className="org-foot-right">
-            <Button onClick={onClose}>Close</Button>
-            {!aiOff && (
-              <Button
-                variant="accent"
-                icon="check"
-                disabled={applyingAll || stats.selected === 0}
-                onClick={() => void applyAllSelected()}
-              >
-                {applyingAll ? 'Applying…' : `Apply selected (${stats.selected})`}
-              </Button>
-            )}
-          </div>
+          <h1 className="org-title">
+            <span className="trunc">{headingTitle}</span>
+            {!loading && stats.total > 0 && <span className="org-count mono">{stats.total}</span>}
+          </h1>
         </div>
-      }
-    >
+
+        <div className="org-head-right">
+          {!aiOff && rows.length > 0 && (
+            <div className="org-density" role="group" aria-label="Row density">
+              <button
+                type="button"
+                className={`org-density-btn${density === 'full' ? ' is-active' : ''}`}
+                aria-pressed={density === 'full'}
+                onClick={() => setDensity('full')}
+              >
+                Full
+              </button>
+              <button
+                type="button"
+                className={`org-density-btn${density === 'compact' ? ' is-active' : ''}`}
+                aria-pressed={density === 'compact'}
+                onClick={() => setDensity('compact')}
+              >
+                Compact
+              </button>
+            </div>
+          )}
+          {!aiOff && (
+            <label className="org-lang">
+              <span>Name language</span>
+              <select
+                aria-label="Name language"
+                value={ai.titleLanguage === 'auto' ? '' : ai.titleLanguage}
+                onChange={(e) => void changeLanguage(e.target.value)}
+              >
+                {TITLE_LANGUAGES.map((l) => (
+                  <option key={l.code || 'auto'} value={l.code}>{l.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <Button onClick={onClose}>Done</Button>
+        </div>
+      </header>
+
       {aiOff ? (
-        <div className="org-empty">
-          <p className="org-empty-title">AI suggestions are currently off</p>
-          <p>
-            Turn on an installed AI agent (such as Claude Code or Codex) in Settings so Folio can read each{' '}
-            {isFolder ? 'document in this folder' : 'Inbox file'} and suggest a short name, category, folder, and tags
-            in your preferred language.
-          </p>
-          <Button
-            variant="accent"
-            icon="spark"
-            onClick={() => {
-              onClose();
-              useApp.getState().openSettings('ai');
-            }}
-          >
-            Open AI settings
-          </Button>
+        <div className="org-body-pad">
+          <div className="org-empty">
+            <p className="org-empty-title">AI suggestions are currently off</p>
+            <p>
+              Turn on an installed AI agent (such as Claude Code or Codex) in Settings so Folio can read each{' '}
+              {isScoped ? `document in this ${scopeNoun}` : 'Inbox file'} and suggest a short name, category, folder, and tags
+              in your preferred language.
+            </p>
+            <Button
+              variant="accent"
+              icon="spark"
+              onClick={() => {
+                onClose();
+                useApp.getState().openSettings('ai');
+              }}
+            >
+              Open AI settings
+            </Button>
+          </div>
         </div>
       ) : (
         <>
-          <div className="org-bar">
-            <div className="org-bar-info">
-              <span className="org-bar-title">
-                <Icon name="spark" size={14} /> {providerLabel}
-              </span>
-              <span className="org-bar-sub">
-                {rulesOnly
-                  ? 'Basic pattern rules only (not an AI model) — cannot read and understand PDF meaning.'
-                  : isFolder
-                    ? 'Suggests a short name, category, folder, and tags for each document in this folder. New labels are created only when you apply.'
-                    : 'Suggests a short name, category, folder, and tags for each Inbox item. New labels are created only when you apply.'}
-              </span>
-            </div>
-            <div className="org-bar-controls">
-              {rulesOnly && (
-                <Button
-                  variant="accent"
-                  icon="spark"
-                  onClick={() => {
-                    onClose();
-                    useApp.getState().openSettings('ai');
-                  }}
-                >
-                  Switch to AI agent
-                </Button>
+          <div className="org-bar-wrap">
+            <div className="org-bar">
+              <div className="org-bar-top">
+                <div className="org-bar-summary">
+                  <span className="org-bar-title">
+                    <Icon name="spark" size={14} /> {providerLabel}
+                  </span>
+                  <span className="org-bar-stat">
+                    {loading
+                      ? (isScoped ? `Loading “${scopeName}”…` : 'Loading Inbox…')
+                      : stats.analyzing > 0
+                        ? `Analyzing… ${stats.total - stats.analyzing} of ${stats.total}`
+                        : `${stats.ready} ready${stats.applied > 0 ? ` · ${stats.applied} organized` : ''}${stats.idle > 0 ? ` · ${stats.idle} unchanged` : ''}`}
+                  </span>
+                  {createsSummary && <span className="org-creates-pill">{createsSummary}</span>}
+                  {rulesOnly && (
+                    <span className="org-bar-sub">Basic pattern rules only — switch to an AI agent to read PDF meaning.</span>
+                  )}
+                </div>
+
+                <div className="org-bar-actions">
+                  {rulesOnly && (
+                    <Button
+                      icon="spark"
+                      onClick={() => {
+                        onClose();
+                        useApp.getState().openSettings('ai');
+                      }}
+                    >
+                      Switch to AI agent
+                    </Button>
+                  )}
+                  <Button disabled={loading || applyingAll} onClick={() => void loadScope(true)}>
+                    Re-analyze
+                  </Button>
+                  <Button
+                    variant="accent"
+                    icon="check"
+                    disabled={applyingAll || stats.selected === 0}
+                    onClick={() => void applyAllSelected()}
+                  >
+                    {applyingAll ? 'Applying…' : `Apply all (${stats.selected})`}
+                  </Button>
+                </div>
+              </div>
+
+              {stats.analyzing > 0 && (
+                <div className="org-progress" role="progressbar" aria-valuenow={stats.pct} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="org-progress-fill" style={{ width: `${stats.pct}%` }} />
+                </div>
               )}
-              <label className="org-lang">
-                <span>Name language</span>
-                <select
-                  aria-label="Name language"
-                  value={ai.titleLanguage === 'auto' ? '' : ai.titleLanguage}
-                  onChange={(e) => void changeLanguage(e.target.value)}
-                >
-                  {TITLE_LANGUAGES.map((l) => (
-                    <option key={l.code || 'auto'} value={l.code}>{l.label}</option>
-                  ))}
-                </select>
-              </label>
+
+              {!loading && rows.length > 0 && (
+                <div className="org-bar-filters">
+                  <div className="org-filter-pills" role="tablist" aria-label="Filter suggestions">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filterMode === 'all'}
+                      className={`org-filter-pill${filterMode === 'all' ? ' is-active' : ''}`}
+                      onClick={() => setFilterMode('all')}
+                    >
+                      All <span className="mono">{stats.total}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filterMode === 'changes'}
+                      className={`org-filter-pill${filterMode === 'changes' ? ' is-active' : ''}`}
+                      onClick={() => setFilterMode('changes')}
+                    >
+                      Has changes <span className="mono">{stats.ready}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filterMode === 'new'}
+                      className={`org-filter-pill${filterMode === 'new' ? ' is-active' : ''}`}
+                      onClick={() => setFilterMode('new')}
+                    >
+                      New labels <span className="mono">{stats.withNewLabels}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filterMode === 'unchanged'}
+                      className={`org-filter-pill${filterMode === 'unchanged' ? ' is-active' : ''}`}
+                      onClick={() => setFilterMode('unchanged')}
+                    >
+                      Unchanged <span className="mono">{stats.idle}</span>
+                    </button>
+                  </div>
+
+                  <input
+                    className="org-search"
+                    type="search"
+                    aria-label="Filter files or tags"
+                    placeholder="Filter files or #tags…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                </div>
+              )}
             </div>
           </div>
 
-          {stats.analyzing > 0 && (
-            <div className="org-progress" role="progressbar" aria-valuenow={stats.pct} aria-valuemin={0} aria-valuemax={100}>
-              <div className="org-progress-fill" style={{ width: `${stats.pct}%` }} />
-            </div>
-          )}
-
-          {notice && <p className="insp-notice" role="status">{notice}</p>}
+          {notice && <p className="org-notice" role="status">{notice}</p>}
 
           {loading ? (
-            <p className="subtle">{isFolder ? `Loading “${folderName}”…` : 'Loading Inbox…'}</p>
+            <div className="org-body-pad">
+              <p className="subtle">{isScoped ? `Loading “${scopeName}”…` : 'Loading Inbox…'}</p>
+            </div>
           ) : rows.length === 0 ? (
-            <div className="org-empty">
-              <p className="org-empty-title">{isFolder ? 'This folder is empty' : 'Inbox is clear'}</p>
-              <p>
-                {isFolder
-                  ? 'There are no documents in this folder right now.'
-                  : 'There are no documents waiting in the Inbox right now.'}
-              </p>
+            <div className="org-body-pad">
+              <div className="org-empty">
+                <p className="org-empty-title">{isScoped ? `This ${scopeNoun} is empty` : 'Inbox is clear'}</p>
+                <p>
+                  {isScoped
+                    ? `There are no documents in this ${scopeNoun} right now.`
+                    : 'There are no documents waiting in the Inbox right now.'}
+                </p>
+              </div>
             </div>
           ) : (
-            <div className="org-list" role="list" aria-label={isFolder ? `${folderName} suggestions` : 'Inbox suggestions'}>
-              {rows.map((row) => {
-                const done = row.state === 'applied' || row.state === 'skipped';
-                const cat = row.categoryId ? catalog.categories.get(row.categoryId) : undefined;
-                const folder = row.folderId ? folderPath(catalog, row.folderId) : null;
-                return (
-                  <div key={row.doc.id} className="org-row" role="listitem" data-state={done ? 'done' : row.state}>
-                    <div className="org-row-check">
-                      <Checkbox
-                        checked={row.checked}
-                        disabled={done || row.state === 'analyzing'}
-                        aria-label={`Select ${row.doc.title}`}
-                        onChange={(e) => updateRow(row.doc.id, { checked: e.target.checked })}
-                      />
-                    </div>
-
-                    <div className="org-row-main">
-                      <div className="org-row-orig">
-                        <span className="org-row-orig-name" title={row.doc.title}>
-                          Current: {row.doc.title}
-                        </span>
-                        <span className="mono">{row.doc.originalFilename}</span>
-                      </div>
-
-                      <div className="org-row-fields">
-                        <input
-                          className="org-name-input"
-                          type="text"
-                          aria-label={`Suggested name for ${row.doc.title}`}
-                          value={row.title}
-                          disabled={done || row.state === 'analyzing'}
-                          placeholder={row.state === 'analyzing' ? 'Analyzing document…' : 'Document name'}
-                          onChange={(e) => updateRow(row.doc.id, { title: e.target.value, checked: true, state: row.state === 'idle' ? 'ready' : row.state })}
-                        />
-
-                        <OptionMenu
-                          label={`Category for ${row.doc.title}`}
-                          searchable
-                          placeholder="Choose or create category…"
-                          options={catOptions}
-                          value={[row.categoryId ?? NONE]}
-                          onChange={([id]) =>
-                            updateRow(row.doc.id, {
-                              categoryId: id === NONE ? null : id,
-                              newCategory: null,
-                              checked: true,
-                              state: row.state === 'idle' ? 'ready' : row.state,
-                            })
-                          }
-                          onCreate={(name) =>
-                            void client.saveCategory({ name }).then((c) => {
-                              updateRow(row.doc.id, { categoryId: c.id, newCategory: null, checked: true });
-                            })
-                          }
-                        >
-                          <button
-                            type="button"
-                            className="org-cat-pick"
-                            disabled={done || row.state === 'analyzing'}
-                            aria-label={`Suggested category for ${row.doc.title}: ${cat?.name ?? row.newCategory ?? 'None'}`}
-                          >
-                            {cat ? (
-                              <CategoryPill name={cat.name} color={cat.color} />
-                            ) : row.newCategory ? (
-                              <span className="org-new-badge">
-                                <span className="trunc">{row.newCategory}</span>
-                                <span className="org-new-pill">new</span>
-                              </span>
-                            ) : (
-                              <span className="subtle">Category…</span>
-                            )}
-                            <span aria-hidden="true" className="subtle">▾</span>
-                          </button>
-                        </OptionMenu>
-
-                        <OptionMenu
-                          label={`Folder for ${row.doc.title}`}
-                          searchable
-                          placeholder="Choose or create folder…"
-                          options={fldOptions}
-                          value={[row.folderId ?? NONE]}
-                          onChange={([id]) =>
-                            updateRow(row.doc.id, {
-                              folderId: id === NONE ? null : id,
-                              newFolder: null,
-                              checked: true,
-                              state: row.state === 'idle' ? 'ready' : row.state,
-                            })
-                          }
-                          onCreate={(name) =>
-                            void client.saveFolder({ name }).then((f) => {
-                              updateRow(row.doc.id, { folderId: f.id, newFolder: null, checked: true });
-                            })
-                          }
-                        >
-                          <button
-                            type="button"
-                            className="org-cat-pick"
-                            disabled={done || row.state === 'analyzing'}
-                            aria-label={`Suggested folder for ${row.doc.title}: ${folder ?? row.newFolder ?? 'Unfiled'}`}
-                          >
-                            {folder ? (
-                              <span className="flex trunc"><Icon name="folder" size={12} /><span className="trunc">{folder}</span></span>
-                            ) : row.newFolder ? (
-                              <span className="org-new-badge">
-                                <Icon name="folder" size={12} />
-                                <span className="trunc">{row.newFolder}</span>
-                                <span className="org-new-pill">new</span>
-                              </span>
-                            ) : (
-                              <span className="subtle">Folder…</span>
-                            )}
-                            <span aria-hidden="true" className="subtle">▾</span>
-                          </button>
-                        </OptionMenu>
-                      </div>
-
-                      {!done && row.state !== 'analyzing' && (
-                        <div className="org-tags-row" aria-label={`Tags for ${row.doc.title}`}>
-                          {row.tagIds.map((tid) => {
-                            const name = catalog.tags.get(tid)?.name ?? '…';
-                            return (
-                              <Chip
-                                key={tid}
-                                icon="tag"
-                                removeLabel={`Remove tag ${name}`}
-                                onRemove={() => updateRow(row.doc.id, { tagIds: row.tagIds.filter((x) => x !== tid) })}
-                              >
-                                {name}
-                              </Chip>
-                            );
-                          })}
-                          {row.date && (
-                            <Chip
-                              icon="clock"
-                              removeLabel={`Do not set the date of ${row.doc.title}`}
-                              onRemove={() => updateRow(row.doc.id, { date: null })}
-                            >
-                              {formatDocDate(row.date, 'long')}
-                            </Chip>
-                          )}
-                          {row.newTags.map((name) => (
-                            <Chip
-                              key={`new:${name}`}
-                              icon="tag"
-                              variant="filter"
-                              removeLabel={`Remove suggested tag ${name}`}
-                              onRemove={() => updateRow(row.doc.id, { newTags: row.newTags.filter((x) => x !== name) })}
-                            >
-                              {name} (new)
-                            </Chip>
-                          ))}
-                          <OptionMenu
-                            label={`Add tag for ${row.doc.title}`}
-                            searchable
-                            placeholder="Find or create tag…"
-                            options={allTagOptions.filter((t) => !row.tagIds.includes(t.id))}
-                            value={[]}
-                            onChange={([id]) => updateRow(row.doc.id, { tagIds: [...row.tagIds, id], checked: true })}
-                            onCreate={(name) =>
-                              void client.saveTag({ name }).then((t) => {
-                                if (!row.tagIds.includes(t.id)) updateRow(row.doc.id, { tagIds: [...row.tagIds, t.id], checked: true });
-                              })
-                            }
-                          >
-                            <Chip variant="add">Tag</Chip>
-                          </OptionMenu>
-                        </div>
-                      )}
-
-                      <div className="org-row-meta">
-                        {row.state === 'analyzing' && <span className="org-status">Analyzing…</span>}
-                        {row.state === 'ready' && <span className="org-status org-status-ready">Suggested</span>}
-                        {row.state === 'idle' && <span className="org-status">No changes suggested</span>}
-                        {row.state === 'applied' && <span className="org-status org-status-ready">Organized</span>}
-                        {row.state === 'skipped' && <span className="org-status">Skipped</span>}
-                        {row.state === 'error' && <span className="set-error">{row.error}</span>}
-                      </div>
-                    </div>
-
-                    <div className="org-row-actions">
-                      {!done && (
-                        <>
-                          <Button
-                            variant="accent"
-                            disabled={applyingAll || row.state === 'analyzing'}
-                            onClick={() => void applyRow(row)}
-                          >
-                            Apply
-                          </Button>
-                          <Button
-                            disabled={applyingAll}
-                            onClick={() => void skipRow(row)}
-                          >
-                            Skip
-                          </Button>
-                        </>
-                      )}
-                    </div>
+            <div className="org-table-shell">
+              <div className="org-table">
+                <div className="org-thead org-tgrid">
+                  <div className="org-col-check">
+                    <Checkbox
+                      checked={allVisibleSelected}
+                      disabled={selectableVisible.length === 0 || applyingAll}
+                      aria-label="Select all visible suggestions"
+                      onChange={(e) => toggleSelectAllVisible(e.target.checked)}
+                    />
                   </div>
-                );
-              })}
+                  <span>Document, AI suggestion &amp; tags</span>
+                  <span className="org-col-cat">Category</span>
+                  <span className="org-col-folder">Folder</span>
+                  <span className="org-col-actions-head">Action</span>
+                </div>
+
+                {visibleRows.length === 0 ? (
+                  <div className="org-no-matches">
+                    <span>No files match this filter.</span>
+                    <Button
+                      onClick={() => {
+                        setFilterMode('all');
+                        setSearchQuery('');
+                      }}
+                    >
+                      Show all
+                    </Button>
+                  </div>
+                ) : (
+                  <div
+                    className={`org-list${density === 'compact' ? ' is-compact' : ''}`}
+                    role="list"
+                    aria-label={isScoped ? `${scopeName} suggestions` : 'Inbox suggestions'}
+                  >
+                    {visibleRows.map((row) => {
+                      const done = row.state === 'applied' || row.state === 'skipped';
+                      const analyzing = row.state === 'analyzing';
+                      const editable = !done && !analyzing;
+                      const isEditing = editingId === row.doc.id && editable;
+
+                      const currentCat = row.doc.categoryId ? catalog.categories.get(row.doc.categoryId) : undefined;
+                      const cat = row.categoryId ? catalog.categories.get(row.categoryId) : undefined;
+                      const catChanged = row.categoryId !== row.doc.categoryId || Boolean(row.newCategory);
+
+                      const currentFolder = row.doc.folderId ? folderPath(catalog, row.doc.folderId) : null;
+                      const folder = row.folderId ? folderPath(catalog, row.folderId) : null;
+                      const folderChanged = row.folderId !== row.doc.folderId || Boolean(row.newFolder);
+
+                      const titleChanged = row.title.trim() !== '' && row.title.trim() !== row.doc.title.trim();
+                      const existingTagIds = row.tagIds.filter((tid) => row.doc.tagIds.includes(tid));
+                      const suggestedTagIds = row.tagIds.filter((tid) => !row.doc.tagIds.includes(tid));
+                      const hasTagsOrDate = existingTagIds.length > 0 || suggestedTagIds.length > 0 || row.newTags.length > 0 || Boolean(row.date);
+                      const thumbUrl = hideThumbnails || row.doc.flags.includes('previewUnavailable') ? null : row.doc.thumbnailUrl;
+
+                      const openEdit = () => {
+                        if (!editable) return;
+                        setEditingId((cur) => (cur === row.doc.id ? null : row.doc.id));
+                      };
+
+                      return (
+                        <div
+                          key={row.doc.id}
+                          className={`org-item${isEditing ? ' is-editing' : ''}`}
+                          role="listitem"
+                          data-state={done ? 'done' : row.state}
+                        >
+                          <div className="org-trow org-tgrid">
+                            <div className="org-col-check">
+                              <Checkbox
+                                checked={row.checked}
+                                disabled={!editable}
+                                aria-label={`Select ${row.doc.title}`}
+                                onChange={(e) => updateRow(row.doc.id, { checked: e.target.checked })}
+                              />
+                            </div>
+
+                            <div className="org-doc-cell">
+                              {density === 'full' && (
+                                <button
+                                  type="button"
+                                  className="org-thumb"
+                                  title={`Preview ${row.doc.title}`}
+                                  aria-label={`Preview ${row.doc.title}`}
+                                  onClick={() => openDoc(row.doc.id)}
+                                >
+                                  {thumbUrl ? (
+                                    <img src={thumbUrl} alt="" decoding="async" draggable={false} />
+                                  ) : (
+                                    <span className="mono">{row.doc.format}</span>
+                                  )}
+                                </button>
+                              )}
+
+                              <div className="org-doc-body">
+                                {density === 'compact' ? (
+                                  <div className="org-compact-line">
+                                    {analyzing ? (
+                                      <>
+                                        <span className="org-orig-title trunc">{row.doc.title}</span>
+                                        <span className="org-status">Analyzing…</span>
+                                      </>
+                                    ) : titleChanged ? (
+                                      <>
+                                        <button type="button" className="org-suggest-btn trunc" disabled={!editable} onClick={openEdit}>
+                                          {row.title}
+                                        </button>
+                                        <span className="org-orig-file mono trunc" title={row.doc.originalFilename}>
+                                          ← {row.doc.originalFilename}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button type="button" className="org-orig-btn trunc" disabled={!editable} onClick={openEdit}>
+                                          {row.doc.title}
+                                        </button>
+                                        <span className="org-orig-file mono trunc" title={row.doc.originalFilename}>
+                                          {row.doc.originalFilename}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="org-orig">
+                                      <span
+                                        className={`org-orig-title trunc${titleChanged ? ' is-replaced' : ''}`}
+                                        title={row.doc.title}
+                                      >
+                                        {row.doc.title}
+                                      </span>
+                                      <span className="org-orig-file mono trunc" title={row.doc.originalFilename}>
+                                        {row.doc.originalFilename}
+                                      </span>
+                                    </div>
+
+                                    {analyzing ? (
+                                      <span className="org-status">Analyzing…</span>
+                                    ) : row.state === 'error' ? (
+                                      <span className="set-error">{row.error}</span>
+                                    ) : titleChanged ? (
+                                      <button
+                                        type="button"
+                                        className="org-suggest-btn"
+                                        disabled={!editable}
+                                        onClick={openEdit}
+                                      >
+                                        <span aria-hidden="true">↳</span>
+                                        <span className="trunc">{row.title}</span>
+                                      </button>
+                                    ) : row.state === 'idle' ? (
+                                      <span className="org-status">No changes suggested</span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="org-status-btn"
+                                        disabled={!editable}
+                                        onClick={openEdit}
+                                      >
+                                        Title unchanged
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+
+                                {editable && (hasTagsOrDate || density === 'full') && (
+                                  <div className="org-tags-strip" aria-label={`Tags for ${row.doc.title}`}>
+                                    {existingTagIds.map((tid) => {
+                                      const name = catalog.tags.get(tid)?.name ?? '…';
+                                      return (
+                                        <span key={`ex:${tid}`} className="org-tag org-tag-existing">
+                                          #{name}
+                                        </span>
+                                      );
+                                    })}
+                                    {suggestedTagIds.map((tid) => {
+                                      const name = catalog.tags.get(tid)?.name ?? '…';
+                                      return (
+                                        <span key={`sug:${tid}`} className="org-tag org-tag-suggested">
+                                          <span>+#{name}</span>
+                                          <button
+                                            type="button"
+                                            className="org-tag-x"
+                                            aria-label={`Remove tag ${name}`}
+                                            onClick={() => updateRow(row.doc.id, { tagIds: row.tagIds.filter((x) => x !== tid) })}
+                                          >
+                                            ×
+                                          </button>
+                                        </span>
+                                      );
+                                    })}
+                                    {row.newTags.map((name) => (
+                                      <span key={`new:${name}`} className="org-tag org-tag-new">
+                                        <span>+#{name}</span>
+                                        <span className="org-tag-new-label">new</span>
+                                        <button
+                                          type="button"
+                                          className="org-tag-x"
+                                          aria-label={`Remove suggested tag ${name}`}
+                                          onClick={() => updateRow(row.doc.id, { newTags: row.newTags.filter((x) => x !== name) })}
+                                        >
+                                          ×
+                                        </button>
+                                      </span>
+                                    ))}
+                                    {row.date && (
+                                      <span className="org-tag org-tag-date mono">
+                                        <Icon name="clock" size={11} />
+                                        <span>{formatDocDate(row.date, 'long')}</span>
+                                        <button
+                                          type="button"
+                                          className="org-tag-x"
+                                          aria-label={`Do not set the date of ${row.doc.title}`}
+                                          onClick={() => updateRow(row.doc.id, { date: null })}
+                                        >
+                                          ×
+                                        </button>
+                                      </span>
+                                    )}
+                                    {density === 'full' && (
+                                      <button
+                                        type="button"
+                                        className="org-tag-add"
+                                        onClick={() => setEditingId(row.doc.id)}
+                                      >
+                                        + tag
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+
+                                <div className="org-mobile-meta">
+                                  {cat ? (
+                                    <CategoryPill name={cat.name} color={cat.color} />
+                                  ) : row.newCategory ? (
+                                    <span className="org-new-badge">
+                                      <span>{row.newCategory}</span>
+                                      <span className="org-new-pill">new</span>
+                                    </span>
+                                  ) : null}
+                                  {folderChanged && (folder || row.newFolder) && (
+                                    <span className="org-mobile-folder">
+                                      → {folder ?? row.newFolder}
+                                      {row.newFolder && <span className="org-new-pill">new</span>}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="org-col-cat">
+                              {catChanged && currentCat && (
+                                <span className="org-old-val trunc">{currentCat.name}</span>
+                              )}
+                              <button
+                                type="button"
+                                className="org-cell-btn"
+                                disabled={!editable}
+                                onClick={openEdit}
+                              >
+                                {cat ? (
+                                  <CategoryPill name={cat.name} color={cat.color} />
+                                ) : row.newCategory ? (
+                                  <span className="org-new-badge">
+                                    <span className="trunc">{row.newCategory}</span>
+                                    <span className="org-new-pill">new</span>
+                                  </span>
+                                ) : (
+                                  <span className="subtle">—</span>
+                                )}
+                              </button>
+                            </div>
+
+                            <div className="org-col-folder">
+                              <button
+                                type="button"
+                                className="org-cell-btn"
+                                disabled={!editable}
+                                onClick={openEdit}
+                              >
+                                {folderChanged ? (
+                                  <span className="org-folder-diff">
+                                    <span className="org-folder-arrow" aria-hidden="true">→</span>
+                                    <span className="trunc">{folder ?? row.newFolder ?? 'Unfiled'}</span>
+                                    {row.newFolder && <span className="org-new-pill">new</span>}
+                                  </span>
+                                ) : (
+                                  <span className="subtle trunc">
+                                    {isScoped ? 'Same folder' : (currentFolder ?? 'Unfiled')}
+                                  </span>
+                                )}
+                              </button>
+                            </div>
+
+                            <div className="org-col-actions">
+                              {row.state === 'applied' ? (
+                                <span className="org-badge-ok">Organized</span>
+                              ) : row.state === 'skipped' ? (
+                                <span className="org-status">Skipped</span>
+                              ) : analyzing ? (
+                                <span className="org-status">…</span>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={`org-act-btn${isEditing ? ' is-open' : ''}`}
+                                    disabled={applyingAll}
+                                    onClick={openEdit}
+                                  >
+                                    {isEditing ? 'Close' : 'Edit'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="org-act-apply"
+                                    aria-label="Apply"
+                                    title="Apply this file"
+                                    disabled={applyingAll}
+                                    onClick={() => void applyRow(row)}
+                                  >
+                                    <Icon name="check" size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="org-act-skip"
+                                    aria-label="Skip"
+                                    title="Skip this file"
+                                    disabled={applyingAll}
+                                    onClick={() => void skipRow(row)}
+                                  >
+                                    <Icon name="close" size={12} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditing && (
+                            <div
+                              className="org-editor"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setEditingId(null);
+                                }
+                              }}
+                            >
+                              <div className="org-editor-fields">
+                                <label className="org-editor-field">
+                                  <span>Suggested name</span>
+                                  <input
+                                    className="org-name-input"
+                                    type="text"
+                                    aria-label={`Suggested name for ${row.doc.title}`}
+                                    value={row.title}
+                                    placeholder="Document name"
+                                    onChange={(e) =>
+                                      updateRow(row.doc.id, {
+                                        title: e.target.value,
+                                        checked: true,
+                                        state: row.state === 'idle' ? 'ready' : row.state,
+                                      })
+                                    }
+                                  />
+                                </label>
+
+                                <div className="org-editor-field">
+                                  <span>Category</span>
+                                  <OptionMenu
+                                    label={`Category for ${row.doc.title}`}
+                                    searchable
+                                    placeholder="Choose or create category…"
+                                    options={catOptions}
+                                    value={[row.categoryId ?? NONE]}
+                                    onChange={([id]) =>
+                                      updateRow(row.doc.id, {
+                                        categoryId: id === NONE ? null : id,
+                                        newCategory: null,
+                                        checked: true,
+                                        state: row.state === 'idle' ? 'ready' : row.state,
+                                      })
+                                    }
+                                    onCreate={(name) =>
+                                      void client.saveCategory({ name }).then((c) => {
+                                        updateRow(row.doc.id, { categoryId: c.id, newCategory: null, checked: true, state: 'ready' });
+                                      })
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      className="org-cat-pick"
+                                      aria-label={`Suggested category for ${row.doc.title}: ${cat?.name ?? row.newCategory ?? 'None'}`}
+                                    >
+                                      {cat ? (
+                                        <CategoryPill name={cat.name} color={cat.color} />
+                                      ) : row.newCategory ? (
+                                        <span className="org-new-badge">
+                                          <span className="trunc">{row.newCategory}</span>
+                                          <span className="org-new-pill">new</span>
+                                        </span>
+                                      ) : (
+                                        <span className="subtle">Category…</span>
+                                      )}
+                                      <span aria-hidden="true" className="subtle">▾</span>
+                                    </button>
+                                  </OptionMenu>
+                                </div>
+
+                                <div className="org-editor-field">
+                                  <span>Folder</span>
+                                  <OptionMenu
+                                    label={`Folder for ${row.doc.title}`}
+                                    searchable
+                                    placeholder="Choose or create folder…"
+                                    options={fldOptions}
+                                    value={[row.folderId ?? NONE]}
+                                    onChange={([id]) =>
+                                      updateRow(row.doc.id, {
+                                        folderId: id === NONE ? null : id,
+                                        newFolder: null,
+                                        checked: true,
+                                        state: row.state === 'idle' ? 'ready' : row.state,
+                                      })
+                                    }
+                                    onCreate={(name) =>
+                                      void client.saveFolder({ name }).then((f) => {
+                                        updateRow(row.doc.id, { folderId: f.id, newFolder: null, checked: true, state: 'ready' });
+                                      })
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      className="org-cat-pick"
+                                      aria-label={`Suggested folder for ${row.doc.title}: ${folder ?? row.newFolder ?? 'Unfiled'}`}
+                                    >
+                                      {folder ? (
+                                        <span className="flex trunc"><Icon name="folder" size={12} /><span className="trunc">{folder}</span></span>
+                                      ) : row.newFolder ? (
+                                        <span className="org-new-badge">
+                                          <Icon name="folder" size={12} />
+                                          <span className="trunc">{row.newFolder}</span>
+                                          <span className="org-new-pill">new</span>
+                                        </span>
+                                      ) : (
+                                        <span className="subtle">Folder…</span>
+                                      )}
+                                      <span aria-hidden="true" className="subtle">▾</span>
+                                    </button>
+                                  </OptionMenu>
+                                </div>
+
+                                <div className="org-editor-btns">
+                                  <Button onClick={() => setEditingId(null)}>Done</Button>
+                                </div>
+                              </div>
+
+                              <div className="org-editor-tags">
+                                <span className="org-editor-tags-label">Tags</span>
+                                {row.tagIds.map((tid) => {
+                                  const name = catalog.tags.get(tid)?.name ?? '…';
+                                  const isExisting = row.doc.tagIds.includes(tid);
+                                  return isExisting ? (
+                                    <Chip key={tid} icon="tag">{name}</Chip>
+                                  ) : (
+                                    <Chip
+                                      key={tid}
+                                      icon="tag"
+                                      removeLabel={`Remove tag ${name}`}
+                                      onRemove={() => updateRow(row.doc.id, { tagIds: row.tagIds.filter((x) => x !== tid) })}
+                                    >
+                                      {name}
+                                    </Chip>
+                                  );
+                                })}
+                                {row.newTags.map((name) => (
+                                  <Chip
+                                    key={`new:${name}`}
+                                    icon="tag"
+                                    variant="filter"
+                                    removeLabel={`Remove suggested tag ${name}`}
+                                    onRemove={() => updateRow(row.doc.id, { newTags: row.newTags.filter((x) => x !== name) })}
+                                  >
+                                    {name} (new)
+                                  </Chip>
+                                ))}
+                                <OptionMenu
+                                  label={`Add tag for ${row.doc.title}`}
+                                  searchable
+                                  placeholder="Find or create tag…"
+                                  options={allTagOptions.filter((t) => !row.tagIds.includes(t.id))}
+                                  value={[]}
+                                  onChange={([id]) =>
+                                    updateRow(row.doc.id, {
+                                      tagIds: [...row.tagIds, id],
+                                      checked: true,
+                                      state: row.state === 'idle' ? 'ready' : row.state,
+                                    })
+                                  }
+                                  onCreate={(name) =>
+                                    void client.saveTag({ name }).then((t) => {
+                                      if (!row.tagIds.includes(t.id)) {
+                                        updateRow(row.doc.id, {
+                                          tagIds: [...row.tagIds, t.id],
+                                          checked: true,
+                                          state: row.state === 'idle' ? 'ready' : row.state,
+                                        });
+                                      }
+                                    })
+                                  }
+                                >
+                                  <Chip variant="add">Tag</Chip>
+                                </OptionMenu>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </>
       )}
-    </Dialog>
+    </section>
   );
 }

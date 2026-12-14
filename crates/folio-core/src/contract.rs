@@ -180,6 +180,7 @@ contract! {
         Recent,
         Trash,
         Folder { id: String },
+        Category { id: String },
         Person { id: String },
         SavedView { id: String },
     }
@@ -192,6 +193,11 @@ contract! {
         pub category_ids: Vec<String>,
         pub tag_ids: Vec<String>,
         pub person_ids: Vec<String>,
+        /// Exclude documents matching any of these IDs (folders exclude their subfolders too).
+        pub exclude_folder_ids: Vec<String>,
+        pub exclude_category_ids: Vec<String>,
+        pub exclude_tag_ids: Vec<String>,
+        pub exclude_person_ids: Vec<String>,
         /// Require every listed tag instead of any.
         pub match_all_tags: bool,
         /// Require every listed person instead of any.
@@ -199,6 +205,36 @@ contract! {
         /// Inclusive `YYYY-MM-DD` bounds on the document date.
         pub date_from: Option<String>,
         pub date_to: Option<String>,
+        /// Missing-metadata and status filters.
+        pub unfiled_only: bool,
+        pub uncategorized_only: bool,
+        pub undated_only: bool,
+        pub has_notes: bool,
+        pub starred_only: bool,
+    }
+
+    pub struct FilterFacetsRequest {
+        pub scope: Scope,
+        pub filters: Filters,
+    }
+
+    pub struct FacetCount {
+        pub id: String,
+        pub count: u32,
+    }
+
+    /// Available filter options and exact counts for a scope under the current filters
+    /// (each facet is tallied against all *other* active filters so counts narrow live).
+    pub struct FilterFacets {
+        pub folders: Vec<FacetCount>,
+        pub categories: Vec<FacetCount>,
+        pub people: Vec<FacetCount>,
+        pub tags: Vec<FacetCount>,
+        pub unfiled_count: u32,
+        pub uncategorized_count: u32,
+        pub undated_count: u32,
+        pub has_notes_count: u32,
+        pub starred_count: u32,
     }
 
     pub enum SortOrder {

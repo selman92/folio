@@ -11,6 +11,12 @@ import { Button, CategoryPill, Checkbox, Chip, Dialog, Icon, OptionMenu, type Me
 const NOUN: Record<CatalogKind, string> = { folder: 'folder', category: 'category', tag: 'tag', person: 'person', savedView: 'saved view' };
 type Facet = Exclude<CatalogKind, 'savedView'>;
 const FILTER_KEY = { folder: 'folderIds', category: 'categoryIds', tag: 'tagIds', person: 'personIds' } as const;
+const EXCLUDE_FILTER_KEY = {
+  folder: 'excludeFolderIds',
+  category: 'excludeCategoryIds',
+  tag: 'excludeTagIds',
+  person: 'excludePersonIds',
+} as const;
 const LOOKUP = { folder: 'folders', category: 'categories', tag: 'tags', person: 'people' } as const;
 const FACETS: Facet[] = ['folder', 'category', 'tag', 'person'];
 
@@ -75,9 +81,16 @@ function afterRemoval(kind: CatalogKind, id: string, into: string | null, parent
   }
   if (kind === 'savedView') return;
   const key = FILTER_KEY[kind];
-  if (!s.filters[key].includes(id)) return;
-  const ids = s.filters[key].flatMap((x) => (x !== id ? [x] : into ? [into] : []));
-  s.setFilters({ ...s.filters, [key]: [...new Set(ids)] });
+  const exKey = EXCLUDE_FILTER_KEY[kind];
+  const hasPos = s.filters[key].includes(id);
+  const hasEx = s.filters[exKey].includes(id);
+  if (!hasPos && !hasEx) return;
+  const rewrite = (list: string[]) => [...new Set(list.flatMap((x) => (x !== id ? [x] : into ? [into] : [])))];
+  s.setFilters({
+    ...s.filters,
+    ...(hasPos ? { [key]: rewrite(s.filters[key]) } : {}),
+    ...(hasEx ? { [exKey]: rewrite(s.filters[exKey]) } : {}),
+  });
 }
 
 /** Rename, edit, merge and delete for the entity `state.manage` names. */

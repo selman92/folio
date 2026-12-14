@@ -490,11 +490,11 @@ fn delete_inner(tx: &Connection, log: &mut Log, req: &DeleteEntityRequest) -> Re
 
 /// A merge keeps views working: references to the merged entity point at the replacement.
 fn retarget_saved_views(tx: &Connection, log: &mut Log, kind: &str, from: &str, to: &str) -> Result<(), FolioError> {
-    let list: fn(&mut Filters) -> &mut Vec<String> = match kind {
-        "folder" => |f| &mut f.folder_ids,
-        "category" => |f| &mut f.category_ids,
-        "tag" => |f| &mut f.tag_ids,
-        _ => |f| &mut f.person_ids,
+    let lists: [fn(&mut Filters) -> &mut Vec<String>; 2] = match kind {
+        "folder" => [|f| &mut f.folder_ids, |f| &mut f.exclude_folder_ids],
+        "category" => [|f| &mut f.category_ids, |f| &mut f.exclude_category_ids],
+        "tag" => [|f| &mut f.tag_ids, |f| &mut f.exclude_tag_ids],
+        _ => [|f| &mut f.person_ids, |f| &mut f.exclude_person_ids],
     };
     let views: Vec<(String, String)> = tx
         .prepare("SELECT id, filter_json FROM saved_view WHERE library_id = ?1")?
@@ -502,13 +502,23 @@ fn retarget_saved_views(tx: &Connection, log: &mut Log, kind: &str, from: &str, 
         .collect::<Result<_, _>>()?;
     for (view, json) in views {
         let Ok(mut f) = serde_json::from_str::<Filters>(&json) else { continue };
-        let ids = list(&mut f);
-        if !ids.iter().any(|i| i == from) {
-            continue;
+        let mut changed = false;
+        for get in lists {
+            let ids = get(&mut f);
+            if !ids.iter().any(|i| i == from) {
+                continue;
+            }
+            changed = true;
+            let mut seen = BTreeSet::new();
+            *ids = ids
+                .iter()
+                .map(|i| if i == from { to.to_owned() } else { i.clone() })
+                .filter(|i| seen.insert(i.clone()))
+                .collect();
         }
-        let mut seen = BTreeSet::new();
-        *ids = ids.iter().map(|i| if i == from { to.to_owned() } else { i.clone() }).filter(|i| seen.insert(i.clone())).collect();
-        update_entity(tx, log, "savedView", &view, &fields([("filters", serde_json::to_value(&f)?)]))?;
+        if changed {
+            update_entity(tx, log, "savedView", &view, &fields([("filters", serde_json::to_value(&f)?)]))?;
+        }
     }
     Ok(())
 }

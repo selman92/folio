@@ -49,6 +49,10 @@ pub(crate) fn predicate(c: &Connection, lib_id: &str, scope: &Scope, filters: &F
             require(c, "folder", id).map_err(FolioError::NotFound)?;
             p.and(&format!("d.folder_id IN {SUBFOLDERS}"), [json_ids(std::slice::from_ref(id))]);
         }
+        Scope::Category { id } => {
+            require(c, "category", id).map_err(FolioError::NotFound)?;
+            p.and("d.category_id = ?", [id.clone().into()]);
+        }
         Scope::Person { id } => {
             require(c, "person", id).map_err(FolioError::NotFound)?;
             p.and("d.id IN (SELECT document_id FROM document_person WHERE person_id = ?)", [id.clone().into()]);
@@ -82,9 +86,16 @@ fn require(c: &Connection, table: &str, id: &str) -> Result<(), String> {
 }
 
 fn validate(c: &Connection, f: &Filters) -> Result<(), String> {
-    for (table, ids) in
-        [("folder", &f.folder_ids), ("category", &f.category_ids), ("tag", &f.tag_ids), ("person", &f.person_ids)]
-    {
+    for (table, ids) in [
+        ("folder", &f.folder_ids),
+        ("category", &f.category_ids),
+        ("tag", &f.tag_ids),
+        ("person", &f.person_ids),
+        ("folder", &f.exclude_folder_ids),
+        ("category", &f.exclude_category_ids),
+        ("tag", &f.exclude_tag_ids),
+        ("person", &f.exclude_person_ids),
+    ] {
         if ids.len() > MAX_IDS {
             return Err(format!("more than {MAX_IDS} {table} filters"));
         }
@@ -106,8 +117,17 @@ fn push_filters(p: &mut Pred, f: &Filters) {
     if !f.folder_ids.is_empty() {
         p.and(&format!("d.folder_id IN {SUBFOLDERS}"), [json_ids(&f.folder_ids)]);
     }
+    if !f.exclude_folder_ids.is_empty() {
+        p.and(&format!("(d.folder_id IS NULL OR d.folder_id NOT IN {SUBFOLDERS})"), [json_ids(&f.exclude_folder_ids)]);
+    }
     if !f.category_ids.is_empty() {
         p.and("d.category_id IN (SELECT value FROM json_each(?))", [json_ids(&f.category_ids)]);
+    }
+    if !f.exclude_category_ids.is_empty() {
+        p.and(
+            "(d.category_id IS NULL OR d.category_id NOT IN (SELECT value FROM json_each(?)))",
+            [json_ids(&f.exclude_category_ids)],
+        );
     }
     for (ids, all, table, column) in [
         (&f.tag_ids, f.match_all_tags, "document_tag", "tag_id"),
@@ -126,6 +146,32 @@ fn push_filters(p: &mut Pred, f: &Filters) {
                 [json_ids(ids)],
             );
         }
+    }
+    for (ids, table, column) in [
+        (&f.exclude_tag_ids, "document_tag", "tag_id"),
+        (&f.exclude_person_ids, "document_person", "person_id"),
+    ] {
+        if !ids.is_empty() {
+            p.and(
+                &format!("d.id NOT IN (SELECT document_id FROM {table} WHERE {column} IN (SELECT value FROM json_each(?)))"),
+                [json_ids(ids)],
+            );
+        }
+    }
+    if f.unfiled_only {
+        p.and("d.folder_id IS NULL", []);
+    }
+    if f.uncategorized_only {
+        p.and("d.category_id IS NULL", []);
+    }
+    if f.undated_only {
+        p.and("d.doc_date IS NULL", []);
+    }
+    if f.has_notes {
+        p.and("EXISTS (SELECT 1 FROM document_note n WHERE n.document_id = d.id)", []);
+    }
+    if f.starred_only {
+        p.and("d.starred = 1", []);
     }
     // A dated document covers a range (a month, a year); it matches when that range overlaps
     // the bounds. Undated documents never satisfy a date bound.

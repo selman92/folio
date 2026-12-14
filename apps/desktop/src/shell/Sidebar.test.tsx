@@ -133,8 +133,8 @@ describe('Folder context menu', () => {
     fireEvent.contextMenu(homeBtn, { clientX: 80, clientY: 120 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reorganize with AI' }));
 
-    expect(await screen.findByRole('heading', { name: 'Reorganize “Home” with AI' })).toBeTruthy();
-    expect(await screen.findByRole('list', { name: 'Home suggestions' })).toBeTruthy();
+    expect(useApp.getState().view).toBe('library');
+    expect(useApp.getState().organizing).toEqual({ scope: { kind: 'folder', id: 'f_home' }, label: 'Home' });
   });
 
   it('gives focus back to the folder row when the menu closes with Escape (keyboard and right-click)', async () => {
@@ -178,5 +178,62 @@ describe('Folder context menu', () => {
     fireEvent.click(expand);
     expect((await screen.findByRole('button', { name: 'Collapse Home' })).getAttribute('aria-expanded')).toBe('true');
     expect(useApp.getState().collapsedFolders).not.toContain('f_home');
+  });
+});
+
+describe('Folders and Categories switcher', () => {
+  it('switches between Folders and Categories, opens category scopes, and supports category actions', async () => {
+    const { client } = setup();
+    const exportSpy = vi.spyOn(client, 'exportDocuments');
+
+    const tabs = screen.getByRole('tablist', { name: 'Browse by' });
+    const foldersTab = within(tabs).getByRole('tab', { name: 'Folders' });
+    const categoriesTab = within(tabs).getByRole('tab', { name: 'Categories' });
+    expect(foldersTab.getAttribute('aria-selected')).toBe('true');
+    expect(categoriesTab.getAttribute('aria-selected')).toBe('false');
+
+    // Switch to Categories
+    fireEvent.click(categoriesTab);
+    expect(categoriesTab.getAttribute('aria-selected')).toBe('true');
+    expect(useApp.getState().browseBy).toBe('categories');
+
+    const contractActions = await screen.findByRole('button', { name: 'Category actions for Contract' });
+    const contractRow = contractActions.closest('.shell-nav-row') as HTMLElement;
+    const contractBtn = within(contractRow).getByRole('button', { name: /^Contract/ });
+    fireEvent.click(contractBtn);
+    expect(useApp.getState().view).toBe('library');
+    expect(useApp.getState().scope).toEqual({ kind: 'category', id: 'c_contract' });
+    expect(contractBtn.getAttribute('aria-current')).toBe('page');
+
+    // Category context menu supports inline rename and export
+    fireEvent.contextMenu(contractBtn, { clientX: 80, clientY: 120 });
+    expect(screen.getByRole('menu', { name: 'Contract category actions' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Export category…/ }));
+    await waitFor(() => expect(exportSpy).toHaveBeenCalledTimes(1));
+
+    fireEvent.contextMenu(contractBtn, { clientX: 80, clientY: 120 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    const renameInput = screen.getByRole<HTMLInputElement>('textbox', { name: 'Rename Contract' });
+    fireEvent.change(renameInput, { target: { value: 'Agreement' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+    await waitFor(async () => {
+      expect((await client.getSidebar()).categories.some((c) => c.id === 'c_contract' && c.name === 'Agreement')).toBe(true);
+    });
+
+    // Create a new category inline via the + button
+    fireEvent.click(screen.getByRole('button', { name: 'New category' }));
+    const newCat = screen.getByRole<HTMLInputElement>('textbox', { name: 'Category name' });
+    fireEvent.change(newCat, { target: { value: 'Medical' } });
+    fireEvent.keyDown(newCat, { key: 'Enter' });
+    await waitFor(async () => {
+      const created = (await client.getSidebar()).categories.find((c) => c.name === 'Medical');
+      expect(created).toBeTruthy();
+      expect(useApp.getState().scope).toEqual({ kind: 'category', id: created!.id });
+    });
+
+    // Switching back to Folders moves off the category scope to Library
+    fireEvent.click(foldersTab);
+    expect(useApp.getState().browseBy).toBe('folders');
+    expect(useApp.getState().scope).toEqual({ kind: 'library' });
   });
 });

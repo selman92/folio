@@ -55,18 +55,20 @@ describe('InboxOrganizer', () => {
       expect((await client.getSettings()).ai.titleLanguage).toBe('tr');
     });
 
-    // Wait until at least one row has a Turkish explanatory title from mockClient.
-    const inputs = await waitFor(() => {
-      const found = screen.getAllByRole<HTMLInputElement>('textbox', { name: /Suggested name for/ });
-      expect(found.some((i) => /Fişi|Fatura|Sözleşme|Belgesi/.test(i.value))).toBe(true);
-      return found;
+    // Wait until at least one row shows a Turkish explanatory suggestion from mockClient.
+    const editButtons = await waitFor(() => {
+      const suggestions = screen.getAllByRole('listitem');
+      expect(suggestions.some((el) => /Fişi|Fatura|Sözleşme|Belgesi/.test(el.textContent ?? ''))).toBe(true);
+      return screen.getAllByRole('button', { name: 'Edit' });
     });
 
-    // Edit the first suggested title inline.
-    fireEvent.change(inputs[0], { target: { value: '2026 Yılı Özel Evrak Özeti' } });
+    // Open inline editor for the first row and tweak its suggested title.
+    fireEvent.click(editButtons[0]);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: /Suggested name for/ });
+    fireEvent.change(input, { target: { value: '2026 Yılı Özel Evrak Özeti' } });
 
-    // Apply all selected items — dialog auto-closes once no selectable items remain.
-    const applyAll = screen.getByRole<HTMLButtonElement>('button', { name: /Apply selected/ });
+    // Apply all selected items — organizer auto-closes once no selectable items remain.
+    const applyAll = screen.getByRole<HTMLButtonElement>('button', { name: /Apply all/ });
     expect(applyAll.disabled).toBe(false);
     fireEvent.click(applyAll);
 
@@ -91,7 +93,7 @@ describe('InboxOrganizer', () => {
     expect(list.children.length).toBeGreaterThan(0);
 
     const applyAll = await waitFor(() => {
-      const btn = screen.getByRole<HTMLButtonElement>('button', { name: /Apply selected \(\d+\)/ });
+      const btn = screen.getByRole<HTMLButtonElement>('button', { name: /Apply all \(\d+\)/ });
       expect(btn.disabled).toBe(false);
       return btn;
     });
@@ -116,14 +118,50 @@ describe('InboxOrganizer', () => {
     const review = vi.spyOn(client, 'reviewSuggestion');
     renderOrganizer(client, vi.fn(), { scope: { kind: 'inbox' } });
 
-    // A date-only suggestion is not an invisible "Suggested": the date is on the row.
+    // A date-only suggestion is shown right on the glance row and can be dismissed without opening Edit.
     const remove = await screen.findByRole('button', { name: `Do not set the date of ${inbox.title}` });
     expect(screen.getByText('Dec 9, 2026')).toBeTruthy();
     fireEvent.click(remove);
-    const row = screen.getByRole('textbox', { name: `Suggested name for ${inbox.title}` }).closest('[role=listitem]') as HTMLElement;
+    const row = screen.getByRole('checkbox', { name: `Select ${inbox.title}` }).closest('[role=listitem]') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
     expect(review.mock.calls[0][0].acceptedKeys).not.toContain('date');
+  });
+
+  it('shows suggested new tags inline, lets you dismiss a tag at a glance, and filters by tag', async () => {
+    const client = createMockClient();
+    const current = await client.getSettings();
+    await client.updateSettings({ ...current, ai: { ...current.ai, provider: 'rules' } });
+    const docs = (await client.listDocuments({ scope: { kind: 'folder', id: 'f_home' }, filters: emptyFilters(), sort: 'title', limit: 20 })).items;
+    const first = docs[0];
+    vi.spyOn(client, 'requestSuggestion').mockResolvedValue(undefined);
+    vi.spyOn(client, 'getSuggestion').mockImplementation(async (id) => id !== first.id ? null : {
+      id: 's_tags',
+      documentId: id,
+      documentVersion: first.version,
+      provider: 'rules',
+      evidence: [],
+      fields: [
+        { key: 'title', preselected: true, note: null, createNames: [], change: { op: 'setTitle', title: 'Renamed Home Doc' } },
+        { key: 'tags', preselected: true, note: null, createNames: ['warranty', 'appliance'], change: { op: 'addTags', tagIds: [] } },
+      ],
+    });
+
+    renderOrganizer(client, vi.fn(), { scope: { kind: 'folder', id: 'f_home' }, scopeLabel: 'Home' });
+
+    // Suggested new tags and the top "Creates ..." pill appear immediately at a glance.
+    expect(await screen.findByText('+#warranty')).toBeTruthy();
+    expect(screen.getByText('Creates 2 tags on apply')).toBeTruthy();
+
+    // Filter by #warranty narrows the list cleanly.
+    const filterInput = screen.getByRole('searchbox', { name: 'Filter files or tags' });
+    fireEvent.change(filterInput, { target: { value: '#warranty' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+
+    // Dismissing #warranty inline updates the row and summary pill without opening Edit.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove suggested tag warranty' }));
+    expect(screen.queryByText('+#warranty')).toBeNull();
+    expect(screen.getByText('Creates 1 tag on apply')).toBeTruthy();
   });
 
   it('stops analyzing and shows No changes suggested when the queue finishes with no proposal', async () => {

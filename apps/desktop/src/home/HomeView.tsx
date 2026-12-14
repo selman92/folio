@@ -19,7 +19,6 @@ import {
   type WatchFolderStatus,
 } from '../client';
 import { requestImport } from '../import/actions';
-import { InboxOrganizer } from '../inbox/InboxOrganizer';
 import { toggleStar } from '../library/actions';
 import { enterPassword } from '../reader/actions';
 import { AddMenu } from '../shell/Topbar';
@@ -245,7 +244,7 @@ export function HomeView() {
   const [activityMetric, setActivityMetric] = useState<ActivityMetric>('added');
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
-  const [organizing, setOrganizing] = useState(false);
+  const openOrganizer = useApp((s) => s.openOrganizer);
 
   // Live intake & backup statuses (shared query keys with Settings)
   const backup = useQuery({ queryKey: queryKeys.backupStatus, queryFn: () => client.getBackupStatus() });
@@ -447,7 +446,7 @@ export function HomeView() {
                 type="button"
                 className="home-link-btn"
                 onClick={() => {
-                  if (inboxCount > 0) setOrganizing(true);
+                  if (inboxCount > 0) openOrganizer({ kind: 'inbox' });
                   else setScope({ kind: 'inbox' });
                 }}
               >
@@ -1040,8 +1039,6 @@ export function HomeView() {
           </div>
         </div>
       </div>
-
-      {organizing && <InboxOrganizer onClose={() => setOrganizing(false)} />}
     </div>
   );
 }

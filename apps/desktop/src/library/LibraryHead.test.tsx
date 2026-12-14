@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
-import { ClientProvider, createMockClient, useCatalog, type Scope, type SortOrder } from '../client';
+import { ClientProvider, createMockClient, emptyFilters, useCatalog, type Scope, type SortOrder } from '../client';
 import { LibraryHead } from './LibraryHead';
 
 const initial = useApp.getState();
@@ -72,6 +72,7 @@ describe('LibraryHead Recent sort toggle', () => {
     { kind: 'starred' },
     { kind: 'trash' },
     { kind: 'folder', id: 'f_home' },
+    { kind: 'category', id: 'c_contract' },
     { kind: 'person', id: 'p_ada' },
     { kind: 'savedView', id: 'v_tax' },
   ])('omits the Recent sort toggle on non-Recent scope ($kind)', (scope) => {
@@ -79,5 +80,56 @@ describe('LibraryHead Recent sort toggle', () => {
     renderHead({ sort: useApp.getState().sort });
 
     expect(screen.queryByRole('group', { name: 'Recent sort order' })).toBeNull();
+  });
+});
+
+describe('LibraryHead filters toggle and constraints', () => {
+  it('has no inline Folders / Categories switcher or quick chips', async () => {
+    act(() => useApp.getState().setScope({ kind: 'library' }));
+    renderHead();
+    expect(await screen.findByRole('heading', { name: /Library/ })).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Folder' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Category' })).toBeNull();
+  });
+
+  it('toggles the Filters panel and reflects it in aria-expanded', () => {
+    renderHead();
+    const toggle = screen.getByRole('button', { name: 'Filters' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-controls')).toBe('lib-filters');
+
+    fireEvent.click(toggle);
+    expect(useApp.getState().filtersOpen).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(toggle);
+    expect(useApp.getState().filtersOpen).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('shows the active count and removable constraints with Clear all and Save as view only when filtered', async () => {
+    renderHead();
+    expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save as view' })).toBeNull();
+
+    act(() =>
+      useApp.getState().setFilters({ ...emptyFilters(), folderIds: ['f_home'], tagIds: ['t_rent'], dateFrom: '2026-01-01', dateTo: null }),
+    );
+    const toggle = screen.getByRole('button', { name: 'Filters, 3 active' });
+    expect(toggle.className).toContain('is-active');
+    expect(toggle.textContent).toBe('Filters3');
+    expect(await screen.findByRole('button', { name: 'Remove filter Home' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save as view' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Home' }));
+    expect(useApp.getState().filters.folderIds).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Filters, 2 active' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(useApp.getState().filters).toEqual(emptyFilters());
+    expect(screen.getByRole('button', { name: 'Filters' }).className).not.toContain('is-active');
+    expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull();
   });
 });

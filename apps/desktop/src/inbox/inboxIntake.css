@@ -4,7 +4,6 @@
 @media (min-width: 821px) {
   .app-frame[data-layout="full"] .lib-split .lib-head { padding: 26px var(--lib-pad) 18px; }
   .app-frame[data-layout="full"] .lib-split .lib-title { gap: 10px; font-size: 1.5rem; letter-spacing: -0.03em; }
-  .app-frame[data-layout="full"] .lib-split .lib-cats { margin: 12px 0 0; padding: 0; }
 }
 
 .qi-section {

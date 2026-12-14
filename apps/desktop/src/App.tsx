@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import './App.css';
-import { NARROW_SPLIT, applyTheme, useApp } from './app/state';
+import { NARROW_SPLIT, applyTheme, useApp, useMedia } from './app/state';
 import { isFolioError, useClient } from './client';
 import { HomeView } from './home/HomeView';
 import { ImportHost } from './import/ImportHost';
+import { InboxOrganizer } from './inbox/InboxOrganizer';
 import { Inspector } from './inspector/Inspector';
 import { LibraryView } from './library/LibraryView';
 import { ManageHost } from './manage/ManageHost';
@@ -27,6 +28,8 @@ type Presence = { mounted: boolean; closing: boolean };
 export function App() {
   const view = useApp((s) => s.view);
   const layout = useApp((s) => s.layout);
+  const organizing = useApp((s) => s.organizing);
+  const closeOrganizer = useApp((s) => s.closeOrganizer);
   const selectedId = useApp((s) => s.selectedId);
   const inspector = usePresence(useApp((s) => s.inspectorOpen));
   const readerOpen = useApp((s) => s.readerOpen);
@@ -37,8 +40,8 @@ export function App() {
   useAutoInspector();
   useEffect(() => installFocusRescue(), []);
   // Hide the split reader/inspector when nothing is selected (e.g. empty Inbox or empty folder)
-  // so stale previews from another scope never linger and empty states get the full canvas.
-  const split = view === 'library' && layout === 'split' && !narrowSplit && selectedId !== null;
+  // or while AI Organize mode needs the full canvas width.
+  const split = view === 'library' && !organizing && layout === 'split' && !narrowSplit && selectedId !== null;
   const overlay = readerOpen && !split;
 
   return (
@@ -55,7 +58,17 @@ export function App() {
         <Topbar />
       </header>
       <main className="app-library" inert={overlay || drawer}>
-        {view === 'home' ? <HomeView /> : <LibraryView />}
+        {organizing ? (
+          <InboxOrganizer
+            scope={organizing.scope}
+            scopeLabel={organizing.label}
+            onClose={closeOrganizer}
+          />
+        ) : view === 'home' ? (
+          <HomeView />
+        ) : (
+          <LibraryView />
+        )}
       </main>
       {drawer && <div className="app-scrim" onMouseDown={() => useApp.getState().setNavOpen(false)} />}
       {split && (
@@ -201,19 +214,6 @@ function ToastHost() {
   );
 }
 
-function useMedia(query: string): boolean {
-  const [matches, setMatches] = useState(() => !!window.matchMedia?.(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia?.(query);
-    if (!media) return;
-    const onChange = () => setMatches(media.matches);
-    onChange();
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
-  }, [query]);
-  return matches;
-}
-
 /** Collapses the inspector when the window gets narrow and restores it when it widens again. */
 function useAutoInspector() {
   const narrow = useMedia(NARROW_INSPECTOR);
@@ -267,9 +267,10 @@ function useDrawer(narrow: boolean): boolean {
 }
 
 /**
- * I toggles the inspector (not while typing, not behind a dialog). Escape closes the topmost
- * layer the frame owns: the drawer, then the overlay, then search, then the selection. Dialogs,
- * menus and inline fields handle their own Escape and stop it.
+ * I toggles the inspector and F toggles the Library filter panel (not while typing, not behind a
+ * dialog). Escape closes the topmost layer the frame owns: the drawer, then the overlay, then the
+ * filter panel, then search, then the selection. Dialogs, menus and inline fields handle their own
+ * Escape and stop it.
  */
 function useFrameShortcuts() {
   useEffect(() => {
@@ -279,12 +280,18 @@ function useFrameShortcuts() {
       if (e.key === 'Escape') {
         const narrow = !!window.matchMedia?.(NARROW_SPLIT).matches;
         if (s.navOpen && narrow) s.setNavOpen(false);
-        else if (s.readerOpen && (s.view === 'home' || s.layout !== 'split' || narrow)) s.closeReader();
+        else if (s.readerOpen && (s.view === 'home' || s.organizing !== null || s.layout !== 'split' || narrow)) s.closeReader();
+        else if (s.filtersOpen && s.view === 'library' && !s.organizing) s.setFiltersOpen(false);
+        else if (s.organizing) s.closeOrganizer();
         else if (s.query) s.setQuery('');
         else if (s.selection.length) s.setSelection([]);
         return;
       }
-      if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'i') s.toggleInspector();
+      if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'i') s.toggleInspector();
+        else if (k === 'f' && s.view === 'library' && !s.organizing) s.setFiltersOpen(!s.filtersOpen);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

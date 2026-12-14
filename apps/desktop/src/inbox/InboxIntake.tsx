@@ -18,7 +18,6 @@ import {
 import { enterPassword } from '../reader/actions';
 import type { Catalog } from '../library/items';
 import { Button, CategoryPill, Icon, IconButton, isTyping, modalOpen } from '../ui';
-import { InboxOrganizer } from './InboxOrganizer';
 import './inboxIntake.css';
 
 const FORMATS = ['PDF', 'JPG', 'PNG', 'WEBP', 'TIFF', 'TXT'];
@@ -84,7 +83,7 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
   const readyNotice = useQuickImport((s) => s.readyNotice);
   const draggingPaths = useQuickImport((s) => s.draggingPaths);
   const shiftHeld = useQuickImport((s) => s.shiftHeld);
-  const [organizing, setOrganizing] = useState(false);
+  const openOrganizer = useApp((s) => s.openOrganizer);
 
   const inInbox = scope.kind === 'inbox';
   const folderId = scope.kind === 'folder' ? scope.id : null;
@@ -276,7 +275,7 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
               className="qi-btn"
               onClick={() => {
                 clearReadyNotice();
-                setOrganizing(true);
+                openOrganizer({ kind: 'inbox' });
               }}
             >
               Organize with AI
@@ -338,8 +337,6 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
           </ul>
         </div>
       )}
-
-      {organizing && <InboxOrganizer onClose={() => setOrganizing(false)} />}
     </section>
   );
 }

@@ -7,23 +7,34 @@
   --lib-cover-shadow: 0 1px 2px rgba(24,24,22,.08), 0 6px 16px rgba(24,24,22,.12);
   --lib-glass: rgba(255,255,255,.86);
   --lib-selected: color-mix(in srgb, var(--accent) 9%, var(--bg));
+  --lib-scrim: color-mix(in srgb, var(--ink) 10%, transparent);
   position: relative;
   display: flex;
-  flex-direction: column;
   height: 100%;
   min-height: 0;
 }
+/* The header and view column; the Filters panel docks beside it. */
+.lib-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 [data-theme="slate"] .lib {
   --lib-cover: radial-gradient(circle at 50% 20%, #23272F, #171A1F 85%);
   --lib-cover-shadow: 0 6px 18px rgba(0,0,0,.45);
   --lib-glass: rgba(14,16,18,.66);
   --lib-selected: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  --lib-scrim: rgba(0,0,0,.3);
 }
 
-/* Head: title and count, category chips, tools, constraint chips. */
+/* Head: title and count, tools, constraint chips. */
 .lib-head { flex: none; padding: 14px 16px 10px; }
 .lib-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lib-title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 1rem; font-weight: 600; letter-spacing: -0.025em; }
+.lib-title-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cat-color, var(--ink-3));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cat-color, var(--ink-3)) 18%, transparent);
+}
 .lib-count { padding: 3px 6px; border-radius: 5px; font-size: 0.6875rem; line-height: 1; font-weight: 500; letter-spacing: 0; color: var(--ink-3); background: var(--badge-bg); }
 .lib-gallery .lib-head,
 .lib-list .lib-head { padding: 26px var(--lib-pad) 18px; }
@@ -31,21 +42,14 @@
 .lib-list .lib-head-row { gap: 12px; }
 .lib-gallery .lib-title,
 .lib-list .lib-title { gap: 10px; font-size: 1.5rem; letter-spacing: -0.03em; }
+.lib-gallery .lib-title-dot,
+.lib-list .lib-title-dot { width: 11px; height: 11px; }
 
-.lib-cats { display: flex; gap: 5px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.lib-cats::-webkit-scrollbar { display: none; }
-.lib-split .lib-cats { margin: 10px -16px 0; padding: 0 16px; }
-.lib-gallery .lib-cats,
-.lib-list .lib-cats { margin-left: auto; }
-.lib-cats .chip { height: 24px; flex: none; border-color: transparent; }
-.lib-cats .chip:not(.active):hover { background: var(--bg-hover); color: var(--ink); }
-.lib-cats .chip.active:hover { color: var(--bg); } /* ui.css hover would turn the label ink-on-ink */
-
-.lib-tools { display: flex; align-items: center; gap: 6px; flex: none; }
-.lib-split .lib-tools { margin-left: auto; }
+.lib-tools { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
 .lib-tool.btn { height: 28px; padding: 0 9px; font-size: 0.75rem; color: var(--ink-2); }
 .lib-tool.btn:hover { color: var(--ink); }
 .lib-tool.is-active { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.lib-tool[aria-expanded="true"] { background: var(--bg-hover); }
 .lib-recent-seg {
   display: inline-flex;
   align-items: center;
@@ -217,6 +221,7 @@
 .lib-constraints { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-top: 10px; }
 .lib-link { height: 23px; padding: 0 6px; font-size: 0.75rem; font-weight: 550; color: var(--accent-ink); }
 .lib-link:hover { background: var(--accent-soft); }
+.lib-link:disabled { color: var(--ink-3); background: transparent; opacity: .6; cursor: default; }
 .lib-name-input {
   height: 23px;
   width: 150px;
@@ -517,9 +522,8 @@
 @media (max-width: 1080px) {
   .lib-tgrid { grid-template-columns: minmax(200px, 2fr) 105px 96px 110px 56px; }
   .lib-tcol-folder { display: none; }
-  /* Category chips get their own row instead of squeezing the title. */
+  /* Tools wrap to their own row instead of squeezing the title. */
   .lib-gallery .lib-head-row, .lib-list .lib-head-row { flex-wrap: wrap; }
-  .lib-gallery .lib-cats, .lib-list .lib-cats { order: 1; flex-basis: 100%; margin-left: 0; }
 }
 /* 200% zoom: the table keeps the document and date columns only. */
 @media (max-width: 600px) {
@@ -528,6 +532,129 @@
   .lib-gallery .lib-title, .lib-list .lib-title { font-size: 1.25rem; }
 }
 
-/* Custom date range in the Filters menu footer. */
-.lib-range { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 2px 4px 4px; font-size: 0.6875rem; font-weight: 550; color: var(--ink-3); }
-.lib-range input { height: 28px; padding: 0 6px; border: 1px solid var(--line-field); border-radius: 6px; background: var(--bg-input); color: var(--ink); font: inherit; font-weight: 450; font-size: 0.75rem; color-scheme: light dark; }
+/* Filters side panel (Design studies/Folio-Library-Filtering-Mockups.html, option C): docked beside
+   Gallery and List, a slide-over drawer with a scrim in Split and narrow windows. */
+.lib-fp {
+  width: 272px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-rail);
+  border-left: 1px solid var(--line);
+  animation: lib-fp-in var(--dur-panel) var(--ease);
+}
+.lib-fp[data-mode="drawer"] {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(272px, calc(100% - 40px));
+  box-shadow: var(--shadow-float);
+}
+.lib-fp-scrim { position: absolute; inset: 0; z-index: 19; background: var(--lib-scrim); animation: fade-in var(--dur-panel) var(--ease); }
+@keyframes lib-fp-in { from { opacity: 0; transform: translateX(12px); } }
+.lib-fp-head { flex: none; display: flex; flex-direction: column; gap: 9px; padding: 12px 10px 10px 14px; border-bottom: 1px solid var(--line); }
+.lib-fp-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lib-fp-title { display: flex; align-items: center; gap: 7px; font-size: 0.8125rem; font-weight: 600; letter-spacing: -0.01em; }
+.lib-fp-close.btn-icon { width: 26px; height: 26px; color: var(--ink-3); }
+.lib-fp-close.btn-icon:hover { color: var(--ink); }
+.lib-fp-search-wrap { position: relative; display: flex; align-items: center; }
+.lib-fp-search-icon { position: absolute; left: 9px; display: inline-flex; color: var(--ink-3); pointer-events: none; }
+.lib-fp-search { width: 100%; height: 30px; padding: 0 10px 0 28px; font-size: 0.75rem; color: var(--ink); background: var(--bg-input); border: 1px solid var(--line); border-radius: 7px; }
+.lib-fp-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; display: flex; flex-direction: column; gap: 14px; padding: 12px 10px 16px; }
+.lib-fp-sec { display: flex; flex-direction: column; }
+.lib-fp-sec-head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; padding: 0 2px; }
+.lib-fp-sec-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  justify-content: flex-start;
+  gap: 5px;
+  border-radius: 5px;
+  font-size: 0.6563rem;
+  font-weight: 650;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.lib-fp-sec-toggle:hover { color: var(--ink); background: var(--bg-hover); }
+.lib-fp-chev { display: inline-flex; flex: none; transition: transform var(--dur-fast) var(--ease); }
+.lib-fp-chev.is-open { transform: rotate(90deg); }
+.lib-fp-sec-total { margin-left: auto; font-size: 0.6563rem; font-weight: 500; letter-spacing: 0; color: var(--ink-3); }
+.lib-fp-sec-active {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.lib-fp-sec-clear {
+  flex: none;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 0.6875rem;
+  font-weight: 550;
+  color: var(--accent-ink);
+}
+.lib-fp-sec-clear:hover { background: var(--accent-soft); }
+.lib-fp-opts { display: flex; flex-direction: column; gap: 2px; }
+.lib-fp-opt-row { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: 7px; transition: background var(--dur-fast) var(--ease); }
+.lib-fp-opt-row:hover { background: var(--bg-hover); }
+.lib-fp-opt-row:has(.lib-fp-opt input:checked) { background: var(--accent-soft); }
+.lib-fp-opt-row.is-excluded { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.lib-fp-opt-row.is-excluded .lib-fp-opt { color: var(--ink-3); }
+.lib-fp-opt-row.is-excluded .lib-fp-opt .trunc { text-decoration: line-through; }
+.lib-fp-opt.checkbox { flex: 1; min-width: 0; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 8px; border-radius: 7px; font-size: 0.7813rem; color: var(--ink-2); transition: color var(--dur-fast) var(--ease); }
+.lib-fp-opt-row:hover .lib-fp-opt { color: var(--ink); }
+.lib-fp-opt:has(input:checked) { color: var(--ink); font-weight: 540; }
+.lib-fp-opt .checkbox-box { margin-top: 0; }
+.lib-fp-opt input { width: 14px; height: 14px; }
+.lib-fp-opt .checkbox-label { flex: 1; display: flex; align-items: center; gap: 7px; min-width: 0; }
+.lib-fp-opt .checkbox-label > svg { flex: none; color: var(--ink-3); }
+.lib-fp-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--cat-color, var(--ink-3)); }
+.lib-fp-dot-empty { background: transparent; border: 1.5px dashed var(--ink-3); }
+.lib-fp-count { flex: none; font-size: 0.6875rem; font-weight: 450; color: var(--ink-3); }
+.lib-fp-exclude {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 3px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  border: 1px solid transparent;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.lib-fp-opt-row:hover .lib-fp-exclude,
+.lib-fp-opt-row:focus-within .lib-fp-exclude,
+.lib-fp-exclude[aria-pressed="true"] { opacity: 1; }
+.lib-fp-exclude:hover { color: var(--ink); background: var(--bg-active); }
+.lib-fp-exclude[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.lib-fp-more { align-self: flex-start; margin: 3px 2px 0; }
+.lib-fp-match.checkbox { align-items: center; gap: 7px; margin: 6px 8px 0; font-size: 0.7188rem; color: var(--ink-2); }
+.lib-fp-match .checkbox-box { margin-top: 0; }
+.lib-fp-match input { width: 14px; height: 14px; }
+.lib-fp-pills { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 4px; }
+.lib-fp-pill { height: 24px; padding: 0 9px; border-radius: 6px; font-size: 0.7188rem; font-weight: 520; color: var(--ink-2); background: var(--bg-card); border: 1px solid var(--line); }
+.lib-fp-pill:hover { color: var(--ink); background: var(--bg-hover); }
+.lib-fp-pill[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.lib-fp-range { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 0 4px; }
+.lib-fp-none { padding: 18px 8px; font-size: 0.75rem; text-align: center; color: var(--ink-3); }
+.lib-fp-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.lib-fp-manage { flex-basis: 100%; justify-content: flex-start; }
+
+/* Custom date range in the Filters panel: stacked label+input rows so date pickers never clip at 272px. */
+.lib-range { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 0.6875rem; font-weight: 550; color: var(--ink-3); }
+.lib-range-label { white-space: nowrap; }
+.lib-range input { width: 100%; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--line-field); border-radius: 6px; background: var(--bg-input); color: var(--ink); font: inherit; font-weight: 450; font-size: 0.75rem; color-scheme: light dark; }

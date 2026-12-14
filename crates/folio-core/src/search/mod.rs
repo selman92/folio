@@ -19,7 +19,8 @@ use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::contract::{
-    DocumentPage, Filters, ListDocumentsRequest, Scope, SearchHit, SearchRequest, SearchResponse, SortOrder,
+    DocumentPage, FacetCount, FilterFacets, FilterFacetsRequest, Filters, ListDocumentsRequest, Scope, SearchHit,
+    SearchRequest, SearchResponse, SortOrder,
 };
 use crate::db::{Library, load_documents};
 use crate::error::FolioError;
@@ -97,6 +98,154 @@ pub fn list_documents(lib: &Library, req: ListDocumentsRequest) -> Result<Docume
         }
         let ids: Vec<String> = rows.into_iter().map(|r| r.0).collect();
         Ok(DocumentPage { items: load_documents(c, &ids)?, total, next_cursor })
+    })
+}
+
+/// Computes exact cross-filtered facet counts for `req.scope` using SQLite `GROUP BY`.
+/// Each facet is evaluated with its own constraints cleared (keeping all other active filters),
+/// so multi-selecting within a facet remains OR-friendly while other facets narrow live.
+pub fn filter_facets(lib: &Library, req: FilterFacetsRequest) -> Result<FilterFacets, FolioError> {
+    lib.read(|c| {
+        // Validate the scope and every filter ID up front.
+        filter::predicate(c, lib.id(), &req.scope, &req.filters)?;
+
+        let count_where = |f: &Filters, extra: &str| -> Result<u32, FolioError> {
+            let pred = filter::predicate(c, lib.id(), &req.scope, f)?;
+            Ok(c.query_row(
+                &format!("SELECT count(*) FROM document d WHERE {} AND {extra}", pred.sql),
+                params_from_iter(&pred.params),
+                |r| r.get(0),
+            )?)
+        };
+
+        // 1. Folders (+ ancestor rollup) & Unfiled count.
+        let (folders, unfiled_count) = if matches!(req.scope, Scope::Folder { .. }) {
+            (Vec::new(), 0)
+        } else {
+            let mut f = req.filters.clone();
+            f.folder_ids.clear();
+            f.exclude_folder_ids.clear();
+            f.unfiled_only = false;
+            let pred = filter::predicate(c, lib.id(), &req.scope, &f)?;
+
+            let mut stmt = c.prepare(&format!(
+                "SELECT d.folder_id, count(*) FROM document d WHERE {} AND d.folder_id IS NOT NULL GROUP BY d.folder_id",
+                pred.sql
+            ))?;
+            let direct: Vec<(String, u32)> = stmt
+                .query_map(params_from_iter(&pred.params), |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+
+            let mut parents: HashMap<String, Option<String>> = HashMap::new();
+            let mut fstmt = c.prepare("SELECT id, parent_id FROM folder WHERE library_id = ?1")?;
+            for row in fstmt.query_map([lib.id()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))? {
+                let (id, parent) = row?;
+                parents.insert(id, parent);
+            }
+            let mut totals: HashMap<String, u32> = HashMap::new();
+            for (fid, count) in direct {
+                let mut seen = HashSet::new();
+                let mut cur = Some(fid);
+                while let Some(id) = cur {
+                    if !seen.insert(id.clone()) {
+                        break;
+                    }
+                    *totals.entry(id.clone()).or_insert(0) += count;
+                    cur = parents.get(&id).cloned().flatten();
+                }
+            }
+            let mut list: Vec<FacetCount> = totals.into_iter().map(|(id, count)| FacetCount { id, count }).collect();
+            list.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.id.cmp(&b.id)));
+            let unfiled = count_where(&f, "d.folder_id IS NULL")?;
+            (list, unfiled)
+        };
+
+        // 2. Categories & Uncategorized count.
+        let (categories, uncategorized_count) = if matches!(req.scope, Scope::Category { .. }) {
+            (Vec::new(), 0)
+        } else {
+            let mut f = req.filters.clone();
+            f.category_ids.clear();
+            f.exclude_category_ids.clear();
+            f.uncategorized_only = false;
+            let pred = filter::predicate(c, lib.id(), &req.scope, &f)?;
+            let mut stmt = c.prepare(&format!(
+                "SELECT d.category_id, count(*) FROM document d WHERE {} AND d.category_id IS NOT NULL GROUP BY d.category_id ORDER BY count(*) DESC, d.category_id",
+                pred.sql
+            ))?;
+            let list: Vec<FacetCount> = stmt
+                .query_map(params_from_iter(&pred.params), |r| Ok(FacetCount { id: r.get(0)?, count: r.get(1)? }))?
+                .collect::<Result<_, _>>()?;
+            let uncat = count_where(&f, "d.category_id IS NULL")?;
+            (list, uncat)
+        };
+
+        // 3. People (if match_all_people is active, keep person_ids so only co-occurring people remain).
+        let people = if matches!(req.scope, Scope::Person { .. }) {
+            Vec::new()
+        } else {
+            let mut f = req.filters.clone();
+            if !f.match_all_people {
+                f.person_ids.clear();
+            }
+            f.exclude_person_ids.clear();
+            let pred = filter::predicate(c, lib.id(), &req.scope, &f)?;
+            let mut stmt = c.prepare(&format!(
+                "SELECT dp.person_id, count(DISTINCT d.id) FROM document d JOIN document_person dp ON dp.document_id = d.id WHERE {} GROUP BY dp.person_id ORDER BY count(DISTINCT d.id) DESC, dp.person_id",
+                pred.sql
+            ))?;
+            stmt.query_map(params_from_iter(&pred.params), |r| Ok(FacetCount { id: r.get(0)?, count: r.get(1)? }))?
+                .collect::<Result<_, _>>()?
+        };
+
+        // 4. Tags (if match_all_tags is active, keep tag_ids so only co-occurring tags remain).
+        let tags = {
+            let mut f = req.filters.clone();
+            if !f.match_all_tags {
+                f.tag_ids.clear();
+            }
+            f.exclude_tag_ids.clear();
+            let pred = filter::predicate(c, lib.id(), &req.scope, &f)?;
+            let mut stmt = c.prepare(&format!(
+                "SELECT dt.tag_id, count(DISTINCT d.id) FROM document d JOIN document_tag dt ON dt.document_id = d.id WHERE {} GROUP BY dt.tag_id ORDER BY count(DISTINCT d.id) DESC, dt.tag_id",
+                pred.sql
+            ))?;
+            stmt.query_map(params_from_iter(&pred.params), |r| Ok(FacetCount { id: r.get(0)?, count: r.get(1)? }))?
+                .collect::<Result<_, _>>()?
+        };
+
+        // 5. Status counts: undated, has_notes, starred.
+        let undated_count = {
+            let mut f = req.filters.clone();
+            f.date_from = None;
+            f.date_to = None;
+            f.undated_only = false;
+            count_where(&f, "d.doc_date IS NULL")?
+        };
+        let has_notes_count = {
+            let mut f = req.filters.clone();
+            f.has_notes = false;
+            count_where(&f, "EXISTS (SELECT 1 FROM document_note n WHERE n.document_id = d.id)")?
+        };
+        let starred_count = if matches!(req.scope, Scope::Starred) {
+            0
+        } else {
+            let mut f = req.filters.clone();
+            f.starred_only = false;
+            count_where(&f, "d.starred = 1")?
+        };
+
+        Ok(FilterFacets {
+            folders,
+            categories,
+            people,
+            tags,
+            unfiled_count,
+            uncategorized_count,
+            undated_count,
+            has_notes_count,
+            starred_count,
+        })
     })
 }
 

@@ -574,7 +574,16 @@ fn in_use(tx: &Connection, kind: &str, id: &str) -> Result<bool, FolioError> {
 
 /// First filter ID that no longer exists in the library.
 pub(super) fn missing_ref(tx: &Connection, lib: &str, f: &Filters) -> Result<Option<String>, FolioError> {
-    for (table, ids) in [("folder", &f.folder_ids), ("category", &f.category_ids), ("tag", &f.tag_ids), ("person", &f.person_ids)] {
+    for (table, ids) in [
+        ("folder", &f.folder_ids),
+        ("category", &f.category_ids),
+        ("tag", &f.tag_ids),
+        ("person", &f.person_ids),
+        ("folder", &f.exclude_folder_ids),
+        ("category", &f.exclude_category_ids),
+        ("tag", &f.exclude_tag_ids),
+        ("person", &f.exclude_person_ids),
+    ] {
         for id in ids {
             if !exists(tx, lib, table, id)? {
                 return Ok(Some(id.clone()));

@@ -3,10 +3,10 @@
 
 mod search_common;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use folio_core::contract::{Filters, Scope, SearchRequest, SearchResponse, SortOrder};
+use folio_core::contract::{FilterFacetsRequest, Filters, Scope, SearchRequest, SearchResponse, SortOrder};
 use folio_core::db::Library;
 use folio_core::error::FolioError;
 use folio_core::search::{self, fold};
@@ -370,6 +370,13 @@ fn scopes_and_facets_combine_or_within_and_between() {
     assert_eq!(f.matching(Scope::Recent, none()), [0, 1, 2], "added long ago is not recent");
     assert_eq!(f.matching(Scope::Folder { id: f.home.clone() }, none()), [0, 3], "subfolders included");
     assert_eq!(f.matching(Scope::Folder { id: f.apartment.clone() }, none()), [0]);
+    assert_eq!(f.matching(Scope::Category { id: f.contract.clone() }, none()), [0, 3]);
+    assert_eq!(f.matching(Scope::Category { id: f.invoice.clone() }, none()), [1]);
+    assert_eq!(
+        f.matching(Scope::Category { id: f.contract.clone() }, Filters { folder_ids: s(&[&f.apartment]), ..none() }),
+        [0],
+        "category scope combines with folder filter"
+    );
     assert_eq!(f.matching(Scope::Person { id: f.ada.clone() }, none()), [0, 2]);
 
     let tags = |ids: &[&String], all| Filters { tag_ids: s(ids), match_all_tags: all, ..none() };
@@ -658,4 +665,114 @@ fn rebuild_restores_both_indexes_from_source_text() {
     assert_eq!(hit_ids(&find(t.lib(), "deposit")), ids);
     assert_eq!(hit_ids(&find(t.lib(), "garden")), ids);
     t.lib().write(|c| Ok(c.execute_batch("INSERT INTO page_fts(page_fts) VALUES ('integrity-check');")?)).unwrap();
+}
+
+#[test]
+fn exclusions_and_status_filters_narrow_both_list_and_search() {
+    let f = facets();
+    let none = Filters::default;
+    let s = |v: &[&String]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+
+    // Attach a note to docs[0] so `has_notes` can be verified against both list and search.
+    let lib_id = f.t.lib().id().to_owned();
+    f.t.lib()
+        .write(|c| {
+            c.execute(
+                "INSERT INTO document_note (id, library_id, document_id, body, created_at, updated_at)
+                 VALUES ('n_1', ?1, ?2, 'Check renewal', 0, 0)",
+                params![lib_id, f.docs[0]],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Exclusions: excluding parent folder `home` excludes both `home` (doc 3) and subfolder `apartment` (doc 0).
+    assert_eq!(f.matching(Scope::Library, Filters { exclude_folder_ids: s(&[&f.home]), ..none() }), [1, 2]);
+    assert_eq!(f.matching(Scope::Library, Filters { exclude_folder_ids: s(&[&f.apartment]), ..none() }), [1, 2, 3]);
+    assert_eq!(f.matching(Scope::Library, Filters { exclude_category_ids: s(&[&f.contract]), ..none() }), [1, 2]);
+    assert_eq!(f.matching(Scope::Library, Filters { exclude_tag_ids: s(&[&f.paid]), ..none() }), [0, 3]);
+    assert_eq!(f.matching(Scope::Library, Filters { exclude_person_ids: s(&[&f.ada]), ..none() }), [1, 3]);
+
+    // Status & missing-metadata filters.
+    assert_eq!(f.matching(Scope::Library, Filters { unfiled_only: true, ..none() }), [2]);
+    assert_eq!(f.matching(Scope::Library, Filters { uncategorized_only: true, ..none() }), [2]);
+    assert_eq!(f.matching(Scope::Library, Filters { undated_only: true, ..none() }), [2]);
+    assert_eq!(f.matching(Scope::Library, Filters { has_notes: true, ..none() }), [0]);
+    assert_eq!(f.matching(Scope::Library, Filters { starred_only: true, ..none() }), [2]);
+
+    // Unknown excluded ID returns an invalid error.
+    let bad = Filters { exclude_tag_ids: vec!["t_missing".into()], ..none() };
+    let err = search::list_documents(f.t.lib(), list(Scope::Library, bad, SortOrder::Title, 10)).unwrap_err();
+    assert_eq!(err.class(), "invalid");
+}
+
+#[test]
+fn filter_facets_returns_scoped_cross_filtered_counts() {
+    let f = facets();
+    let none = Filters::default;
+    let lib_id = f.t.lib().id().to_owned();
+    f.t.lib()
+        .write(|c| {
+            c.execute(
+                "INSERT INTO document_note (id, library_id, document_id, body, created_at, updated_at)
+                 VALUES ('n_facets', ?1, ?2, 'Deposit note', 0, 0)",
+                params![lib_id, f.docs[0]],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let to_map = |v: &[folio_core::contract::FacetCount]| -> HashMap<String, u32> {
+        v.iter().map(|x| (x.id.clone(), x.count)).collect()
+    };
+
+    // Unfiltered library: folder counts roll up descendants (home = apartment + home = 2).
+    let all = search::filter_facets(f.t.lib(), FilterFacetsRequest { scope: Scope::Library, filters: none() }).unwrap();
+    let folder_counts = to_map(&all.folders);
+    assert_eq!(folder_counts.get(&f.home), Some(&2));
+    assert_eq!(folder_counts.get(&f.apartment), Some(&1));
+    assert_eq!(folder_counts.get(&f.work), Some(&1));
+    assert_eq!(all.unfiled_count, 1);
+    assert_eq!(all.uncategorized_count, 1);
+    assert_eq!(all.undated_count, 1);
+    assert_eq!(all.has_notes_count, 1);
+    assert_eq!(all.starred_count, 1);
+
+    // Cross-facet narrowing: picking category = invoice narrows tags & people to doc 1, while
+    // keeping sibling category counts available so the user can OR-select another category.
+    let narrowed = search::filter_facets(
+        f.t.lib(),
+        FilterFacetsRequest {
+            scope: Scope::Library,
+            filters: Filters { category_ids: vec![f.invoice.clone()], ..none() },
+        },
+    )
+    .unwrap();
+    assert_eq!(to_map(&narrowed.categories).get(&f.contract), Some(&2));
+    assert_eq!(to_map(&narrowed.categories).get(&f.invoice), Some(&1));
+    assert_eq!(to_map(&narrowed.people), HashMap::from([(f.selman.clone(), 1)]));
+    assert_eq!(to_map(&narrowed.tags), HashMap::from([(f.paid.clone(), 1)]));
+    assert_eq!(narrowed.has_notes_count, 0);
+
+    // Folder scope only counts what appears inside that folder (doc 1 in Work).
+    let in_work = search::filter_facets(
+        f.t.lib(),
+        FilterFacetsRequest { scope: Scope::Folder { id: f.work.clone() }, filters: none() },
+    )
+    .unwrap();
+    assert_eq!(to_map(&in_work.categories), HashMap::from([(f.invoice.clone(), 1)]));
+    assert_eq!(to_map(&in_work.people), HashMap::from([(f.selman.clone(), 1)]));
+    assert_eq!(to_map(&in_work.tags), HashMap::from([(f.paid.clone(), 1)]));
+    assert_eq!(in_work.unfiled_count, 0);
+
+    // `match_all_tags` narrows the tags facet itself to tags that co-occur with the selected tag.
+    let match_all = search::filter_facets(
+        f.t.lib(),
+        FilterFacetsRequest {
+            scope: Scope::Library,
+            filters: Filters { tag_ids: vec![f.rent.clone()], match_all_tags: true, ..none() },
+        },
+    )
+    .unwrap();
+    assert_eq!(to_map(&match_all.tags), HashMap::from([(f.rent.clone(), 1), (f.signed.clone(), 1)]));
 }

@@ -67,8 +67,3 @@ select.mng-input { padding-right: 6px; }
 .mng-row:focus-visible { outline-offset: -2px; }
 .mng-row > svg { color: var(--ink-3); }
 .mng-count { font-size: 0.7188rem; color: var(--ink-3); }
-
-/* The "Manage tags and categories…" entry under the Filters menu's date range. */
-.option-menu-footer:has(.mng-filters-link) { flex-wrap: wrap; }
-.mng-filters-link { flex-basis: 100%; height: 28px; justify-content: flex-start; padding: 0 8px; font-size: 0.75rem; font-weight: 550; color: var(--accent-ink); }
-.mng-filters-link:hover { background: var(--accent-soft); }

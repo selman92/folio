@@ -1,9 +1,12 @@
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { emptyFilters } from '../client/DocumentClient';
 import type { CatalogKind, Filters, Scope, SortOrder } from '../client/generated';
 
 /** Top-level workspace view: editorial Home dashboard or the Library browser. */
 export type AppView = 'home' | 'library';
+/** Which taxonomy is featured in the sidebar switcher. */
+export type BrowseBy = 'folders' | 'categories';
 /** View arrangement; independent of theme. */
 export type Layout = 'split' | 'gallery' | 'list';
 /** `system` follows prefers-color-scheme; the others are manual overrides. */
@@ -18,6 +21,20 @@ const scopeKey = (s: Scope) => ('id' in s ? `${s.kind}:${s.id}` : s.kind);
 /** At this width the split view hides its reader and opens documents as an overlay instead. */
 export const NARROW_SPLIT = '(max-width: 820px)';
 
+/** Whether a media query matches, kept current as the window resizes. */
+export function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => !!window.matchMedia?.(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia?.(query);
+    if (!media) return;
+    const onChange = () => setMatches(media.matches);
+    onChange();
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
+
 /** Settings dialog sections (track K may reorder; add here so every opener can target one). */
 export type SettingsSection = 'general' | 'import' | 'ai' | 'backup' | 'mail' | 'telegram';
 
@@ -27,6 +44,12 @@ export interface ManageTarget {
   id: string;
   /** Optional initial step when opened from a context menu action. */
   step?: 'edit' | 'merge' | 'delete';
+}
+
+/** Active full-canvas AI Organize mode target (Inbox, folder, or category). */
+export interface OrganizeTarget {
+  scope: Scope;
+  label?: string;
 }
 
 export interface Toast {
@@ -60,13 +83,20 @@ export interface AppState {
   /** Open settings section; `null` when the dialog is closed. */
   settings: SettingsSection | null;
   manage: ManageTarget | null;
+  /** Active full-canvas AI Organize mode; `null` when browsing normally. */
+  organizing: OrganizeTarget | null;
   /** Narrow windows hide the sidebar; this shows it as a drawer over the library. */
   navOpen: boolean;
+  /** Whether the sidebar shows folders or categories. */
+  browseBy: BrowseBy;
   /** IDs of parent folders currently collapsed in the sidebar tree. */
   collapsedFolders: string[];
+  /** The library's Filters side panel is open. */
+  filtersOpen: boolean;
 
   setView(view: AppView): void;
   setScope(scope: Scope): void;
+  setBrowseBy(browseBy: BrowseBy): void;
   openLibraryWithFilters(filters: Filters, scope?: Scope): void;
   setQuery(query: string): void;
   setFilters(filters: Filters): void;
@@ -85,13 +115,34 @@ export interface AppState {
   openSettings(section?: SettingsSection): void;
   closeSettings(): void;
   setManage(target: ManageTarget | null): void;
+  openOrganizer(scope?: Scope, label?: string): void;
+  closeOrganizer(): void;
   setNavOpen(open: boolean): void;
+  setFiltersOpen(open: boolean): void;
   toggleFolderCollapsed(id: string): void;
   expandFolders(ids: string[]): void;
 }
 
 const THEME_KEY = 'folio.theme';
 const COLLAPSED_KEY = 'folio.collapsedFolders';
+const BROWSE_BY_KEY = 'folio.browseBy';
+
+function storedBrowseBy(): BrowseBy {
+  try {
+    const v = localStorage.getItem(BROWSE_BY_KEY);
+    return v === 'categories' ? 'categories' : 'folders';
+  } catch {
+    return 'folders';
+  }
+}
+
+function saveBrowseBy(mode: BrowseBy): void {
+  try {
+    localStorage.setItem(BROWSE_BY_KEY, mode);
+  } catch {
+    // storage unavailable
+  }
+}
 
 function storedCollapsed(): string[] {
   try {
@@ -151,26 +202,58 @@ export const useApp = create<AppState>()((set) => ({
   toast: null,
   settings: null,
   manage: null,
+  organizing: null,
   navOpen: false,
+  browseBy: storedBrowseBy(),
   collapsedFolders: storedCollapsed(),
+  filtersOpen: false,
 
-  setView: (view) => set({ view, navOpen: false, readerOpen: false }),
+  setView: (view) => set({ view, organizing: null, navOpen: false, readerOpen: false }),
   setScope: (scope) =>
-    set((s) => ({
-      view: 'library',
-      scope,
-      filters: emptyFilters(),
-      selection: [],
-      selectedId: null,
-      readerOpen: false,
-      page: 1,
-      navOpen: false,
-      sort: s.sortByScope[scopeKey(scope)] ?? defaultSortForScope(scope),
-    })),
+    set((s) => {
+      const nextBrowseBy =
+        scope.kind === 'category' ? 'categories' : scope.kind === 'folder' ? 'folders' : s.browseBy;
+      if (nextBrowseBy !== s.browseBy) saveBrowseBy(nextBrowseBy);
+      return {
+        view: 'library',
+        scope,
+        organizing: null,
+        browseBy: nextBrowseBy,
+        filters: emptyFilters(),
+        selection: [],
+        selectedId: null,
+        readerOpen: false,
+        page: 1,
+        navOpen: false,
+        sort: s.sortByScope[scopeKey(scope)] ?? defaultSortForScope(scope),
+      };
+    }),
+  setBrowseBy: (browseBy) =>
+    set((s) => {
+      saveBrowseBy(browseBy);
+      if (s.browseBy === browseBy) return s;
+      const leavingHiddenScope =
+        (browseBy === 'categories' && s.scope.kind === 'folder') ||
+        (browseBy === 'folders' && s.scope.kind === 'category');
+      if (!leavingHiddenScope) return { browseBy };
+      const nextScope: Scope = { kind: 'library' };
+      return {
+        browseBy,
+        scope: nextScope,
+        organizing: null,
+        filters: emptyFilters(),
+        selection: [],
+        selectedId: null,
+        readerOpen: false,
+        page: 1,
+        sort: s.sortByScope.library ?? defaultSortForScope(nextScope),
+      };
+    }),
   openLibraryWithFilters: (filters, scope = { kind: 'library' }) =>
     set((s) => ({
       view: 'library',
       scope,
+      organizing: null,
       filters,
       sort: s.sortByScope[scopeKey(scope)] ?? defaultSortForScope(scope),
       selection: [],
@@ -186,20 +269,23 @@ export const useApp = create<AppState>()((set) => ({
             query,
             view: 'library',
             scope: { kind: 'library' },
+            organizing: null,
             sort: s.sortByScope['library'] ?? defaultSortForScope({ kind: 'library' }),
             selectedId: null,
             readerOpen: false,
           }
-        : { query },
+        : query.trim().length > 0 && s.organizing
+          ? { query, organizing: null }
+          : { query },
     ),
   setFilters: (filters) => set({ filters }),
   setSort: (sort) => set((s) => ({ sort, sortByScope: { ...s.sortByScope, [scopeKey(s.scope)]: sort } })),
-  setLayout: (layout) => set({ layout, view: 'library', readerOpen: false }),
+  setLayout: (layout) => set({ layout, view: 'library', organizing: null, readerOpen: false }),
   open: (id, page = 1) =>
     set((s) => ({
       selectedId: id,
       page,
-      readerOpen: id !== null && (s.view === 'home' || s.layout !== 'split' || !!window.matchMedia?.(NARROW_SPLIT).matches),
+      readerOpen: id !== null && (s.view === 'home' || s.organizing !== null || s.layout !== 'split' || !!window.matchMedia?.(NARROW_SPLIT).matches),
     })),
   setPage: (page) => set({ page }),
   closeReader: () => set({ readerOpen: false }),
@@ -221,7 +307,24 @@ export const useApp = create<AppState>()((set) => ({
   openSettings: (section = 'general') => set({ settings: section }),
   closeSettings: () => set({ settings: null }),
   setManage: (manage) => set({ manage }),
+  openOrganizer: (scope = { kind: 'inbox' }, label) =>
+    set((s) => {
+      const nextBrowseBy =
+        scope.kind === 'category' ? 'categories' : scope.kind === 'folder' ? 'folders' : s.browseBy;
+      if (nextBrowseBy !== s.browseBy) saveBrowseBy(nextBrowseBy);
+      return {
+        view: 'library',
+        scope,
+        browseBy: nextBrowseBy,
+        organizing: { scope, label },
+        selection: [],
+        readerOpen: false,
+        navOpen: false,
+      };
+    }),
+  closeOrganizer: () => set({ organizing: null }),
   setNavOpen: (navOpen) => set({ navOpen }),
+  setFiltersOpen: (filtersOpen) => set({ filtersOpen }),
   toggleFolderCollapsed: (id) =>
     set((s) => {
       const next = s.collapsedFolders.includes(id)

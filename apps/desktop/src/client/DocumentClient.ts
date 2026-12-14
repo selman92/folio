@@ -17,6 +17,8 @@ import type {
   EnableCliProviderRequest,
   ExportReceipt,
   ExportRequest,
+  FilterFacets,
+  FilterFacetsRequest,
   Filters,
   Folder,
   FolderInput,
@@ -99,6 +101,7 @@ export interface DocumentClient {
   // Queries
   listDocuments(req: ListDocumentsRequest): Promise<DocumentPage>;
   search(req: SearchRequest): Promise<SearchResponse>;
+  getFilterFacets(req: FilterFacetsRequest): Promise<FilterFacets>;
   getDocument(documentId: string): Promise<DocumentRecord>;
   getPage(req: GetPageRequest): Promise<PageView>;
   getSidebar(): Promise<SidebarSummary>;
@@ -250,10 +253,19 @@ export function emptyFilters(): Filters {
     categoryIds: [],
     tagIds: [],
     personIds: [],
+    excludeFolderIds: [],
+    excludeCategoryIds: [],
+    excludeTagIds: [],
+    excludePersonIds: [],
     matchAllTags: false,
     matchAllPeople: false,
     dateFrom: null,
     dateTo: null,
+    unfiledOnly: false,
+    uncategorizedOnly: false,
+    undatedOnly: false,
+    hasNotes: false,
+    starredOnly: false,
   };
 }
 

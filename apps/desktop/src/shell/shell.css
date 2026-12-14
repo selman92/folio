@@ -188,8 +188,81 @@
 }
 .shell-section-add.btn-icon { width: 24px; height: 24px; color: var(--ink-3); opacity: 0; }
 .shell-section:hover .shell-section-add,
+.shell-org-head:hover .shell-org-add,
 .shell-section-add:focus-visible { opacity: 1; }
 .shell-section-add:disabled { opacity: 0 !important; }
+
+/* Inline Folders / Categories segmented switcher in the sidebar rail. */
+.shell-org-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px 5px;
+}
+.shell-org-seg {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 26px;
+  padding: 2px;
+  border-radius: 7.5px;
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
+}
+.shell-org-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: 5.5px;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: var(--pill-bevel);
+  pointer-events: none;
+  transition: transform 220ms var(--ease-spring);
+}
+.shell-org-seg[data-active="categories"] .shell-org-thumb {
+  transform: translateX(100%);
+}
+.shell-org-tab {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: 5.5px;
+  font-size: 0.7188rem;
+  font-weight: 520;
+  color: var(--ink-3);
+  background: transparent;
+}
+.shell-org-tab:hover { color: var(--ink-2); background: transparent; }
+.shell-org-tab[aria-selected="true"] { color: var(--ink); font-weight: 580; }
+.shell-org-add.btn-icon { flex: none; opacity: 0.7; }
+.shell-org-add.btn-icon:hover { opacity: 1; color: var(--ink); background: var(--bg-hover); }
+
+.shell-cat-dot {
+  width: 8.5px;
+  height: 8.5px;
+  margin: 0 3.5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cat-color, var(--ink-3));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cat-color, var(--ink-3)) 16%, transparent);
+  transition: transform 160ms var(--ease-spring), box-shadow 160ms ease;
+}
+.shell-nav-item:hover .shell-cat-dot,
+.shell-nav-item[aria-current="page"] .shell-cat-dot {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--cat-color, var(--ink-3)) 24%, transparent);
+}
+.shell-empty-hint {
+  padding: 6px 13px;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
 .shell-name-input {
   width: 100%;
   height: 30px;

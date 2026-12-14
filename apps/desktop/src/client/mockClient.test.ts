@@ -121,6 +121,9 @@ describe('mock client', () => {
     await c.updateDocument({ documentId: 'd_lease', expectedVersion: lease.version, changes: [{ op: 'setFolder', folderId: sub.id }], mutationId: 'f1' });
     expect(await count(sub.id)).toBe(1);
     expect(await count('f_home')).toBe(home + moved);
+    // A parent folder filter includes its subfolders, like the core's SUBFOLDERS CTE.
+    const filtered = await c.listDocuments({ scope: { kind: 'library' }, filters: { ...emptyFilters(), folderIds: ['f_home'] }, sort: 'newest', limit: 50 });
+    expect(filtered.items.map((d) => d.id)).toContain('d_lease');
 
     const settings = await c.getSettings();
     await expect(c.updateSettings({ ...settings, ai: { ...settings.ai, provider: 'cli' } })).rejects.toMatchObject({ class: 'invalid' });

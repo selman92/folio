@@ -103,9 +103,11 @@ describe('HomeView', () => {
     const desk = await screen.findByRole('list', { name: 'Document desk items' });
     expect(within(desk).getByRole('button', { name: 'Unlock' })).toBeTruthy();
 
-    // Organize with AI opens InboxOrganizer when inboxCount > 0
+    // Organize with AI opens full-canvas InboxOrganizer mode when inboxCount > 0
     fireEvent.click(within(overview).getByRole('button', { name: 'Organize with AI →' }));
-    expect(await screen.findByRole('dialog', { name: 'AI Inbox Organizer' })).toBeTruthy();
+    expect(useApp.getState().view).toBe('library');
+    expect(useApp.getState().scope).toEqual({ kind: 'inbox' });
+    expect(useApp.getState().organizing).toEqual({ scope: { kind: 'inbox' }, label: undefined });
   });
 
   it('navigates to Inbox when inboxCount === 0 on Organize with AI click', async () => {

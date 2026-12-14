@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { useApp } from '../app/state';
-import { useCatalog, useClient, useSidebar, type DocumentRecord, type SearchHit, type SortOrder } from '../client';
+import { useApp, useMedia } from '../app/state';
+import { emptyFilters, useCatalog, useClient, useSidebar, type DocumentRecord, type SearchHit, type SortOrder } from '../client';
 import { InboxIntake } from '../inbox/InboxIntake';
 import { requestImport } from '../import/actions';
 import { useQuickImport } from '../import/quickImport';
@@ -8,6 +8,7 @@ import { AddMenu } from '../shell/Topbar';
 import { Button, Logo } from '../ui';
 import { toggleStar, trashOrRestore } from './actions';
 import { BatchBar } from './BatchBar';
+import { FilterPanel } from './FilterPanel';
 import { useDocumentPages, useSearchPages } from './data';
 import { hasFilters } from './filters';
 import { GalleryCard, HitCard, SplitRow, TableHead, TableRow, type ItemProps } from './items';
@@ -21,6 +22,8 @@ const SPLIT_ROW = 94;
 const SPLIT_HIT = 138;
 const TABLE_ROW = 62;
 const HIT_CARD = 102;
+/** Below this width the Filters panel slides over Gallery and List instead of docking beside them. */
+const NARROW_FILTERS = '(max-width: 900px)';
 /** Gallery card: cover at the mockup's 1.22 aspect plus two lines of info. */
 const cardHeight = (w: number) => w / 1.22 + 62;
 
@@ -39,6 +42,8 @@ export function LibraryView() {
   const selection = useApp((s) => s.selection);
   const setSelection = useApp((s) => s.setSelection);
   const open = useApp((s) => s.open);
+  const filtersOpen = useApp((s) => s.filtersOpen);
+  const narrow = useMedia(NARROW_FILTERS);
   const [searchSort, setSearchSort] = useState<SortOrder>('relevance');
   const anchor = useRef<string | null>(null);
 
@@ -185,18 +190,21 @@ export function LibraryView() {
   const searchMeta = searching && first && 'pendingPages' in first ? first : undefined;
   return (
     <div className={`lib lib-${layout}`} data-selecting={selection.length > 0 || undefined}>
-      <LibraryHead
-        catalog={catalog}
-        count={total}
-        searching={searching}
-        sort={searching ? searchSort : sort}
-        onSort={searching ? setSearchSort : setSort}
-      />
-      {searchMeta && total !== 0 && <SearchNotes outside={searchMeta.matchesOutsideScope} pending={searchMeta.pendingPages} />}
-      {!searching && !hasFilters(filters) && <InboxIntake emptyInbox={showInboxEmptyHero} />}
-      {body}
-      <p className="sr-only" role="status" aria-live="polite">{announce}</p>
-      {selection.length > 0 && <BatchBar docs={docs.filter((d) => selection.includes(d.id))} inTrash={inTrash} />}
+      <div className="lib-col">
+        <LibraryHead
+          catalog={catalog}
+          count={total}
+          searching={searching}
+          sort={searching ? searchSort : sort}
+          onSort={searching ? setSearchSort : setSort}
+        />
+        {searchMeta && total !== 0 && <SearchNotes outside={searchMeta.matchesOutsideScope} pending={searchMeta.pendingPages} />}
+        {!searching && !hasFilters(filters) && <InboxIntake emptyInbox={showInboxEmptyHero} />}
+        {body}
+        <p className="sr-only" role="status" aria-live="polite">{announce}</p>
+        {selection.length > 0 && <BatchBar docs={docs.filter((d) => selection.includes(d.id))} inTrash={inTrash} />}
+      </div>
+      {filtersOpen && <FilterPanel catalog={catalog} drawer={layout === 'split' || narrow} />}
     </div>
   );
 }
@@ -256,7 +264,7 @@ function EmptyScope() {
       <p className="lib-empty-title">{filtered ? 'No matching documents' : 'Nothing here yet'}</p>
       <p className="lib-empty-text">{text}</p>
       {filtered && (
-        <Button onClick={() => setFilters({ ...filters, folderIds: [], categoryIds: [], tagIds: [], personIds: [], dateFrom: null, dateTo: null })}>
+        <Button onClick={() => setFilters(emptyFilters())}>
           Clear filters
         </Button>
       )}

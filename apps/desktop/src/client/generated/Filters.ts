@@ -5,6 +5,10 @@
  */
 export type Filters = { folderIds: Array<string>, categoryIds: Array<string>, tagIds: Array<string>, personIds: Array<string>, 
 /**
+ * Exclude documents matching any of these IDs (folders exclude their subfolders too).
+ */
+excludeFolderIds: Array<string>, excludeCategoryIds: Array<string>, excludeTagIds: Array<string>, excludePersonIds: Array<string>, 
+/**
  * Require every listed tag instead of any.
  */
 matchAllTags: boolean, 
@@ -15,4 +19,8 @@ matchAllPeople: boolean,
 /**
  * Inclusive `YYYY-MM-DD` bounds on the document date.
  */
-dateFrom: string | null, dateTo: string | null, };
+dateFrom: string | null, dateTo: string | null, 
+/**
+ * Missing-metadata and status filters.
+ */
+unfiledOnly: boolean, uncategorizedOnly: boolean, undatedOnly: boolean, hasNotes: boolean, starredOnly: boolean, };

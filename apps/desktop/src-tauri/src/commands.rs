@@ -28,7 +28,7 @@ async fn run<T: Send + 'static>(h: &H<'_>, f: impl FnOnce(&Host) -> R<T> + Send 
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        list_documents, search, get_document, get_page, sidebar, library_status, get_home_summary, get_suggestion,
+        list_documents, search, get_filter_facets, get_document, get_page, sidebar, library_status, get_home_summary, get_suggestion,
         import_preview, update_document, bulk_update, trash_documents, restore_documents,
         purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
         parse_receipt, get_document_receipt, parse_document_receipt, import_receipt, list_pending_receipt_renders, finalize_receipt_render, stage_clipboard_image, start_phone_capture,
@@ -70,6 +70,11 @@ async fn search(h: H<'_>, req: SearchRequest) -> R<SearchResponse> {
         Ok(res)
     })
     .await
+}
+
+#[tauri::command]
+async fn get_filter_facets(h: H<'_>, req: FilterFacetsRequest) -> R<FilterFacets> {
+    run(&h, move |h| search::filter_facets(&h.lib(), req)).await
 }
 
 #[tauri::command]

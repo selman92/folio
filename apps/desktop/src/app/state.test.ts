@@ -17,6 +17,7 @@ describe('defaultSortForScope', () => {
     expect(defaultSortForScope({ kind: 'starred' })).toBe('newest');
     expect(defaultSortForScope({ kind: 'trash' })).toBe('newest');
     expect(defaultSortForScope({ kind: 'folder', id: 'f_home' })).toBe('newest');
+    expect(defaultSortForScope({ kind: 'category', id: 'c_contract' })).toBe('newest');
     expect(defaultSortForScope({ kind: 'person', id: 'p_ada' })).toBe('newest');
     expect(defaultSortForScope({ kind: 'savedView', id: 'v_tax' })).toBe('newest');
   });
@@ -158,5 +159,33 @@ describe('app state', () => {
     useApp.getState().setLayout('gallery');
     useApp.getState().open('d1');
     expect(useApp.getState().readerOpen).toBe(true);
+  });
+
+  it('starts with the Filters panel closed and toggles it', () => {
+    expect(useApp.getState().filtersOpen).toBe(false);
+    useApp.getState().setFiltersOpen(true);
+    expect(useApp.getState().filtersOpen).toBe(true);
+    useApp.getState().setFiltersOpen(false);
+    expect(useApp.getState().filtersOpen).toBe(false);
+  });
+
+  it('switches browseBy between folders and categories, syncing scope cleanly', () => {
+    expect(useApp.getState().browseBy).toBe('folders');
+
+    useApp.getState().setScope({ kind: 'category', id: 'c_contract' });
+    expect(useApp.getState().browseBy).toBe('categories');
+    expect(useApp.getState().scope).toEqual({ kind: 'category', id: 'c_contract' });
+
+    // Switching back to folders while inside a category scope returns cleanly to Library.
+    useApp.getState().setBrowseBy('folders');
+    expect(useApp.getState().browseBy).toBe('folders');
+    expect(useApp.getState().scope).toEqual({ kind: 'library' });
+
+    // Switching to categories while inside a folder scope returns cleanly to Library.
+    useApp.getState().setScope({ kind: 'folder', id: 'f_home' });
+    expect(useApp.getState().browseBy).toBe('folders');
+    useApp.getState().setBrowseBy('categories');
+    expect(useApp.getState().browseBy).toBe('categories');
+    expect(useApp.getState().scope).toEqual({ kind: 'library' });
   });
 });

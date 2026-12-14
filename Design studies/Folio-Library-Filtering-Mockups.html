@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="slate">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio — Scalable Library Filtering Mockups (3 Options)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+
+:root {
+  --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-spring: cubic-bezier(.22, 1, .36, 1);
+}
+
+/* Exact Folio Slate (Dark) tokens */
+[data-theme="slate"] {
+  --bg: #0C0E12;
+  --bg-rail: #12151A;
+  --bg-well: #15181E;
+  --bg-hover: #1A1E26;
+  --bg-active: #1E222C;
+  --bg-card: #151920;
+  --bg-input: #161A21;
+  --pill-bg: #1D212B;
+  --pill-border: rgba(255,255,255,.08);
+  --pill-bevel: inset 0 1px 0 rgba(255,255,255,.055), 0 1px 3px rgba(0,0,0,.28);
+  --ink: #F0F2F5;
+  --ink-2: #98A0AE;
+  --ink-3: #78808F;
+  --line: rgba(255,255,255,.08);
+  --line-subtle: rgba(255,255,255,.045);
+  --accent: #DDA052;
+  --accent-soft: rgba(221,160,82,.15);
+  --accent-ink: #EEBE7D;
+  --badge-bg: #22262C;
+  --shadow-float: 0 12px 32px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.09);
+  color-scheme: dark;
+}
+
+/* Exact Folio Vellum (Light) tokens */
+[data-theme="vellum"] {
+  --bg: #FFFFFF;
+  --bg-rail: #F7F6F3;
+  --bg-well: #F1EFEA;
+  --bg-hover: #EFECE6;
+  --bg-active: #EAE6DE;
+  --bg-card: #FFFFFF;
+  --bg-input: #F3F1EC;
+  --pill-bg: #FFFFFF;
+  --pill-border: rgba(24,24,22,.09);
+  --pill-bevel: 0 1px 3px rgba(24,24,22,.06), inset 0 1px 0 rgba(255,255,255,.9);
+  --ink: #181816;
+  --ink-2: #5E5D58;
+  --ink-3: #76746E;
+  --line: #E7E4DC;
+  --line-subtle: #F0EDE7;
+  --accent: #B84A27;
+  --accent-soft: #FBECE6;
+  --accent-ink: #9A3B1C;
+  --badge-bg: #EBE8E0;
+  --shadow-float: 0 10px 28px rgba(24,24,22,.13), 0 0 0 1px rgba(24,24,22,.08);
+  color-scheme: light;
+}
+
+body {
+  font: 13.5px/1.45 var(--font-sans);
+  letter-spacing: -0.012em;
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 0; background: transparent; padding: 0; cursor: pointer; border-radius: 7px;
+  white-space: nowrap; transition: background 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease);
+}
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+svg { flex: none; display: block; }
+h1, h2, h3, p { margin: 0; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.grow { flex: 1; min-width: 0; }
+
+/* =========================================================
+   STUDIO SWITCHER BAR
+   ========================================================= */
+.studio {
+  flex: none;
+  min-height: 50px;
+  padding: 6px 18px;
+  background: #08090B;
+  color: #D2D6DF;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  font-size: 12px;
+  user-select: none;
+}
+.studio-tabs {
+  display: flex; gap: 3px; padding: 3px; border-radius: 9px;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.07);
+}
+.studio-tab {
+  height: 30px; padding: 0 12px; border-radius: 6.5px; color: #9DA4B2; font-weight: 520; gap: 7px;
+}
+.studio-tab:hover { background: rgba(255,255,255,.07); color: #FFF; }
+.studio-tab.active {
+  background: #232833; color: #FFF;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 1px 3px rgba(0,0,0,.35);
+}
+.studio-tab .num { font-family: var(--font-mono); font-size: 10.5px; color: #7C8496; }
+.studio-tab.active .num { color: #DDA052; }
+.studio-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.studio-seg {
+  display: inline-flex; padding: 2.5px; border-radius: 8px;
+  background: rgba(255,255,255,.055); border: 1px solid rgba(255,255,255,.08); gap: 2px;
+}
+.studio-seg button { height: 25px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; color: #A0A7B5; }
+.studio-seg button.active { background: #2A303C; color: #FFF; font-weight: 560; }
+
+/* =========================================================
+   APP SHELL (Realistic Folio Frame)
+   ========================================================= */
+.app {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 236px minmax(0, 1fr);
+}
+.sidebar {
+  background: var(--bg-rail); border-right: 1px solid var(--line);
+  padding: 12px 10px; display: flex; flex-direction: column; min-height: 0; gap: 2px;
+}
+.brand { display: flex; align-items: center; gap: 8px; padding: 2px 10px 13px; font-weight: 620; font-size: 15px; }
+.nav-item {
+  width: 100%; height: 32px; padding: 0 10px 0 12px; justify-content: flex-start; gap: 9px;
+  border-radius: 8px; font-size: 13px; color: var(--ink-2);
+}
+.nav-item:hover { background: var(--bg-hover); color: var(--ink); }
+.nav-item.active {
+  background: var(--pill-bg); color: var(--ink); font-weight: 560;
+  border: 1px solid var(--pill-border); box-shadow: var(--pill-bevel);
+  position: relative;
+}
+.nav-item.active::before {
+  content: ''; position: absolute; left: 4px; top: 7px; bottom: 7px; width: 2.5px;
+  border-radius: 99px; background: var(--accent);
+}
+.nav-cnt { margin-left: auto; font-size: 11.5px; color: var(--ink-3); }
+.divider { height: 1px; margin: 10px 6px 6px; background: var(--line-subtle); }
+.sb-seg {
+  display: grid; grid-template-columns: 1fr 1fr; padding: 2px; height: 26px;
+  border-radius: 7.5px; background: color-mix(in srgb, var(--ink) 5.5%, transparent); margin: 4px 2px 6px;
+}
+.sb-seg button { height: 100%; font-size: 11.5px; font-weight: 540; color: var(--ink-3); border-radius: 5.5px; }
+.sb-seg button.active { background: var(--pill-bg); color: var(--ink); border: 1px solid var(--pill-border); box-shadow: var(--pill-bevel); }
+.sb-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+
+.main {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg);
+}
+.topbar {
+  height: 52px; flex: none; padding: 0 24px; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px;
+}
+.search-box {
+  flex: 1; max-width: 420px; position: relative;
+}
+.search-box input {
+  width: 100%; height: 33px; padding: 0 12px 0 32px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg-input); font-size: 12.5px;
+}
+.search-box svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--ink-3); }
+
+/* =========================================================
+   LIBRARY WORKSPACE
+   ========================================================= */
+.lib-wrap {
+  flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden;
+}
+.lib-wrap.is-split {
+  display: grid; grid-template-columns: 380px minmax(0, 1fr);
+}
+.lib-col {
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+}
+.lib-wrap.is-split .lib-col { border-right: 1px solid var(--line); }
+
+/* Library Header — NEVER truncates title */
+.lib-head {
+  flex: none;
+  padding: 22px 28px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lib-wrap.is-split .lib-head { padding: 14px 16px 10px; gap: 9px; }
+
+.lib-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.lib-title {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  font-size: 1.5rem; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1;
+}
+.lib-wrap.is-split .lib-title { font-size: 1.05rem; gap: 7px; }
+.lib-count {
+  padding: 3px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 500;
+  color: var(--ink-3); background: var(--badge-bg); letter-spacing: 0;
+}
+.lib-tools { display: flex; align-items: center; gap: 7px; flex: none; }
+
+/* Standard Folio Toolbar Buttons */
+.tool-btn {
+  height: 30px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg-card);
+  color: var(--ink-2); font-size: 12.5px; font-weight: 520; gap: 6px;
+}
+.lib-wrap.is-split .tool-btn { height: 27px; padding: 0 8px; font-size: 12px; }
+.tool-btn:hover { background: var(--bg-hover); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 16%, transparent); }
+.tool-btn.is-active {
+  color: var(--accent-ink); background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+.tool-btn .badge {
+  padding: 1px 5px; border-radius: 4px; font-size: 10.5px; font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-ink);
+}
+.tool-btn .chev { opacity: .55; margin-left: 1px; }
+
+/* OPTION A: Dedicated Facet Toolbar (Row 2) */
+.facet-bar {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  padding-top: 2px;
+}
+.facet-sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
+.link-btn {
+  height: 26px; padding: 0 7px; font-size: 12px; font-weight: 520; color: var(--ink-3);
+}
+.link-btn:hover { color: var(--ink); background: var(--bg-hover); }
+.link-btn.accent { color: var(--accent-ink); }
+
+/* OPTION B: Progressive Structured Filter Tokens (Notion / Raycast style) */
+.token-bar {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+}
+.filter-token {
+  display: inline-flex; align-items: center; height: 28px;
+  border-radius: 8px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: var(--bg-card); font-size: 12px; overflow: hidden;
+}
+.ft-key {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 100%; padding: 0 8px; color: var(--ink-3);
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  border-right: 1px solid var(--line-subtle); font-weight: 520;
+}
+.ft-op {
+  padding: 0 6px; color: var(--ink-3); font-size: 11px;
+  border-right: 1px solid var(--line-subtle); height: 100%; display: inline-flex; align-items: center;
+}
+.ft-val {
+  height: 100%; padding: 0 8px; border-radius: 0; font-weight: 560; color: var(--ink); gap: 5px;
+}
+.ft-val:hover { background: var(--bg-hover); }
+.ft-x {
+  width: 24px; height: 100%; border-radius: 0; color: var(--ink-3);
+  border-left: 1px solid var(--line-subtle);
+}
+.ft-x:hover { color: var(--ink); background: var(--bg-hover); }
+
+/* OPTION C: Collapsible Filter Panel (Side Drawer) */
+.filter-drawer {
+  width: 276px; flex: none; border-left: 1px solid var(--line); background: var(--bg-rail);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.fd-head {
+  padding: 14px 14px 10px; border-bottom: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 9px;
+}
+.fd-title-row { display: flex; align-items: center; justify-content: space-between; }
+.fd-title { font-size: 13px; font-weight: 600; }
+.fd-search {
+  width: 100%; height: 30px; padding: 0 10px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--bg-input); font-size: 12px;
+}
+.fd-body {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px 16px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.fd-sec-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .07em;
+  color: var(--ink-3); margin-bottom: 6px; padding: 0 4px;
+}
+.fd-opts { display: flex; flex-direction: column; gap: 2px; }
+.fd-opt {
+  width: 100%; height: 28px; padding: 0 8px; justify-content: flex-start; gap: 8px;
+  border-radius: 7px; font-size: 12.5px; color: var(--ink-2);
+}
+.fd-opt:hover { background: var(--bg-hover); color: var(--ink); }
+.fd-opt.checked { background: var(--accent-soft); color: var(--ink); font-weight: 540; }
+.fd-check {
+  width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--ink-3);
+  display: inline-grid; place-items: center; flex: none; font-size: 10px;
+}
+.fd-opt.checked .fd-check { background: var(--accent); border-color: var(--accent); color: #121212; font-weight: 700; }
+.fd-foot {
+  padding: 10px 14px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between;
+}
+
+/* Removable active pills (for Option C header summary) */
+.active-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.active-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px 0 8px;
+  border-radius: 6px; background: var(--accent-soft); color: var(--accent-ink);
+  font-size: 11.5px; font-weight: 540; border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.active-pill button { width: 16px; height: 16px; border-radius: 4px; color: var(--accent-ink); }
+.active-pill button:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* =========================================================
+   SEARCHABLE POPOVER (Used by Option A & Option B)
+   ========================================================= */
+.popover {
+  position: fixed; z-index: 90; width: 272px; max-height: 360px;
+  background: var(--bg-card); border-radius: 11px; box-shadow: var(--shadow-float);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.pop-search-wrap { padding: 8px; border-bottom: 1px solid var(--line); }
+.pop-search {
+  width: 100%; height: 30px; padding: 0 10px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--bg-input); font-size: 12.5px;
+}
+.pop-list {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 5px;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.pop-group-lbl {
+  padding: 6px 8px 3px; font-size: 10px; font-weight: 650; text-transform: uppercase;
+  letter-spacing: .07em; color: var(--ink-3);
+}
+.pop-item {
+  width: 100%; min-height: 30px; padding: 4px 8px; justify-content: flex-start; gap: 8px;
+  border-radius: 7px; font-size: 12.5px; color: var(--ink-2); text-align: left;
+}
+.pop-item:hover { background: var(--bg-hover); color: var(--ink); }
+.pop-item.selected { color: var(--ink); font-weight: 550; }
+.pop-foot {
+  padding: 6px 10px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--ink-3);
+}
+
+/* =========================================================
+   DOCUMENT TABLE / GALLERY / SPLIT LIST
+   ========================================================= */
+.content-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 28px 28px; }
+.lib-wrap.is-split .content-scroll { padding: 0 10px 18px; }
+
+.doc-table {
+  width: 100%; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  background: var(--bg-card);
+}
+.dt-head, .dt-row {
+  display: grid; grid-template-columns: minmax(220px, 2.2fr) 126px 140px 80px 112px 36px;
+  align-items: center; gap: 12px; padding: 0 16px;
+}
+.dt-head {
+  height: 36px; font-size: 11.5px; font-weight: 560; color: var(--ink-3);
+  border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg-rail) 60%, var(--bg-card));
+}
+.dt-row {
+  height: 60px; border-bottom: 1px solid var(--line-subtle); font-size: 13px;
+}
+.dt-row:last-child { border-bottom: 0; }
+.dt-row:hover { background: var(--bg-hover); }
+.dt-doc { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.thumb {
+  width: 28px; height: 36px; border-radius: 4px; background: #F5F4F0;
+  border: 1px solid rgba(0,0,0,.15); padding: 4px; flex: none;
+  display: flex; flex-direction: column; gap: 2.5px;
+}
+.thumb i { display: block; height: 2px; border-radius: 1px; background: #8A8F99; }
+.thumb i:first-child { height: 3px; width: 65%; background: #2A2D33; }
+.dt-title { font-weight: 580; color: var(--ink); }
+.dt-orig { font-size: 11px; color: var(--ink-3); }
+
+.cat-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+  border-radius: 99px; font-size: 11.5px; font-weight: 550; width: fit-content;
+  color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.cat-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: none; }
+.avatar {
+  width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center;
+  font-size: 10px; font-weight: 650; color: #FFF;
+}
+
+.gal-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 16px;
+}
+.gal-card {
+  border: 1px solid var(--line); border-radius: 11px; background: var(--bg-card); overflow: hidden;
+}
+.gal-cover {
+  height: 132px; background: var(--bg-well); display: grid; place-items: center;
+}
+.gal-sheet {
+  width: 78px; height: 104px; border-radius: 4px; background: #F4F3EE;
+  box-shadow: 0 4px 16px rgba(0,0,0,.28); padding: 8px; display: flex; flex-direction: column; gap: 4px;
+}
+.gal-sheet i { display: block; height: 2px; background: #9EA3AD; }
+.gal-sheet i:first-child { height: 4px; width: 60%; background: #2D3138; }
+.gal-info { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+
+.split-row {
+  padding: 10px; border-radius: 9px; display: flex; align-items: flex-start; gap: 10px;
+  border: 1px solid transparent; margin-bottom: 2px;
+}
+.split-row:hover { background: var(--bg-hover); }
+.split-row.active { background: var(--bg-active); border-color: var(--line); }
+
+.reader-mock {
+  background: var(--bg-well); display: flex; flex-direction: column; align-items: center;
+  justify-content: flex-start; padding: 28px; overflow-y: auto;
+}
+.reader-page {
+  width: 100%; max-width: 480px; min-height: 540px; border-radius: 6px; background: #F7F6F2;
+  color: #1A1A18; padding: 34px; box-shadow: 0 12px 30px rgba(0,0,0,.32);
+  display: flex; flex-direction: column; gap: 14px;
+}
+
+/* Explanation callout pill at bottom */
+.design-note {
+  flex: none; padding: 8px 20px; border-top: 1px solid var(--line);
+  background: var(--bg-rail); font-size: 12px; color: var(--ink-2);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.design-note strong { color: var(--ink); }
+</style>
+</head>
+<body>
+
+<header class="studio">
+  <div class="studio-tabs" role="tablist" aria-label="Filtering pattern">
+    <button type="button" class="studio-tab active" data-opt="a">
+      <span class="num">A</span> Facet Dropdown Bar <span style="opacity:.6;font-size:11px;">(Linear-style)</span>
+    </button>
+    <button type="button" class="studio-tab" data-opt="b">
+      <span class="num">B</span> Progressive + Filter <span style="opacity:.6;font-size:11px;">(Notion / Raycast)</span>
+    </button>
+    <button type="button" class="studio-tab" data-opt="c">
+      <span class="num">C</span> Collapsible Filter Panel <span style="opacity:.6;font-size:11px;">(Side Drawer)</span>
+    </button>
+  </div>
+
+  <div class="studio-right">
+    <div class="studio-seg" aria-label="Layout">
+      <button type="button" class="active" data-layout="list">List</button>
+      <button type="button" data-layout="gallery">Gallery</button>
+      <button type="button" data-layout="split">Split</button>
+    </div>
+    <div class="studio-seg" aria-label="Theme">
+      <button type="button" class="active" data-theme="slate">Slate</button>
+      <button type="button" data-theme="vellum">Vellum</button>
+    </div>
+  </div>
+</header>
+
+<div class="app">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="search-box">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="qInput" type="search" placeholder="Search 40 documents, OCR text, filenames…">
+      </div>
+      <span class="mono" style="margin-left:auto;font-size:11.5px;color:var(--ink-3);">14 folders · 12 categories seeded</span>
+    </div>
+
+    <div class="lib-wrap" id="libWrap"></div>
+    <div class="design-note" id="designNote"></div>
+  </main>
+</div>
+
+<div id="popoverHost"></div>
+
+<script>
+// Stress-test scale: 14 folders & 12 categories (plus Turkish/English names from your real library)
+const FOLDERS = [
+  { id: 'f_vize',     name: 'Gülsüm vize',      count: 6 },
+  { id: 'f_kimlik',   name: 'Kimlik Belgeleri', count: 4 },
+  { id: 'f_finance',  name: 'Finance',          count: 5 },
+  { id: 'f_tax26',    name: 'Finance / Tax 2026', count: 3 },
+  { id: 'f_medical',  name: 'Medical',          count: 4 },
+  { id: 'f_meeting',  name: 'Meeting Notes',    count: 3 },
+  { id: 'f_policy',   name: 'Policy',           count: 3 },
+  { id: 'f_receipts', name: 'Receipts',         count: 5 },
+  { id: 'f_home',     name: 'Home / Apartment', count: 4 },
+  { id: 'f_reno',     name: 'Home / Renovation',count: 3 },
+  { id: 'f_travel',   name: 'Travel',           count: 3 },
+  { id: 'f_work',     name: 'Work / Nord Studio', count: 4 },
+  { id: 'f_hr',       name: 'Work / HR & Payroll', count: 2 },
+  { id: 'f_vehicle',  name: 'Vehicle & Car',    count: 2 },
+];
+
+const CATEGORIES = [
+  { id: 'c_visa',      name: 'Visa',          color: '#8B7AE8', count: 5 },
+  { id: 'c_identity',  name: 'Identity',      color: '#4B8BF5', count: 4 },
+  { id: 'c_contract',  name: 'Contract',      color: '#D97543', count: 4 },
+  { id: 'c_invoice',   name: 'Invoice',       color: '#4EA3E8', count: 5 },
+  { id: 'c_receipt',   name: 'Receipt',       color: '#DDA052', count: 6 },
+  { id: 'c_statement', name: 'Statement',     color: '#49A878', count: 4 },
+  { id: 'c_policy',    name: 'Policy',        color: '#C76D97', count: 3 },
+  { id: 'c_medical',   name: 'Medical',       color: '#3CA7B0', count: 3 },
+  { id: 'c_tax',       name: 'Tax',           color: '#7E86D6', count: 3 },
+  { id: 'c_notes',     name: 'Meeting Notes', color: '#8F96A3', count: 2 },
+  { id: 'c_travel',    name: 'Travel',        color: '#34A89A', count: 3 },
+  { id: 'c_warranty',  name: 'Warranty',      color: '#C88D48', count: 2 },
+];
+
+const PEOPLE = [
+  { id: 'p_g', name: 'Gülsüm', initials: 'G', color: '#5A6475' },
+  { id: 'p_s', name: 'Selman', initials: 'S', color: '#2D6A4F' },
+  { id: 'p_a', name: 'Ada',    initials: 'A', color: '#B84A27' },
+];
+
+const TAGS = [
+  { id: 't_urgent', name: 'Schengen' },
+  { id: 't_signed', name: 'Signed' },
+  { id: 't_paid',   name: 'Paid' },
+  { id: 't_tax26',  name: 'Tax 2026' },
+  { id: 't_active', name: 'Active' },
+  { id: 't_eimza',  name: 'E-İmza' },
+];
+
+const DATE_PRESETS = [
+  { id: 'month',   label: 'This month' },
+  { id: '3months', label: 'Last 3 months' },
+  { id: '2026',    label: '2026' },
+  { id: '2025',    label: '2025' },
+];
+
+const DOCS = [
+  { id: 'd1', title: 'Yunanistan Vize Randevu Konfirmasyonu', orig: 'Visa-apointment-form-GENC_U34149568-54-02 (2).pdf', cat: 'c_visa', folder: 'f_vize', people: [], tags: ['t_urgent'], date: 'Dec 17, 2026', ym: '2026-12', star: true },
+  { id: 'd2', title: '17066925130', orig: '17066925130.pdf', cat: null, folder: null, people: ['p_g'], tags: [], date: 'Dec 13, 2026', ym: '2026-12', star: false },
+  { id: 'd3', title: 'nvi-pasaport-protokol-belge', orig: 'nvi-pasaport-protokol-belge.pdf', cat: 'c_visa', folder: 'f_vize', people: ['p_g'], tags: ['t_urgent', 't_eimza'], date: 'Dec 13, 2026', ym: '2026-12', star: false },
+  { id: 'd4', title: 'Kadıköy Kira Sözleşmesi', orig: 'lease_scan_final_v2.pdf', cat: 'c_contract', folder: 'f_home', people: ['p_s', 'p_a'], tags: ['t_signed', 't_active'], date: 'Dec 09, 2026', ym: '2026-12', star: true },
+  { id: 'd5', title: 'Nord Studio Design Invoice', orig: 'INV-2026-0031.pdf', cat: 'c_invoice', folder: 'f_work', people: ['p_s'], tags: ['t_paid', 't_tax26'], date: 'Dec 11, 2026', ym: '2026-12', star: false },
+  { id: 'd6', title: 'Migros Market Fişi', orig: 'IMG_4821.jpg', cat: 'c_receipt', folder: 'f_receipts', people: ['p_a'], tags: ['t_paid'], date: 'Dec 12, 2026', ym: '2026-12', star: false },
+  { id: 'd7', title: 'Signal Bank December Statement', orig: 'SignalBank_2026_12.pdf', cat: 'c_statement', folder: 'f_finance', people: ['p_s', 'p_a'], tags: ['t_tax26'], date: 'Dec 05, 2026', ym: '2026-12', star: false },
+  { id: 'd8', title: 'SGK Sağlık Kurulu Raporu', orig: 'sgk_rapor_202611.pdf', cat: 'c_medical', folder: 'f_medical', people: ['p_g'], tags: ['t_eimza'], date: 'Nov 19, 2026', ym: '2026-11', star: false },
+  { id: 'd9', title: 'Family Health Insurance Policy', orig: 'Policy_2026_Family.pdf', cat: 'c_policy', folder: 'f_policy', people: ['p_s', 'p_a'], tags: ['t_active'], date: 'Nov 28, 2026', ym: '2026-11', star: true },
+  { id: 'd10', title: 'Kimlik Fotokopisi (Ön / Arka)', orig: 'kimlik_2026.pdf', cat: 'c_identity', folder: 'f_kimlik', people: ['p_g'], tags: [], date: 'Oct 14, 2026', ym: '2026-10', star: false },
+  { id: 'd11', title: 'Q4 Provisional Tax Filing', orig: 'Q4_Tax_Voucher_2026.pdf', cat: 'c_tax', folder: 'f_tax26', people: ['p_s'], tags: ['t_tax26'], date: 'Nov 14, 2026', ym: '2026-11', star: false },
+  { id: 'd12', title: 'Athens Flight Boarding Pass', orig: 'A3991_ATH.pdf', cat: 'c_travel', folder: 'f_travel', people: ['p_g', 'p_s'], tags: ['t_urgent'], date: 'Dec 15, 2026', ym: '2026-12', star: false },
+];
+
+const state = {
+  opt: 'a',          // 'a' | 'b' | 'c'
+  layout: 'list',    // 'list' | 'gallery' | 'split'
+  theme: 'slate',
+  sbMode: 'folders', // 'folders' | 'categories'
+  query: '',
+  folderIds: [],
+  categoryIds: [],
+  personIds: [],
+  tagIds: [],
+  datePreset: null,
+  unfiledOnly: false,
+  drawerOpen: true,
+  drawerSearch: '',
+  drawerShowAllFolders: false,
+  drawerShowAllCats: false,
+  selectedId: 'd1',
+  popover: null,     // { kind: 'folder'|'category'|'person'|'tag'|'date'|'addFilter', rect }
+  popQuery: '',
+};
+
+const byId = (arr, id) => arr.find(x => x.id === id);
+
+function filteredDocs() {
+  return DOCS.filter(d => {
+    if (state.folderIds.length && (!d.folder || !state.folderIds.includes(d.folder))) return false;
+    if (state.categoryIds.length && (!d.cat || !state.categoryIds.includes(d.cat))) return false;
+    if (state.personIds.length && !d.people.some(p => state.personIds.includes(p))) return false;
+    if (state.tagIds.length && !d.tags.some(t => state.tagIds.includes(t))) return false;
+    if (state.unfiledOnly && d.folder !== null) return false;
+    if (state.datePreset === 'month' && d.ym !== '2026-12') return false;
+    if (state.query.trim()) {
+      const q = state.query.toLowerCase();
+      if (!d.title.toLowerCase().includes(q) && !d.orig.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function hasAnyFilter() {
+  return !!(state.folderIds.length || state.categoryIds.length || state.personIds.length || state.tagIds.length || state.datePreset || state.unfiledOnly);
+}
+
+function activeFilterCount() {
+  return state.folderIds.length + state.categoryIds.length + state.personIds.length + state.tagIds.length + (state.datePreset ? 1 : 0) + (state.unfiledOnly ? 1 : 0);
+}
+
+function clearAll() {
+  state.folderIds = [];
+  state.categoryIds = [];
+  state.personIds = [];
+  state.tagIds = [];
+  state.datePreset = null;
+  state.unfiledOnly = false;
+  state.popover = null;
+  render();
+}
+
+function ic(name, sz = 13) {
+  const a = `width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"`;
+  if (name === 'folder') return `<svg ${a}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`;
+  if (name === 'tag') return `<svg ${a}><path d="M20.6 13.4 12 22l-8.6-8.6A2 2 0 0 1 2.8 12V5a2 2 0 0 1 2-2h7a2 2 0 0 1 1.4.6l7.4 7.4a2 2 0 0 1 0 2.4Z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>`;
+  if (name === 'user') return `<svg ${a}><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>`;
+  if (name === 'cal') return `<svg ${a}><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>`;
+  if (name === 'filter') return `<svg ${a}><path d="M4 6h16M7 12h10M10 18h4"/></svg>`;
+  if (name === 'chev') return `<svg ${a} class="chev"><path d="m6 9 6 6 6-6"/></svg>`;
+  if (name === 'plus') return `<svg ${a}><path d="M12 5v14M5 12h14"/></svg>`;
+  if (name === 'cat') return `<svg ${a}><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" opacity=".35"/></svg>`;
+  return '';
+}
+
+function labelForList(ids, catalog, fallback) {
+  if (!ids.length) return fallback;
+  const first = byId(catalog, ids[0])?.name ?? fallback;
+  return ids.length === 1 ? first : `${first} +${ids.length - 1}`;
+}
+
+function renderSidebar() {
+  const list = state.sbMode === 'folders'
+    ? FOLDERS.map(f => `<button type="button" class="nav-item">${ic('folder', 14)}<span class="trunc grow">${f.name}</span><span class="nav-cnt mono">${f.count}</span></button>`).join('')
+    : CATEGORIES.map(c => `<button type="button" class="nav-item"><span class="cat-dot" style="--c:${c.color};width:8px;height:8px;margin:0 3px;"></span><span class="trunc grow">${c.name}</span><span class="nav-cnt mono">${c.count}</span></button>`).join('');
+
+  document.getElementById('sidebar').innerHTML = `
+    <div class="brand">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 13h5"/></svg>
+      <span>Folio</span>
+    </div>
+    <button type="button" class="nav-item"><span>Home</span></button>
+    <button type="button" class="nav-item active"><span>Library</span><span class="nav-cnt mono">40</span></button>
+    <button type="button" class="nav-item"><span>Inbox</span><span class="nav-cnt mono" style="padding:2px 6px;border-radius:99px;background:var(--accent-soft);color:var(--accent-ink);">3</span></button>
+    <button type="button" class="nav-item"><span>Starred</span></button>
+    <button type="button" class="nav-item"><span>Recent</span></button>
+    <div class="divider"></div>
+    <div class="sb-seg">
+      <button type="button" class="${state.sbMode === 'folders' ? 'active' : ''}" id="sbFolders">Folders</button>
+      <button type="button" class="${state.sbMode === 'categories' ? 'active' : ''}" id="sbCats">Categories</button>
+    </div>
+    <div class="sb-list">${list}</div>
+  `;
+  document.getElementById('sbFolders').onclick = () => { state.sbMode = 'folders'; renderSidebar(); };
+  document.getElementById('sbCats').onclick = () => { state.sbMode = 'categories'; renderSidebar(); };
+}
+
+function renderHead(docs) {
+  const count = docs.length;
+  const nActive = activeFilterCount();
+
+  if (state.opt === 'a') {
+    const fActive = state.folderIds.length > 0;
+    const cActive = state.categoryIds.length > 0;
+    const pActive = state.personIds.length > 0;
+    const tActive = state.tagIds.length > 0;
+    const dActive = !!state.datePreset;
+    const firstCat = cActive ? byId(CATEGORIES, state.categoryIds[0]) : null;
+
+    return `
+      <div class="lib-head">
+        <div class="lib-head-row">
+          <h1 class="lib-title"><span>Library</span><span class="lib-count mono">${count}</span></h1>
+          <div class="lib-tools">
+            <button type="button" class="tool-btn">Newest ${ic('chev', 12)}</button>
+          </div>
+        </div>
+        <div class="facet-bar">
+          <button type="button" class="tool-btn${fActive ? ' is-active' : ''}" data-pop="folder">
+            ${ic('folder', 13)}<span>${labelForList(state.folderIds, FOLDERS, 'Folder')}</span>${ic('chev', 12)}
+          </button>
+          <button type="button" class="tool-btn${cActive ? ' is-active' : ''}" data-pop="category">
+            ${firstCat ? `<span class="cat-dot" style="--c:${firstCat.color}"></span>` : ic('cat', 13)}
+            <span>${labelForList(state.categoryIds, CATEGORIES, 'Category')}</span>${ic('chev', 12)}
+          </button>
+          <button type="button" class="tool-btn${pActive ? ' is-active' : ''}" data-pop="person">
+            ${ic('user', 13)}<span>${labelForList(state.personIds, PEOPLE, 'People')}</span>${ic('chev', 12)}
+          </button>
+          ${state.layout !== 'split' ? `
+            <button type="button" class="tool-btn${tActive ? ' is-active' : ''}" data-pop="tag">
+              ${ic('tag', 13)}<span>${labelForList(state.tagIds, TAGS, 'Tags')}</span>${ic('chev', 12)}
+            </button>
+            <button type="button" class="tool-btn${dActive ? ' is-active' : ''}" data-pop="date">
+              ${ic('cal', 13)}<span>${dActive ? byId(DATE_PRESETS, state.datePreset).label : 'Date'}</span>${ic('chev', 12)}
+            </button>
+          ` : ''}
+          ${hasAnyFilter() ? `
+            <span class="facet-sep"></span>
+            <button type="button" class="link-btn" id="clearFilters">Clear</button>
+            <button type="button" class="link-btn accent">Save view</button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.opt === 'b') {
+    const tokens = [];
+    if (state.folderIds.length) {
+      tokens.push(`
+        <span class="filter-token">
+          <span class="ft-key">${ic('folder', 12)}Folder</span>
+          <span class="ft-op">is</span>
+          <button type="button" class="ft-val" data-pop="folder">${labelForList(state.folderIds, FOLDERS, '')} ${ic('chev', 11)}</button>
+          <button type="button" class="ft-x" data-clear="folder" aria-label="Remove folder filter">×</button>
+        </span>`);
+    }
+    if (state.categoryIds.length) {
+      const c = byId(CATEGORIES, state.categoryIds[0]);
+      tokens.push(`
+        <span class="filter-token">
+          <span class="ft-key">${ic('cat', 12)}Category</span>
+          <span class="ft-op">is</span>
+          <button type="button" class="ft-val" data-pop="category"><span class="cat-dot" style="--c:${c.color}"></span>${labelForList(state.categoryIds, CATEGORIES, '')} ${ic('chev', 11)}</button>
+          <button type="button" class="ft-x" data-clear="category" aria-label="Remove category filter">×</button>
+        </span>`);
+    }
+    if (state.personIds.length) {
+      tokens.push(`
+        <span class="filter-token">
+          <span class="ft-key">${ic('user', 12)}Person</span>
+          <span class="ft-op">is</span>
+          <button type="button" class="ft-val" data-pop="person">${labelForList(state.personIds, PEOPLE, '')} ${ic('chev', 11)}</button>
+          <button type="button" class="ft-x" data-clear="person">×</button>
+        </span>`);
+    }
+    if (state.tagIds.length) {
+      tokens.push(`
+        <span class="filter-token">
+          <span class="ft-key">${ic('tag', 12)}Tag</span>
+          <span class="ft-op">is</span>
+          <button type="button" class="ft-val" data-pop="tag">${labelForList(state.tagIds, TAGS, '')} ${ic('chev', 11)}</button>
+          <button type="button" class="ft-x" data-clear="tag">×</button>
+        </span>`);
+    }
+    if (state.datePreset) {
+      tokens.push(`
+        <span class="filter-token">
+          <span class="ft-key">${ic('cal', 12)}Date</span>
+          <span class="ft-op">in</span>
+          <button type="button" class="ft-val" data-pop="date">${byId(DATE_PRESETS, state.datePreset).label} ${ic('chev', 11)}</button>
+          <button type="button" class="ft-x" data-clear="date">×</button>
+        </span>`);
+    }
+
+    return `
+      <div class="lib-head">
+        <div class="lib-head-row">
+          <h1 class="lib-title"><span>Library</span><span class="lib-count mono">${count}</span></h1>
+          <div class="lib-tools">
+            <button type="button" class="tool-btn${nActive ? ' is-active' : ''}" data-pop="addFilter">
+              ${ic('plus', 13)}<span>Filter</span>${nActive ? `<span class="badge mono">${nActive}</span>` : ''}
+            </button>
+            <button type="button" class="tool-btn">Newest ${ic('chev', 12)}</button>
+          </div>
+        </div>
+        ${tokens.length ? `
+          <div class="token-bar">
+            ${tokens.join('')}
+            <button type="button" class="link-btn" data-pop="addFilter">+ Add</button>
+            <span class="facet-sep"></span>
+            <button type="button" class="link-btn" id="clearFilters">Clear</button>
+            <button type="button" class="link-btn accent">Save view</button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  // Option C: Header + collapsible drawer toggle + active summary pills only when filtered
+  const pills = [
+    ...state.folderIds.map(id => `<span class="active-pill">${ic('folder', 11)}${byId(FOLDERS, id).name}<button type="button" data-rm-f="${id}">×</button></span>`),
+    ...state.categoryIds.map(id => { const c = byId(CATEGORIES, id); return `<span class="active-pill"><span class="cat-dot" style="--c:${c.color}"></span>${c.name}<button type="button" data-rm-c="${id}">×</button></span>`; }),
+    ...state.personIds.map(id => `<span class="active-pill">${byId(PEOPLE, id).name}<button type="button" data-rm-p="${id}">×</button></span>`),
+    ...state.tagIds.map(id => `<span class="active-pill">#${byId(TAGS, id).name}<button type="button" data-rm-t="${id}">×</button></span>`),
+    ...(state.unfiledOnly ? [`<span class="active-pill">Unfiled only<button type="button" id="rmUnfiled">×</button></span>`] : []),
+  ];
+
+  return `
+    <div class="lib-head">
+      <div class="lib-head-row">
+        <h1 class="lib-title"><span>Library</span><span class="lib-count mono">${count}</span></h1>
+        <div class="lib-tools">
+          <button type="button" class="tool-btn${state.drawerOpen || nActive ? ' is-active' : ''}" id="toggleDrawer">
+            ${ic('filter', 13)}<span>Filters</span>${nActive ? `<span class="badge mono">${nActive}</span>` : ''}
+          </button>
+          <button type="button" class="tool-btn">Newest ${ic('chev', 12)}</button>
+        </div>
+      </div>
+      ${pills.length ? `
+        <div class="active-pills">
+          ${pills.join('')}
+          <button type="button" class="link-btn" id="clearFilters">Clear all</button>
+        </div>` : ''}
+    </div>
+  `;
+}
+
+function renderDocs(docs) {
+  if (!docs.length) {
+    return `<div style="padding:54px 20px;text-align:center;color:var(--ink-3);">No documents match the active filters. <button type="button" class="link-btn accent" id="clearEmpty">Clear filters</button></div>`;
+  }
+  if (state.layout === 'list') {
+    return `
+      <div class="doc-table">
+        <div class="dt-head">
+          <span>Document</span><span>Category</span><span>Folder</span><span>People</span><span>Date</span><span></span>
+        </div>
+        ${docs.map(d => {
+          const cat = d.cat ? byId(CATEGORIES, d.cat) : null;
+          const fld = d.folder ? byId(FOLDERS, d.folder) : null;
+          return `
+            <div class="dt-row">
+              <div class="dt-doc">
+                <span class="thumb"><i></i><i></i><i></i><i></i></span>
+                <div style="min-width:0;">
+                  <div class="dt-title trunc">${d.title}</div>
+                  <div class="dt-orig mono trunc">${d.orig}</div>
+                </div>
+              </div>
+              <div>${cat ? `<span class="cat-pill" style="--c:${cat.color}"><span class="cat-dot" style="--c:${cat.color}"></span>${cat.name}</span>` : '<span style="color:var(--ink-3)">—</span>'}</div>
+              <div class="trunc" style="color:var(--ink-2)">${fld ? fld.name : '<span style="color:var(--ink-3)">Unfiled</span>'}</div>
+              <div>${d.people.length ? d.people.map(id => { const p = byId(PEOPLE, id); return `<span class="avatar" style="background:${p.color}">${p.initials}</span>`; }).join(' ') : '<span style="color:var(--ink-3)">—</span>'}</div>
+              <div class="mono" style="font-size:12px;color:var(--ink-2)">${d.date}</div>
+              <div style="text-align:right;color:${d.star ? 'var(--accent)' : 'var(--ink-3)'};">${d.star ? '★' : '☆'}</div>
+            </div>`;
+        }).join('')}
+      </div>
+    `;
+  }
+  if (state.layout === 'gallery') {
+    return `
+      <div class="gal-grid">
+        ${docs.map(d => {
+          const cat = d.cat ? byId(CATEGORIES, d.cat) : null;
+          const fld = d.folder ? byId(FOLDERS, d.folder) : null;
+          return `
+            <div class="gal-card">
+              <div class="gal-cover"><div class="gal-sheet"><i></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="gal-info">
+                <div class="dt-title trunc" style="font-size:13px;">${d.title}</div>
+                <div class="mono" style="font-size:11px;color:var(--ink-3);">${d.date} · ${fld ? fld.name : 'Unfiled'}</div>
+                ${cat ? `<span class="cat-pill" style="--c:${cat.color};margin-top:2px;"><span class="cat-dot" style="--c:${cat.color}"></span>${cat.name}</span>` : ''}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+    `;
+  }
+  return docs.map(d => {
+    const cat = d.cat ? byId(CATEGORIES, d.cat) : null;
+    const fld = d.folder ? byId(FOLDERS, d.folder) : null;
+    return `
+      <div class="split-row${d.id === state.selectedId ? ' active' : ''}" data-select="${d.id}" style="cursor:pointer;">
+        <span class="thumb"><i></i><i></i><i></i><i></i></span>
+        <div class="grow" style="display:flex;flex-direction:column;gap:3px;">
+          <div class="dt-title trunc" style="font-size:13px;">${d.title}</div>
+          <div class="mono" style="font-size:11px;color:var(--ink-3);">${d.date} · ${fld ? fld.name : 'Unfiled'}</div>
+          ${cat ? `<span class="cat-pill" style="--c:${cat.color};height:20px;font-size:11px;"><span class="cat-dot" style="--c:${cat.color}"></span>${cat.name}</span>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function renderDrawer() {
+  if (state.opt !== 'c' || !state.drawerOpen) return '';
+  const q = state.drawerSearch.trim().toLowerCase();
+  const fList = FOLDERS.filter(f => !q || f.name.toLowerCase().includes(q));
+  const cList = CATEGORIES.filter(c => !q || c.name.toLowerCase().includes(q));
+  const shownF = q || state.drawerShowAllFolders ? fList : fList.slice(0, 5);
+  const shownC = q || state.drawerShowAllCats ? cList : cList.slice(0, 5);
+
+  return `
+    <aside class="filter-drawer">
+      <div class="fd-head">
+        <div class="fd-title-row">
+          <span class="fd-title">Filters</span>
+          <button type="button" class="link-btn" id="closeDrawer">Hide</button>
+        </div>
+        <input id="fdSearch" class="fd-search" type="search" value="${state.drawerSearch}" placeholder="Search folders, categories…">
+      </div>
+      <div class="fd-body">
+        <div>
+          <div class="fd-sec-head"><span>Folders (${FOLDERS.length})</span></div>
+          <div class="fd-opts">
+            ${shownF.map(f => {
+              const on = state.folderIds.includes(f.id);
+              return `<button type="button" class="fd-opt${on ? ' checked' : ''}" data-d-f="${f.id}">
+                <span class="fd-check">${on ? '✓' : ''}</span>${ic('folder', 13)}<span class="trunc grow" style="text-align:left">${f.name}</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${f.count}</span>
+              </button>`;
+            }).join('')}
+            ${!q && fList.length > 5 ? `<button type="button" class="link-btn" id="moreFolders">${state.drawerShowAllFolders ? 'Show less' : `Show all ${fList.length} folders…`}</button>` : ''}
+          </div>
+        </div>
+        <div>
+          <div class="fd-sec-head"><span>Categories (${CATEGORIES.length})</span></div>
+          <div class="fd-opts">
+            ${shownC.map(c => {
+              const on = state.categoryIds.includes(c.id);
+              return `<button type="button" class="fd-opt${on ? ' checked' : ''}" data-d-c="${c.id}">
+                <span class="fd-check">${on ? '✓' : ''}</span><span class="cat-dot" style="--c:${c.color}"></span><span class="trunc grow" style="text-align:left">${c.name}</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${c.count}</span>
+              </button>`;
+            }).join('')}
+            ${!q && cList.length > 5 ? `<button type="button" class="link-btn" id="moreCats">${state.drawerShowAllCats ? 'Show less' : `Show all ${cList.length} categories…`}</button>` : ''}
+          </div>
+        </div>
+        <div>
+          <div class="fd-sec-head"><span>People</span></div>
+          <div class="fd-opts">
+            ${PEOPLE.map(p => {
+              const on = state.personIds.includes(p.id);
+              return `<button type="button" class="fd-opt${on ? ' checked' : ''}" data-d-p="${p.id}">
+                <span class="fd-check">${on ? '✓' : ''}</span><span class="avatar" style="background:${p.color};width:16px;height:16px;font-size:9px;">${p.initials}</span><span class="trunc grow" style="text-align:left">${p.name}</span>
+              </button>`;
+            }).join('')}
+          </div>
+        </div>
+        <div>
+          <div class="fd-sec-head"><span>Status</span></div>
+          <div class="fd-opts">
+            <button type="button" class="fd-opt${state.unfiledOnly ? ' checked' : ''}" id="toggleUnfiled">
+              <span class="fd-check">${state.unfiledOnly ? '✓' : ''}</span><span class="trunc grow" style="text-align:left">Unfiled (no folder)</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="fd-foot">
+        <button type="button" class="link-btn" id="clearDrawer">Clear all</button>
+        <button type="button" class="link-btn accent">Save as view</button>
+      </div>
+    </aside>
+  `;
+}
+
+function renderPopover() {
+  const host = document.getElementById('popoverHost');
+  if (!state.popover) { host.innerHTML = ''; return; }
+  const { kind, rect } = state.popover;
+  const q = state.popQuery.trim().toLowerCase();
+  const left = Math.max(12, Math.min(rect.left, window.innerWidth - 284));
+  const top = Math.min(rect.bottom + 6, window.innerHeight - 360);
+
+  let body = '';
+  let placeholder = 'Search…';
+  if (kind === 'folder') {
+    placeholder = `Search ${FOLDERS.length} folders…`;
+    const items = FOLDERS.filter(f => !q || f.name.toLowerCase().includes(q));
+    body = items.map(f => {
+      const on = state.folderIds.includes(f.id);
+      return `<button type="button" class="pop-item${on ? ' selected' : ''}" data-pick-f="${f.id}">
+        <span class="fd-check" style="${on ? 'background:var(--accent);border-color:var(--accent);color:#111;font-weight:700;' : ''}">${on ? '✓' : ''}</span>
+        ${ic('folder', 13)}<span class="trunc grow">${f.name}</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${f.count}</span>
+      </button>`;
+    }).join('');
+  } else if (kind === 'category') {
+    placeholder = `Search ${CATEGORIES.length} categories…`;
+    const items = CATEGORIES.filter(c => !q || c.name.toLowerCase().includes(q));
+    body = items.map(c => {
+      const on = state.categoryIds.includes(c.id);
+      return `<button type="button" class="pop-item${on ? ' selected' : ''}" data-pick-c="${c.id}">
+        <span class="fd-check" style="${on ? 'background:var(--accent);border-color:var(--accent);color:#111;font-weight:700;' : ''}">${on ? '✓' : ''}</span>
+        <span class="cat-dot" style="--c:${c.color}"></span><span class="trunc grow">${c.name}</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${c.count}</span>
+      </button>`;
+    }).join('');
+  } else if (kind === 'person') {
+    placeholder = 'Search people…';
+    body = PEOPLE.filter(p => !q || p.name.toLowerCase().includes(q)).map(p => {
+      const on = state.personIds.includes(p.id);
+      return `<button type="button" class="pop-item${on ? ' selected' : ''}" data-pick-p="${p.id}">
+        <span class="fd-check" style="${on ? 'background:var(--accent);border-color:var(--accent);color:#111;font-weight:700;' : ''}">${on ? '✓' : ''}</span>
+        <span class="avatar" style="background:${p.color};width:17px;height:17px;font-size:9px;">${p.initials}</span><span class="trunc grow">${p.name}</span>
+      </button>`;
+    }).join('');
+  } else if (kind === 'tag') {
+    placeholder = 'Search tags…';
+    body = TAGS.filter(t => !q || t.name.toLowerCase().includes(q)).map(t => {
+      const on = state.tagIds.includes(t.id);
+      return `<button type="button" class="pop-item${on ? ' selected' : ''}" data-pick-t="${t.id}">
+        <span class="fd-check" style="${on ? 'background:var(--accent);border-color:var(--accent);color:#111;font-weight:700;' : ''}">${on ? '✓' : ''}</span>
+        ${ic('tag', 12)}<span class="trunc grow">${t.name}</span>
+      </button>`;
+    }).join('');
+  } else if (kind === 'date') {
+    placeholder = 'Pick a date range…';
+    body = DATE_PRESETS.map(d => {
+      const on = state.datePreset === d.id;
+      return `<button type="button" class="pop-item${on ? ' selected' : ''}" data-pick-d="${d.id}">
+        <span class="fd-check" style="${on ? 'background:var(--accent);border-color:var(--accent);color:#111;font-weight:700;' : ''}">${on ? '✓' : ''}</span>
+        ${ic('cal', 12)}<span class="trunc grow">${d.label}</span>
+      </button>`;
+    }).join('');
+  } else if (kind === 'addFilter') {
+    placeholder = 'Filter by folder, category, person, tag…';
+    if (!q) {
+      body = `
+        <div class="pop-group-lbl">Choose a field</div>
+        <button type="button" class="pop-item" data-jump-pop="folder">${ic('folder', 13)}<span class="grow">Folder</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${FOLDERS.length}</span></button>
+        <button type="button" class="pop-item" data-jump-pop="category">${ic('cat', 13)}<span class="grow">Category</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${CATEGORIES.length}</span></button>
+        <button type="button" class="pop-item" data-jump-pop="person">${ic('user', 13)}<span class="grow">People</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${PEOPLE.length}</span></button>
+        <button type="button" class="pop-item" data-jump-pop="tag">${ic('tag', 13)}<span class="grow">Tags</span><span class="mono" style="font-size:11px;color:var(--ink-3)">${TAGS.length}</span></button>
+        <button type="button" class="pop-item" data-jump-pop="date">${ic('cal', 13)}<span class="grow">Date</span></button>
+      `;
+    } else {
+      const fHits = FOLDERS.filter(f => f.name.toLowerCase().includes(q));
+      const cHits = CATEGORIES.filter(c => c.name.toLowerCase().includes(q));
+      const pHits = PEOPLE.filter(p => p.name.toLowerCase().includes(q));
+      body = [
+        fHits.length ? `<div class="pop-group-lbl">Folders</div>` + fHits.map(f => `<button type="button" class="pop-item" data-pick-f="${f.id}">${ic('folder', 13)}<span class="trunc grow">${f.name}</span></button>`).join('') : '',
+        cHits.length ? `<div class="pop-group-lbl">Categories</div>` + cHits.map(c => `<button type="button" class="pop-item" data-pick-c="${c.id}"><span class="cat-dot" style="--c:${c.color}"></span><span class="trunc grow">${c.name}</span></button>`).join('') : '',
+        pHits.length ? `<div class="pop-group-lbl">People</div>` + pHits.map(p => `<button type="button" class="pop-item" data-pick-p="${p.id}"><span class="avatar" style="background:${p.color};width:16px;height:16px;font-size:9px;">${p.initials}</span><span class="trunc grow">${p.name}</span></button>`).join('') : '',
+      ].join('') || `<div style="padding:14px;text-align:center;color:var(--ink-3);font-size:12px;">No matching filters</div>`;
+    }
+  }
+
+  host.innerHTML = `
+    <div class="popover" id="activePopover" style="left:${left}px;top:${top}px;">
+      <div class="pop-search-wrap">
+        <input id="popSearch" class="pop-search" type="search" value="${state.popQuery}" placeholder="${placeholder}" autofocus>
+      </div>
+      <div class="pop-list">${body}</div>
+      <div class="pop-foot">
+        <span>Multi-select · Esc to close</span>
+        <button type="button" class="link-btn" id="popDone" style="height:22px;">Done</button>
+      </div>
+    </div>
+  `;
+
+  const ps = document.getElementById('popSearch');
+  ps.focus();
+  ps.setSelectionRange(ps.value.length, ps.value.length);
+  ps.oninput = (e) => { state.popQuery = e.target.value; renderPopover(); };
+  document.getElementById('popDone').onclick = () => { state.popover = null; render(); };
+
+  const toggle = (arr, id) => arr.includes(id) ? arr.filter(x => x !== id) : [...arr, id];
+  host.querySelectorAll('[data-pick-f]').forEach(b => b.onclick = () => { state.folderIds = toggle(state.folderIds, b.dataset.pickF); render(); });
+  host.querySelectorAll('[data-pick-c]').forEach(b => b.onclick = () => { state.categoryIds = toggle(state.categoryIds, b.dataset.pickC); render(); });
+  host.querySelectorAll('[data-pick-p]').forEach(b => b.onclick = () => { state.personIds = toggle(state.personIds, b.dataset.pickP); render(); });
+  host.querySelectorAll('[data-pick-t]').forEach(b => b.onclick = () => { state.tagIds = toggle(state.tagIds, b.dataset.pickT); render(); });
+  host.querySelectorAll('[data-pick-d]').forEach(b => b.onclick = () => { state.datePreset = state.datePreset === b.dataset.pickD ? null : b.dataset.pickD; state.popover = null; render(); });
+  host.querySelectorAll('[data-jump-pop]').forEach(b => b.onclick = () => { state.popover = { kind: b.dataset.jumpPop, rect }; state.popQuery = ''; renderPopover(); });
+}
+
+const NOTES = {
+  a: '<strong>Option A · Facet Dropdown Bar (Linear-style):</strong> Zero inline chips. Title never truncates. Each facet (Folder, Category, People, Tags, Date) opens a searchable multi-select dropdown that scales cleanly to 100+ items.',
+  b: '<strong>Option B · Progressive + Filter (Notion / Raycast):</strong> Ultra-clean single header row when unfiltered. Clicking <code>+ Filter</code> searches across all fields and builds editable structured tokens (<code>Folder is Gülsüm vize</code>).',
+  c: '<strong>Option C · Collapsible Filter Panel:</strong> Classic side filter rail with live search, counts, checkboxes, and status filters (e.g. <code>Unfiled</code>). Collapses completely out of the way when not needed.',
+};
+
+function render() {
+  document.documentElement.dataset.theme = state.theme;
+  document.querySelectorAll('[data-opt]').forEach(b => b.classList.toggle('active', b.dataset.opt === state.opt));
+  document.querySelectorAll('[data-layout]').forEach(b => b.classList.toggle('active', b.dataset.layout === state.layout));
+  document.querySelectorAll('[data-theme]').forEach(b => b.classList.toggle('active', b.dataset.theme === state.theme));
+
+  renderSidebar();
+  const docs = filteredDocs();
+  const curDoc = byId(DOCS, state.selectedId) ?? docs[0] ?? DOCS[0];
+
+  const wrap = document.getElementById('libWrap');
+  wrap.className = `lib-wrap${state.layout === 'split' ? ' is-split' : ''}`;
+  wrap.innerHTML = `
+    <div class="lib-col">
+      ${renderHead(docs)}
+      <div class="content-scroll">${renderDocs(docs)}</div>
+    </div>
+    ${state.layout === 'split' ? `
+      <div class="reader-mock">
+        <div class="reader-page">
+          <div class="mono" style="font-size:10.5px;color:#777;border-bottom:1px solid #ddd;padding-bottom:8px;">${curDoc.orig}</div>
+          <h2 style="font-size:20px;font-weight:650;letter-spacing:-0.02em;">${curDoc.title}</h2>
+          <p style="font-size:13px;line-height:1.65;color:#444;">Preview area stays wide and calm while filtering scales inside compact searchable popovers.</p>
+        </div>
+      </div>` : ''}
+    ${state.layout !== 'split' ? renderDrawer() : ''}
+  `;
+
+  document.getElementById('designNote').innerHTML = `<span>${NOTES[state.opt]}</span><span class="mono" style="font-size:11px;color:var(--ink-3);">Try clicking filters above</span>`;
+
+  // Bind controls
+  wrap.querySelectorAll('[data-pop]').forEach(b => b.onclick = (e) => {
+    e.stopPropagation();
+    const kind = b.dataset.pop;
+    if (state.popover?.kind === kind) { state.popover = null; renderPopover(); return; }
+    state.popover = { kind, rect: b.getBoundingClientRect() };
+    state.popQuery = '';
+    renderPopover();
+  });
+  wrap.querySelectorAll('[data-clear]').forEach(b => b.onclick = () => {
+    const k = b.dataset.clear;
+    if (k === 'folder') state.folderIds = [];
+    if (k === 'category') state.categoryIds = [];
+    if (k === 'person') state.personIds = [];
+    if (k === 'tag') state.tagIds = [];
+    if (k === 'date') state.datePreset = null;
+    render();
+  });
+  wrap.querySelector('#clearFilters')?.addEventListener('click', clearAll);
+  wrap.querySelector('#clearEmpty')?.addEventListener('click', clearAll);
+  wrap.querySelector('#clearDrawer')?.addEventListener('click', clearAll);
+  wrap.querySelector('#toggleDrawer')?.addEventListener('click', () => { state.drawerOpen = !state.drawerOpen; render(); });
+  wrap.querySelector('#closeDrawer')?.addEventListener('click', () => { state.drawerOpen = false; render(); });
+  wrap.querySelector('#moreFolders')?.addEventListener('click', () => { state.drawerShowAllFolders = !state.drawerShowAllFolders; render(); });
+  wrap.querySelector('#moreCats')?.addEventListener('click', () => { state.drawerShowAllCats = !state.drawerShowAllCats; render(); });
+  wrap.querySelector('#toggleUnfiled')?.addEventListener('click', () => { state.unfiledOnly = !state.unfiledOnly; render(); });
+  wrap.querySelector('#rmUnfiled')?.addEventListener('click', () => { state.unfiledOnly = false; render(); });
+
+  const toggle = (arr, id) => arr.includes(id) ? arr.filter(x => x !== id) : [...arr, id];
+  wrap.querySelectorAll('[data-d-f]').forEach(b => b.onclick = () => { state.folderIds = toggle(state.folderIds, b.dataset.dF); render(); });
+  wrap.querySelectorAll('[data-d-c]').forEach(b => b.onclick = () => { state.categoryIds = toggle(state.categoryIds, b.dataset.dC); render(); });
+  wrap.querySelectorAll('[data-d-p]').forEach(b => b.onclick = () => { state.personIds = toggle(state.personIds, b.dataset.dP); render(); });
+  wrap.querySelectorAll('[data-rm-f]').forEach(b => b.onclick = () => { state.folderIds = state.folderIds.filter(x => x !== b.dataset.rmF); render(); });
+  wrap.querySelectorAll('[data-rm-c]').forEach(b => b.onclick = () => { state.categoryIds = state.categoryIds.filter(x => x !== b.dataset.rmC); render(); });
+  wrap.querySelectorAll('[data-rm-p]').forEach(b => b.onclick = () => { state.personIds = state.personIds.filter(x => x !== b.dataset.rmP); render(); });
+  wrap.querySelectorAll('[data-rm-t]').forEach(b => b.onclick = () => { state.tagIds = state.tagIds.filter(x => x !== b.dataset.rmT); render(); });
+  wrap.querySelectorAll('[data-select]').forEach(el => el.onclick = () => { state.selectedId = el.dataset.select; render(); });
+
+  const fdSearch = wrap.querySelector('#fdSearch');
+  if (fdSearch) {
+    fdSearch.oninput = (e) => {
+      state.drawerSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const next = document.getElementById('fdSearch');
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    };
+  }
+
+  renderPopover();
+}
+
+document.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => { state.opt = b.dataset.opt; state.popover = null; render(); });
+document.querySelectorAll('[data-layout]').forEach(b => b.onclick = () => { state.layout = b.dataset.layout; state.popover = null; render(); });
+document.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => { state.theme = b.dataset.theme; render(); });
+document.getElementById('qInput').oninput = (e) => { state.query = e.target.value; render(); };
+document.addEventListener('click', (e) => {
+  if (!state.popover) return;
+  if (e.target.closest('#activePopover') || e.target.closest('[data-pop]')) return;
+  state.popover = null;
+  renderPopover();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.popover) { state.popover = null; renderPopover(); }
+});
+
+render();
+</script>
+</body>
+</html>

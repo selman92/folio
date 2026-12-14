@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, emptyFilters, type DocumentClient, type FolioEvent, type ParsedReceipt, type TelegramStatus } from '../client';
@@ -34,7 +34,7 @@ describe('Telegram settings', () => {
     setup(client);
 
     expect(await screen.findByText('Off')).toBeTruthy();
-    expect(screen.getByText(/does not contact Telegram/)).toBeTruthy();
+    expect(screen.getByText(/No bot connected\./)).toBeTruthy();
     const go = button('Connect bot…');
     expect(go.disabled).toBe(true);
 
@@ -45,6 +45,7 @@ describe('Telegram settings', () => {
     fireEvent.change(field(/Bot token/), { target: { value: TOKEN } });
     expect(go.disabled).toBe(false);
     fireEvent.click(go);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Connect Telegram bot?' })).getByRole('button', { name: 'Connect bot' }));
 
     expect(await screen.findByText('Waiting to pair: @my_folio_bot')).toBeTruthy();
     expect(connect).toHaveBeenCalledWith({ botToken: TOKEN });

@@ -10,7 +10,7 @@ import type { Evidence } from '../client';
  */
 export type Zoom = number | 'width' | 'page';
 export const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
-export type ReaderMode = 'image' | 'text';
+export type ReaderMode = 'image' | 'receipt' | 'text';
 
 export interface ReaderView {
   page: number;

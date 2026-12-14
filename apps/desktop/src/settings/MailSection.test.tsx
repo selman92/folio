@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
 import { ClientProvider, createMockClient, emptyFilters, type DocumentClient, type MailStatus, type PastMailResult } from '../client';
@@ -36,7 +36,7 @@ describe('Mail settings', () => {
     setup(client);
 
     expect(await screen.findByText('Off')).toBeTruthy();
-    expect(screen.getByText(/does not contact any mail server/)).toBeTruthy();
+    expect(screen.getByText(/No mailbox connected\./)).toBeTruthy();
     // The help line names the page and the 2-Step Verification requirement.
     expect(screen.getByText('myaccount.google.com/apppasswords')).toBeTruthy();
     expect(screen.getByText(/requires 2-Step Verification/)).toBeTruthy();
@@ -56,6 +56,7 @@ describe('Mail settings', () => {
     fireEvent.change(screen.getByLabelText(/Mail already in the mailbox/), { target: { value: '30' } });
     fireEvent.change(field(/At most this many documents/), { target: { value: '2' } });
     fireEvent.click(go);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Connect mailbox?' })).getByRole('button', { name: 'Connect' }));
 
     expect(await screen.findByText('Connected: you@gmail.com (imap.gmail.com)')).toBeTruthy();
     expect(connect).toHaveBeenCalledWith({
@@ -91,6 +92,7 @@ describe('Mail settings', () => {
     fireEvent.change(field(/Email address/), { target: { value: 'me@example.org' } });
     fireEvent.change(field(/Mail server/), { target: { value: 'imap.example.org' } });
     fireEvent.click(go);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Connect mailbox?' })).getByRole('button', { name: 'Connect' }));
     expect(await screen.findByText('Connected: me@example.org (imap.example.org)')).toBeTruthy();
     expect(connect).toHaveBeenCalledWith(expect.objectContaining({ method: 'password', server: 'imap.example.org' }));
   });
@@ -102,6 +104,7 @@ describe('Mail settings', () => {
     fireEvent.change(await screen.findByLabelText(/Email address/), { target: { value: 'you@gmail.com' } });
     fireEvent.change(field(/App password/), { target: { value: 'wrong one' } });
     fireEvent.click(button('Connect'));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Connect mailbox?' })).getByRole('button', { name: 'Connect' }));
     expect(await screen.findByText('The mail server did not accept this address and app password')).toBeTruthy();
     expect(screen.getByText('Off')).toBeTruthy();
     expect(field(/App password/).value).toBe('');
@@ -130,7 +133,7 @@ describe('Mail settings', () => {
     const client = createMockClient();
     const connect = vi.spyOn(client, 'connectMail');
     setup(client);
-    const summary = await screen.findByText('Advanced: read-only access with your own Google sign-in');
+    const summary = await screen.findByText('Advanced: Google OAuth (read-only)');
     const details = summary.closest('details')!;
     expect(details.open).toBe(false);
     fireEvent.click(summary);
@@ -147,6 +150,7 @@ describe('Mail settings', () => {
     fireEvent.change(screen.getByLabelText(/Mail already in the mailbox/), { target: { value: '7' } });
     const past = vi.spyOn(client, 'importPastMail');
     fireEvent.click(go);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Connect Gmail?' })).getByRole('button', { name: 'Continue in browser' }));
 
     expect(await screen.findByText('Connected: you@example.com')).toBeTruthy();
     expect(connect).toHaveBeenCalledWith({ method: 'google', clientId: CLIENT_ID, clientSecret: 'GOCSPX-shh', backfillDays: 0, address: '', password: '', server: '' });
@@ -161,6 +165,7 @@ describe('Mail settings', () => {
     setup(client);
     fireEvent.change(await screen.findByLabelText(/Client ID/), { target: { value: CLIENT_ID } });
     fireEvent.click(button('Connect Gmail…'));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Connect Gmail?' })).getByRole('button', { name: 'Continue in browser' }));
     expect(await screen.findByText('Connecting Gmail was cancelled')).toBeTruthy();
     expect(screen.getByText('Off')).toBeTruthy();
   });
@@ -182,7 +187,7 @@ describe('Mail settings', () => {
     expect(button('Reconnect').disabled).toBe(false);
     expect(button('Disconnect')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
-    expect(screen.getByText('Advanced: read-only access with your own Google sign-in').closest('details')!.open).toBe(false);
+    expect(screen.getByText('Advanced: Google OAuth (read-only)').closest('details')!.open).toBe(false);
   });
 
   it('shows needs-reconnecting for Google with the stored client, Advanced open', async () => {
@@ -194,7 +199,7 @@ describe('Mail settings', () => {
     client.getMailStatus = async () => stale;
     setup(client);
     expect(await screen.findByText('Needs reconnecting: you@example.com')).toBeTruthy();
-    expect(screen.getByText('Advanced: read-only access with your own Google sign-in').closest('details')!.open).toBe(true);
+    expect(screen.getByText('Advanced: Google OAuth (read-only)').closest('details')!.open).toBe(true);
     expect(field(/Client ID/).value).toBe(CLIENT_ID);
     expect(button('Reconnect Gmail…').disabled).toBe(false);
   });

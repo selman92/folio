@@ -99,6 +99,26 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
           onClick={() => setOrganizing(true)}
         />
       )}
+      {scope.kind === 'recent' && !searching && (
+        <div className="lib-recent-seg" role="group" aria-label="Recent sort order">
+          <button
+            type="button"
+            className="lib-recent-btn"
+            aria-pressed={sort === 'recentlyAdded'}
+            onClick={() => onSort('recentlyAdded')}
+          >
+            Added
+          </button>
+          <button
+            type="button"
+            className="lib-recent-btn"
+            aria-pressed={sort === 'newest'}
+            onClick={() => onSort('newest')}
+          >
+            Doc date
+          </button>
+        </div>
+      )}
       <FilterMenu filters={filters} onChange={setFilters} />
       <OptionMenu label="Sort by" options={sortOptions} value={[sort]} onChange={([s]) => onSort(s as SortOrder)}>
         <Button className="lib-tool" aria-label={`Sort: ${SORTS.find((s) => s.id === sort)?.label}`}>

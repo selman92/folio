@@ -5,7 +5,9 @@
 // ponytail: preselection gates are judgement calls, not measured; calibrate them on the
 // 300-document evaluation set (plan §07) when it exists.
 
-use super::{Block, Ctx, DateClaim, Proposal, Quote, find_word, fold, lines, prefix};
+use unicode_normalization::UnicodeNormalization;
+
+use super::{Block, Candidate, Ctx, DateClaim, Proposal, Quote, find_word, fold, lines, prefix};
 use crate::contract::{DatePrecision, FieldKey, PersonLink};
 use crate::db::{Library, load_documents};
 use crate::error::FolioError;
@@ -47,10 +49,8 @@ pub(super) fn propose(lib: &Library, ctx: &Ctx, title_language: &str) -> Result<
             _ => Some(k),
         });
     let category = kind.as_ref().and_then(|(k, _, strong, weak)| {
-        let cat = ctx.cands.categories.iter().find(|c| {
-            let name = fold(&c.label);
-            k.names.iter().any(|n| fold(n) == name || format!("{}s", fold(n)) == name)
-        })?;
+        let query = if ctx.taxonomy_language == "tr" { k.label_tr } else { k.label };
+        let cat = match_candidate(&ctx.cands.categories, query, &ctx.taxonomy_language)?;
         let word = strong.first().copied().or(*weak)?;
         let (page, line) = line_with(&ctx.blocks, word)?;
         Some((cat, !strong.is_empty(), quote(page, line)))
@@ -170,8 +170,6 @@ struct Kind {
     /// Title word when no category exists to name it.
     label: &'static str,
     label_tr: &'static str,
-    /// Category names (English and Turkish) this kind files under.
-    names: &'static [&'static str],
     strong: &'static [&'static str],
     weak: &'static [&'static str],
 }
@@ -180,49 +178,42 @@ const KINDS: &[Kind] = &[
     Kind {
         label: "Invoice",
         label_tr: "Fatura",
-        names: &["invoice", "fatura"],
         strong: &["invoice", "fatura", "faturası"],
         weak: &["invoice number", "due date", "billed to", "bill to", "vat", "kdv", "amount due"],
     },
     Kind {
         label: "Receipt",
         label_tr: "Makbuz",
-        names: &["receipt", "makbuz", "fiş"],
         strong: &["receipt", "makbuz", "fiş", "fişi"],
         weak: &["store", "paid in full", "total", "cashier", "kasa", "warranty", "toplam"],
     },
     Kind {
         label: "Contract",
         label_tr: "Sözleşme",
-        names: &["contract", "agreement", "sözleşme"],
         strong: &["contract", "agreement", "lease", "sözleşme", "sözleşmesi"],
         weak: &["tenant", "landlord", "kiracı", "kiraya veren", "signature", "imza", "deposit", "depozito"],
     },
     Kind {
         label: "Statement",
         label_tr: "Hesap Özeti",
-        names: &["statement", "ekstre", "hesap özeti"],
         strong: &["statement", "ekstre", "hesap özeti"],
         weak: &["closing balance", "opening balance", "account holder", "balance"],
     },
     Kind {
         label: "Policy",
         label_tr: "Poliçe",
-        names: &["policy", "insurance", "poliçe", "sigorta"],
         strong: &["policy", "insurance", "poliçe", "sigorta"],
         weak: &["insured", "premium", "coverage", "covered", "dependent"],
     },
     Kind {
         label: "Travel",
         label_tr: "Seyahat",
-        names: &["travel", "seyahat"],
         strong: &["boarding pass", "itinerary", "flight", "uçuş"],
         weak: &["gate", "seat", "booking reference", "departure", "passenger"],
     },
     Kind {
         label: "Report",
         label_tr: "Rapor",
-        names: &["report", "rapor"],
         strong: &["report", "rapor", "raporu"],
         weak: &["dividend", "annual", "outlook", "fiscal"],
     },
@@ -777,6 +768,393 @@ fn best_date(blocks: &[Block]) -> Option<(FoundDate, u32, &str, bool)> {
     Some((best.1.clone(), best.2, best.3, certain))
 }
 
+// ---------------------------------------------------------------------------
+// Bilingual Synonym & Singular/Plural Normalizer
+// ---------------------------------------------------------------------------
+
+struct SynonymGroup {
+    key: &'static str,
+    terms: &'static [(&'static str, &'static str)],
+}
+
+const SYNONYMS: &[SynonymGroup] = &[
+    SynonymGroup {
+        key: "receipt",
+        terms: &[
+            ("en", "receipt"), ("en", "receipts"),
+            ("tr", "fis"), ("tr", "fisler"), ("tr", "makbuz"), ("tr", "makbuzlar"),
+            ("de", "beleg"), ("de", "belege"), ("de", "quittung"), ("de", "quittungen"),
+            ("fr", "recu"), ("fr", "recus"),
+            ("es", "recibo"), ("es", "recibos"),
+        ],
+    },
+    SynonymGroup {
+        key: "invoice",
+        terms: &[
+            ("en", "invoice"), ("en", "invoices"),
+            ("tr", "fatura"), ("tr", "faturalar"),
+            ("de", "rechnung"), ("de", "rechnungen"),
+            ("fr", "facture"), ("fr", "factures"),
+            ("es", "factura"), ("es", "facturas"),
+        ],
+    },
+    SynonymGroup {
+        key: "contract",
+        terms: &[
+            ("en", "contract"), ("en", "contracts"), ("en", "agreement"), ("en", "agreements"), ("en", "lease"), ("en", "leases"),
+            ("tr", "sozlesme"), ("tr", "sozlesmeler"), ("tr", "kira sozlesmesi"),
+            ("de", "vertrag"), ("de", "vertrage"), ("de", "mietvertrag"),
+            ("fr", "contrat"), ("fr", "contrats"),
+            ("es", "contrato"), ("es", "contratos"),
+        ],
+    },
+    SynonymGroup {
+        key: "statement",
+        terms: &[
+            ("en", "statement"), ("en", "statements"),
+            ("tr", "ekstre"), ("tr", "ekstreler"), ("tr", "hesap ozeti"),
+            ("de", "kontoauszug"),
+            ("fr", "releve"),
+            ("es", "extracto"),
+        ],
+    },
+    SynonymGroup {
+        key: "policy",
+        terms: &[
+            ("en", "policy"), ("en", "policies"), ("en", "insurance"),
+            ("tr", "police"), ("tr", "policeler"), ("tr", "sigorta"),
+            ("de", "versicherung"),
+            ("fr", "assurance"),
+            ("es", "poliza"), ("es", "seguro"),
+        ],
+    },
+    SynonymGroup {
+        key: "travel",
+        terms: &[
+            ("en", "travel"),
+            ("tr", "seyahat"), ("tr", "yolculuk"),
+            ("de", "reise"),
+            ("fr", "voyage"),
+            ("es", "viaje"),
+        ],
+    },
+    SynonymGroup {
+        key: "report",
+        terms: &[
+            ("en", "report"), ("en", "reports"),
+            ("tr", "rapor"), ("tr", "raporlar"),
+            ("de", "bericht"),
+            ("fr", "rapport"),
+            ("es", "informe"),
+        ],
+    },
+    SynonymGroup {
+        key: "tax",
+        terms: &[
+            ("en", "tax"), ("en", "taxes"),
+            ("tr", "vergi"), ("tr", "vergiler"),
+            ("de", "steuer"), ("de", "steuern"),
+            ("fr", "impot"), ("fr", "impots"),
+            ("es", "impuesto"), ("es", "impuestos"),
+        ],
+    },
+    SynonymGroup {
+        key: "medical",
+        terms: &[
+            ("en", "medical"), ("en", "health"), ("en", "healthcare"),
+            ("tr", "saglik"), ("tr", "tip"), ("tr", "tibbi"),
+            ("de", "medizin"), ("de", "gesundheit"),
+            ("fr", "sante"),
+            ("es", "salud"),
+        ],
+    },
+    SynonymGroup {
+        key: "home",
+        terms: &[
+            ("en", "home"), ("en", "house"), ("en", "household"),
+            ("tr", "ev"), ("tr", "konut"),
+            ("de", "zuhause"), ("de", "haus"), ("de", "haushalt"),
+            ("fr", "maison"),
+            ("es", "hogar"),
+        ],
+    },
+    SynonymGroup {
+        key: "work",
+        terms: &[
+            ("en", "work"), ("en", "job"), ("en", "employment"),
+            ("tr", "is"), ("tr", "meslek"),
+            ("de", "arbeit"), ("de", "beruf"),
+            ("fr", "travail"),
+            ("es", "trabajo"),
+        ],
+    },
+    SynonymGroup {
+        key: "finance",
+        terms: &[
+            ("en", "finance"), ("en", "financial"), ("en", "banking"), ("en", "bank"),
+            ("tr", "finans"), ("tr", "mali"), ("tr", "banka"),
+            ("de", "finanzen"),
+            ("fr", "banque"),
+            ("es", "finanzas"),
+        ],
+    },
+    SynonymGroup {
+        key: "legal",
+        terms: &[
+            ("en", "legal"), ("en", "law"),
+            ("tr", "hukuk"), ("tr", "yasal"),
+            ("de", "recht"),
+            ("fr", "juridique"),
+        ],
+    },
+    SynonymGroup {
+        key: "education",
+        terms: &[
+            ("en", "education"), ("en", "school"),
+            ("tr", "egitim"), ("tr", "okul"),
+            ("de", "bildung"), ("de", "schule"),
+            ("fr", "education"),
+            ("es", "educacion"),
+        ],
+    },
+    SynonymGroup {
+        key: "warranty",
+        terms: &[
+            ("en", "warranty"), ("en", "warranties"), ("en", "guarantee"),
+            ("tr", "garanti"), ("tr", "garantiler"),
+            ("de", "garantie"),
+            ("fr", "garantie"),
+            ("es", "garantia"),
+        ],
+    },
+    SynonymGroup {
+        key: "paid",
+        terms: &[
+            ("en", "paid"),
+            ("tr", "odendi"),
+            ("de", "bezahlt"),
+            ("fr", "paye"),
+            ("es", "pagado"),
+        ],
+    },
+    SynonymGroup {
+        key: "rent",
+        terms: &[
+            ("en", "rent"), ("en", "rental"),
+            ("tr", "kira"),
+            ("de", "miete"),
+            ("fr", "loyer"),
+            ("es", "alquiler"),
+        ],
+    },
+    SynonymGroup {
+        key: "groceries",
+        terms: &[
+            ("en", "groceries"), ("en", "grocery"), ("en", "supermarket"),
+            ("tr", "market"), ("tr", "supermarket"),
+            ("de", "lebensmittel"),
+            ("fr", "epicerie"),
+            ("es", "supermercado"),
+        ],
+    },
+    SynonymGroup {
+        key: "utilities",
+        terms: &[
+            ("en", "utility"), ("en", "utilities"),
+            ("tr", "abonelik"),
+            ("de", "nebenkosten"),
+            ("es", "servicios"),
+        ],
+    },
+    SynonymGroup {
+        key: "architecture",
+        terms: &[
+            ("en", "architecture"),
+            ("tr", "mimari"),
+            ("de", "architektur"),
+        ],
+    },
+];
+
+pub(super) fn fold_key(s: &str) -> String {
+    let folded = fold(s);
+    let stripped: String = folded
+        .nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect();
+    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn singular_variants(folded: &str) -> Vec<String> {
+    let mut out = vec![folded.to_owned()];
+    let push_if = |out: &mut Vec<String>, s: String| {
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    if (folded.ends_with("lar") || folded.ends_with("ler")) && folded.len() > 4 {
+        push_if(&mut out, folded[..folded.len() - 3].to_owned());
+    }
+    if folded.ends_with("ies") && folded.len() > 4 {
+        push_if(&mut out, format!("{}y", &folded[..folded.len() - 3]));
+    }
+    if folded.len() > 4
+        && ["ses", "xes", "zes", "ches", "shes"]
+            .iter()
+            .any(|suf| folded.ends_with(suf))
+    {
+        push_if(&mut out, folded[..folded.len() - 2].to_owned());
+    }
+    if folded.ends_with('s')
+        && !folded.ends_with("ss")
+        && !folded.ends_with("us")
+        && !folded.ends_with("is")
+        && folded.len() > 3
+    {
+        push_if(&mut out, folded[..folded.len() - 1].to_owned());
+    }
+    out
+}
+
+fn find_concept(label: &str) -> Option<(&'static SynonymGroup, &'static str)> {
+    let fk = fold_key(label);
+    let vars = singular_variants(&fk);
+    for g in SYNONYMS {
+        for &(lang, term) in g.terms {
+            if vars.iter().any(|v| v == term) {
+                return Some((g, lang));
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn same_term(a: &str, b: &str) -> bool {
+    let fa = fold_key(a);
+    let fb = fold_key(b);
+    if fa == fb {
+        return true;
+    }
+    if let (Some((ga, _)), Some((gb, _))) = (find_concept(a), find_concept(b))
+        && ga.key == gb.key
+    {
+        return true;
+    }
+    let va = singular_variants(&fa);
+    let vb = singular_variants(&fb);
+    va.iter().any(|x| vb.iter().any(|y| x == y))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MatchKind {
+    ExactFold,
+    ExactKey,
+    Singular,
+    Synonym,
+}
+
+fn match_segment_score(candidate_seg: &str, proposed_seg: &str, taxonomy_language: &str) -> Option<(MatchKind, u8)> {
+    if fold(candidate_seg) == fold(proposed_seg) {
+        return Some((MatchKind::ExactFold, 0));
+    }
+    let ck = fold_key(candidate_seg);
+    let pk = fold_key(proposed_seg);
+    if ck == pk && !ck.is_empty() {
+        return Some((MatchKind::ExactKey, 0));
+    }
+    let c_vars = singular_variants(&ck);
+    let p_vars = singular_variants(&pk);
+    if c_vars.iter().any(|cv| p_vars.iter().any(|pv| pv == cv)) {
+        let lang_rank = match find_concept(candidate_seg) {
+            Some((_, lang)) if lang == taxonomy_language => 0,
+            Some((_, "en")) => 1,
+            _ => 2,
+        };
+        return Some((MatchKind::Singular, lang_rank));
+    }
+    if let (Some((cg, c_lang)), Some((pg, _))) = (find_concept(candidate_seg), find_concept(proposed_seg))
+        && cg.key == pg.key
+    {
+        let lang_rank = if c_lang == taxonomy_language {
+            0
+        } else if c_lang == "en" {
+            1
+        } else {
+            2
+        };
+        return Some((MatchKind::Synonym, lang_rank));
+    }
+    None
+}
+
+pub(super) fn match_candidate<'a>(
+    candidates: &'a [Candidate],
+    proposed: &str,
+    taxonomy_language: &str,
+) -> Option<&'a Candidate> {
+    candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, c)| match_segment_score(&c.label, proposed, taxonomy_language).map(|score| (score, idx, c)))
+        .min_by_key(|(score, idx, _)| (*score, *idx))
+        .map(|(_, _, c)| c)
+}
+
+pub(super) enum FolderMatch<'a> {
+    Existing(&'a Candidate),
+    CreatePath(String),
+}
+
+fn match_folder_exact_segs<'a>(
+    candidates: &'a [Candidate],
+    p_segs: &[&str],
+    taxonomy_language: &str,
+) -> Option<&'a Candidate> {
+    candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, c)| {
+            let c_segs: Vec<&str> = c.label.split(" / ").collect();
+            if c_segs.len() != p_segs.len() {
+                return None;
+            }
+            let mut max_kind = MatchKind::ExactFold;
+            let mut sum_lang: u16 = 0;
+            for (cs, ps) in c_segs.iter().zip(p_segs.iter()) {
+                let (kind, lang_rank) = match_segment_score(cs, ps, taxonomy_language)?;
+                if kind > max_kind {
+                    max_kind = kind;
+                }
+                sum_lang += u16::from(lang_rank);
+            }
+            Some(((max_kind, sum_lang), idx, c))
+        })
+        .min_by_key(|(score, idx, _)| (*score, *idx))
+        .map(|(_, _, c)| c)
+}
+
+pub(super) fn match_folder_candidate<'a>(
+    candidates: &'a [Candidate],
+    proposed_path: &str,
+    taxonomy_language: &str,
+) -> FolderMatch<'a> {
+    let p_segs: Vec<&str> = proposed_path.split(" / ").collect();
+    if let Some(existing) = match_folder_exact_segs(candidates, &p_segs, taxonomy_language) {
+        return FolderMatch::Existing(existing);
+    }
+    for prefix_len in (1..p_segs.len()).rev() {
+        if let Some(parent) = match_folder_exact_segs(candidates, &p_segs[..prefix_len], taxonomy_language) {
+            let mut out = parent.label.clone();
+            for seg in &p_segs[prefix_len..] {
+                out.push_str(" / ");
+                out.push_str(seg);
+            }
+            return FolderMatch::CreatePath(out);
+        }
+    }
+    FolderMatch::CreatePath(proposed_path.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -817,5 +1195,56 @@ mod tests {
         assert_eq!(check_quote_date("Annual Report 2026", "2026-01-01", &DatePrecision::Year), QuoteDateCheck::Confirmed);
         assert_eq!(check_quote_date("Date: 10.09.2O26", "2026-09-10", &DatePrecision::Day), QuoteDateCheck::Unparsed);
         assert_eq!(check_quote_date("12 DEC 2026 16:42", "2026-11-30", &DatePrecision::Day), QuoteDateCheck::Contradicted);
+    }
+
+    #[test]
+    fn match_candidate_handles_bilingual_synonyms_plurals_and_tiebreakers() {
+        let cand = |id: &str, label: &str| Candidate {
+            id: id.into(),
+            label: label.into(),
+            aliases: Vec::new(),
+        };
+        let both = vec![cand("c_fis", "Fiş"), cand("c_rcpt", "Receipt")];
+        assert_eq!(match_candidate(&both, "Makbuz", "en").unwrap().id, "c_rcpt");
+        assert_eq!(match_candidate(&both, "Makbuz", "tr").unwrap().id, "c_fis");
+        assert_eq!(match_candidate(&both, "Receipts", "en").unwrap().id, "c_rcpt");
+        assert_eq!(match_candidate(&both, "Fiş", "en").unwrap().id, "c_fis");
+
+        let folder_cands = vec![
+            cand("f_rcpts", "Receipts"),
+            cand("f_rcpts_groc", "Receipts / Groceries"),
+        ];
+        match match_folder_candidate(&folder_cands, "Fişler / Market", "en") {
+            FolderMatch::Existing(c) => assert_eq!(c.id, "f_rcpts_groc"),
+            FolderMatch::CreatePath(p) => panic!("expected existing, got {p}"),
+        }
+        match match_folder_candidate(&folder_cands, "Fişler / Electronics", "en") {
+            FolderMatch::CreatePath(p) => assert_eq!(p, "Receipts / Electronics"),
+            FolderMatch::Existing(c) => panic!("expected create path, got {}", c.id),
+        }
+    }
+
+    #[test]
+    fn singular_matching_preserves_distinct_words_and_handles_sibilant_plurals() {
+        assert!(same_term("file", "files"));
+        assert!(same_term("garden", "gardens"));
+        assert!(same_term("note", "notes"));
+        assert!(same_term("page", "pages"));
+        assert!(same_term("date", "dates"));
+        assert!(same_term("name", "names"));
+        assert!(same_term("invoice", "invoices"));
+        assert!(same_term("case", "cases"));
+        assert!(same_term("tax", "taxes"));
+        assert!(same_term("box", "boxes"));
+        assert!(same_term("address", "addresses"));
+        assert!(same_term("match", "matches"));
+        assert!(same_term("dish", "dishes"));
+        assert!(same_term("bus", "buses"));
+
+        assert!(!same_term("plan", "plane"));
+        assert!(!same_term("not", "notes"));
+        assert!(!same_term("star", "stare"));
+        assert!(!same_term("status", "statu"));
+        assert!(!same_term("analysis", "analysi"));
     }
 }

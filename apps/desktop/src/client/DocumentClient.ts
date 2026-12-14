@@ -23,6 +23,7 @@ import type {
   FolioError,
   FolioEvent,
   GetPageRequest,
+  HomeSummary,
   ImportBatchReceipt,
   ImportBatchRequest,
   ImportPreview,
@@ -102,6 +103,7 @@ export interface DocumentClient {
   getPage(req: GetPageRequest): Promise<PageView>;
   getSidebar(): Promise<SidebarSummary>;
   getLibraryStatus(): Promise<LibraryStatus>;
+  getHomeSummary(): Promise<HomeSummary>;
   getSuggestion(documentId: string): Promise<Suggestion | null>;
   previewImport(req: ImportPreviewRequest): Promise<ImportPreview>;
 
@@ -132,12 +134,18 @@ export interface DocumentClient {
   importScan(req: ImportScanRequest): Promise<ImportBatchReceipt>;
   /** OCRs and parses receipt image(s)/PDF into structured items for preview before saving. */
   parseReceipt(req: ParseReceiptRequest): Promise<ParsedReceipt>;
+  /** Cached structured receipt parse for an existing document, if any. */
+  getDocumentReceipt(documentId: string): Promise<ParsedReceipt | null>;
+  /** Parses an existing document's extracted text into structured receipt items (AI CLI when enabled, else local rules) and caches it. */
+  parseDocumentReceipt(documentId: string): Promise<ParsedReceipt>;
   /** Saves a generated receipt PNG as the document and preserves original photo(s) as source. */
   importReceipt(req: ImportReceiptRequest): Promise<ImportBatchReceipt>;
   /** Lists headlessly imported receipts waiting for the desktop UI to render their PNG. */
   listPendingReceiptRenders(): Promise<PendingReceiptRender[]>;
   /** Promotes a rendered receipt PNG to Revision 2, keeping original photo(s) as predecessor. */
   finalizeReceiptRender(req: FinalizeReceiptRenderRequest): Promise<void>;
+  /** Stages a pasted clipboard image into a temporary file granted for immediate import. */
+  stageClipboardImage(req: { dataBase64: string; mediaType: string; filename?: string }): Promise<string>;
   /**
    * Starts an upload-only HTTPS link on this computer's network for a phone to send photos
    * into the Inbox; starting again replaces the running one (new link).

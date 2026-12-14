@@ -2,13 +2,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useApp } from '../app/state';
 import {
-  isFolioError, queryKeys, useClient, useDocument, usePage,
+  isFolioError, queryKeys, useCatalog, useClient, useDocument, useDocumentReceipt, usePage,
   type DocumentFlag, type DocumentRecord, type GetPageRequest, type Rect,
 } from '../client';
+import { buildReceiptSvg } from '../import/receiptArt';
 import { useUpdateDocument } from '../inspector/useUpdateDocument';
 import { Button, Highlight, Icon, IconButton, isTyping, modalOpen } from '../ui';
 import * as actions from './actions';
-import { parseStructuredReceipt } from './parseReceiptText';
+import {
+  looksLikeParsableReceipt,
+  parsedReceiptToStructured,
+  parseStructuredReceipt,
+  structuredReceiptToParsed,
+} from './parseReceiptText';
 import { nextZoom, useReader, type ReaderMode, type Zoom } from './readerState';
 import { ExtractedTextView, ReceiptItemsView } from './ReceiptTextView';
 import './reader.css';
@@ -81,6 +87,17 @@ function termOffsets(text: string, term: string): [number, number][] {
   return out;
 }
 
+function receiptParserLabel(parser: string | null | undefined): string {
+  if (parser === 'cli:claude') return 'Parsed by Claude Code';
+  if (parser === 'cli:codex') return 'Parsed by Codex';
+  if (parser === 'cli:agy') return 'Parsed by Antigravity';
+  if (parser === 'cli:gemini') return 'Parsed by Gemini CLI';
+  if (parser === 'cli:opencode') return 'Parsed by OpenCode';
+  if (parser === 'cli:copilot') return 'Parsed by GitHub Copilot';
+  if (parser?.startsWith('cli:')) return 'Parsed by AI';
+  return 'Parsed locally';
+}
+
 export function Reader() {
   const selectedId = useApp((s) => s.selectedId);
   const { data: doc, isError } = useDocument(selectedId);
@@ -99,7 +116,9 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   const closeReader = useApp((s) => s.closeReader);
   const client = useClient();
   const qc = useQueryClient();
+  const catalog = useCatalog();
   const update = useUpdateDocument();
+  const [parsingReceipt, setParsingReceipt] = useState(false);
 
   const rev = doc.revisionId;
   const pages = Math.max(1, doc.pageCount);
@@ -144,12 +163,66 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   }, [isTall, tallRev, rev]);
 
   const extractedText = view?.extractedText?.trim() ? view.extractedText : null;
-  const structuredReceipt = useMemo(
+  const savedReceiptQuery = useDocumentReceipt(doc.id);
+  const savedReceipt = savedReceiptQuery.data && savedReceiptQuery.data.items.length > 0 ? savedReceiptQuery.data : null;
+  const localReceipt = useMemo(
     () => (extractedText ? parseStructuredReceipt(extractedText) : null),
     [extractedText],
   );
-  const hasTextToggle = !!view?.imageUrl && !!extractedText;
-  const mode: ReaderMode = hasTextToggle ? savedMode : 'image';
+  const structuredReceipt = useMemo(
+    () => (savedReceipt ? parsedReceiptToStructured(savedReceipt) : localReceipt),
+    [savedReceipt, localReceipt],
+  );
+  const receiptForArt = useMemo(() => {
+    if (!structuredReceipt) return null;
+    if (savedReceipt) return savedReceipt;
+    return structuredReceiptToParsed(structuredReceipt, doc.title, extractedText ?? '');
+  }, [structuredReceipt, savedReceipt, doc.title, extractedText]);
+  const receiptSvg = useMemo(() => (receiptForArt ? buildReceiptSvg(receiptForArt) : null), [receiptForArt]);
+  const receiptSvgUrl = useMemo(
+    () => (receiptSvg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(receiptSvg.svg)}` : null),
+    [receiptSvg],
+  );
+
+  const hasReceiptTab = !!receiptSvgUrl && !doc.hasSourceScan;
+  const hasTextToggle = !!view?.imageUrl && (!!extractedText || !!structuredReceipt);
+  const categoryName = doc.categoryId ? catalog.categories.get(doc.categoryId)?.name ?? null : null;
+  const canParseAsReceipt = !doc.hasSourceScan && !structuredReceipt && looksLikeParsableReceipt(extractedText, categoryName);
+
+  const mode: ReaderMode =
+    savedMode === 'receipt'
+      ? (hasReceiptTab ? 'receipt' : 'image')
+      : savedMode === 'text'
+        ? (hasTextToggle ? 'text' : 'image')
+        : 'image';
+
+  const activeIsTall = mode === 'receipt' ? true : isTall;
+
+  const parseAsReceipt = async () => {
+    if (parsingReceipt) return;
+    setParsingReceipt(true);
+    try {
+      const parsed = await client.parseDocumentReceipt(doc.id);
+      qc.setQueryData(queryKeys.documentReceipt(doc.id), parsed);
+      if (parsed.items.length > 0) {
+        if (mode === 'image' && !doc.hasSourceScan) setMode('receipt');
+        useApp
+          .getState()
+          .showToast(
+            parsed.parser.startsWith('cli:')
+              ? `Parsed ${parsed.items.length} items with AI`
+              : parsed.aiError || `Parsed ${parsed.items.length} items locally`,
+          );
+      } else {
+        useApp.getState().showToast('No receipt items found on this document');
+      }
+    } catch (e) {
+      const msg = isFolioError(e) ? e.message : e instanceof Error ? e.message : 'Could not parse receipt';
+      useApp.getState().showToast(msg);
+    } finally {
+      setParsingReceipt(false);
+    }
+  };
 
   const go = (p: number) => setPage(Math.min(Math.max(1, p), pages));
   const setZoom = (z: Zoom) => remember(rev, { zoom: z });
@@ -157,7 +230,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
   const stepZoom = (dir: 1 | -1) => {
     let from: number;
     if (zoom === 'width') {
-      if (isTall) {
+      if (activeIsTall) {
         const baseW = Math.min(canvasRef.current?.clientWidth ?? TALL_BASE_WIDTH, TALL_BASE_WIDTH);
         const ratio = (paperRef.current?.offsetWidth ?? baseW) / Math.max(baseW, 1);
         from = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
@@ -194,10 +267,10 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
     if (canvas && paper && mark) canvas.scrollTop = paper.offsetTop + mark.offsetTop - canvas.clientHeight / 3;
   }, [view, evidence, zoom]);
 
-  // Ctrl/Cmd + wheel zooms smoothly on the document image canvas.
+  // Ctrl/Cmd + wheel zooms smoothly on the document image or receipt canvas.
   useEffect(() => {
     const el = canvasRef.current;
-    if (!el || mode !== 'image') return;
+    if (!el || (mode !== 'image' && mode !== 'receipt')) return;
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
       e.preventDefault();
@@ -307,6 +380,17 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
             >
               Image
             </button>
+            {hasReceiptTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'receipt'}
+                className={`rd-mode-tab${mode === 'receipt' ? ' is-active' : ''}`}
+                onClick={() => setMode('receipt')}
+              >
+                Receipt
+              </button>
+            )}
             <button
               type="button"
               role="tab"
@@ -317,6 +401,15 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
               {structuredReceipt ? 'Items' : 'Text'}
             </button>
           </div>
+        )}
+        {canParseAsReceipt && (
+          <Button
+            className="rd-parse-btn"
+            disabled={parsingReceipt}
+            onClick={() => void parseAsReceipt()}
+          >
+            {parsingReceipt ? 'Parsing…' : 'Parse receipt'}
+          </Button>
         )}
         {doc.reviewState === 'inbox' && <span className="rd-badge">Needs review</span>}
         <IconButton
@@ -340,12 +433,54 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
       )}
 
       <div className="rd-stage">
-        <div className={`rd-canvas${mode === 'text' ? ' is-text' : ''}`} ref={canvasRef} tabIndex={0} role="region" aria-label={`Page ${current} of ${pages}`}>
-          {mode === 'text' && extractedText ? (
+        <div className={`rd-canvas${mode === 'text' ? ' is-text' : mode === 'receipt' ? ' is-receipt' : ''}`} ref={canvasRef} tabIndex={0} role="region" aria-label={`Page ${current} of ${pages}`}>
+          {mode === 'receipt' && receiptSvg && receiptSvgUrl ? (
+            <div className="rd-receipt-stage">
+              <div className="rd-receipt-bar">
+                <span className="rd-receipt-meta">
+                  {receiptParserLabel(savedReceipt?.parser)}
+                </span>
+                <Button
+                  className="rd-ledger-btn"
+                  disabled={parsingReceipt}
+                  onClick={() => void parseAsReceipt()}
+                >
+                  {parsingReceipt
+                    ? 'Parsing…'
+                    : savedReceipt?.parser.startsWith('cli:')
+                      ? 'Re-parse with AI'
+                      : 'Clean up with AI'}
+                </Button>
+              </div>
+              <div
+                className="rd-paper"
+                ref={paperRef}
+                style={{ '--rd-aspect': receiptSvg.width / receiptSvg.height, '--rd-zoom': numericZoom } as CSSProperties}
+                data-tall="true"
+                data-fit={fitAttr}
+              >
+                <img src={receiptSvgUrl} alt={`Receipt view of ${doc.title}`} draggable={false} />
+              </div>
+            </div>
+          ) : mode === 'text' && (extractedText || structuredReceipt) ? (
             structuredReceipt ? (
-              <ReceiptItemsView doc={doc} receipt={structuredReceipt} rawText={extractedText} highlightTerm={term} />
+              <ReceiptItemsView
+                doc={doc}
+                receipt={structuredReceipt}
+                rawText={extractedText ?? savedReceipt?.rawText ?? ''}
+                highlightTerm={term}
+                parser={savedReceipt?.parser ?? null}
+                parsingAi={parsingReceipt}
+                onParseWithAi={!doc.hasSourceScan ? () => void parseAsReceipt() : undefined}
+              />
             ) : (
-              <ExtractedTextView text={extractedText} highlightTerm={term} />
+              <ExtractedTextView
+                text={extractedText ?? ''}
+                highlightTerm={term}
+                canParseReceipt={canParseAsReceipt}
+                parsingReceipt={parsingReceipt}
+                onParseReceipt={() => void parseAsReceipt()}
+              />
             )
           ) : view?.imageUrl ? (
             <div
@@ -429,7 +564,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
           <IconButton icon="left" label="Previous page" size={14} disabled={current <= 1} onClick={() => go(current - 1)} />
           <PageJump current={current} pages={pages} go={go} />
           <IconButton icon="right" label="Next page" size={14} disabled={current >= pages} onClick={() => go(current + 1)} />
-          {mode === 'image' && (
+          {(mode === 'image' || mode === 'receipt') && (
             <>
               <span className="rd-dock-sep" />
               <IconButton icon="zoomOut" label="Zoom out" size={14} onClick={() => stepZoom(-1)} />
@@ -444,7 +579,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
               </button>
               <IconButton icon="zoom" label="Zoom in" size={14} onClick={() => stepZoom(1)} />
               <IconButton icon="fitWidth" label="Fit width" size={14} active={zoom === 'width'} onClick={() => setZoom(zoom === 'width' ? 1 : 'width')} />
-              {isTall && (
+              {activeIsTall && (
                 <IconButton
                   icon="fitPage"
                   label="Fit whole receipt"

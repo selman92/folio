@@ -224,3 +224,30 @@ fn form_section_heading_is_never_suggested_as_a_bare_title() {
     let has_title = pending.as_ref().is_some_and(|s| s.fields.iter().any(|f| f.key == FieldKey::Title));
     assert!(!has_title, "rules must never suggest a generic form heading like BAŞVURU SAHİBİ as the title: {pending:?}");
 }
+
+#[test]
+fn bilingual_category_matching_respects_taxonomy_language_tiebreaker() {
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    let fis = category(lib, "Fiş");
+    let receipt = category(lib, "Receipt");
+    rules(lib);
+    set_ai(lib, |ai| ai.taxonomy_language = "en".into());
+    let doc = seed_doc(lib, "IMG_4821", &[RECEIPT]);
+
+    suggest::generate(lib, &doc).unwrap();
+    let s_en = pending(lib, &doc);
+    assert_eq!(
+        field(&s_en, FieldKey::Category).unwrap().change,
+        DocumentChange::SetCategory { category_id: Some(receipt) }
+    );
+
+    set_ai(lib, |ai| ai.taxonomy_language = "tr".into());
+    let doc_tr = seed_doc(lib, "IMG_4822", &[RECEIPT]);
+    suggest::generate(lib, &doc_tr).unwrap();
+    let s_tr = pending(lib, &doc_tr);
+    assert_eq!(
+        field(&s_tr, FieldKey::Category).unwrap().change,
+        DocumentChange::SetCategory { category_id: Some(fis) }
+    );
+}

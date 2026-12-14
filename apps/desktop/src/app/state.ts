@@ -2,10 +2,18 @@ import { create } from 'zustand';
 import { emptyFilters } from '../client/DocumentClient';
 import type { CatalogKind, Filters, Scope, SortOrder } from '../client/generated';
 
+/** Top-level workspace view: editorial Home dashboard or the Library browser. */
+export type AppView = 'home' | 'library';
 /** View arrangement; independent of theme. */
 export type Layout = 'split' | 'gallery' | 'list';
 /** `system` follows prefers-color-scheme; the others are manual overrides. */
 export type ThemePref = 'system' | 'vellum' | 'slate';
+
+export function defaultSortForScope(scope: Scope): SortOrder {
+  return scope.kind === 'recent' || scope.kind === 'inbox' ? 'recentlyAdded' : 'newest';
+}
+
+const scopeKey = (s: Scope) => ('id' in s ? `${s.kind}:${s.id}` : s.kind);
 
 /** At this width the split view hides its reader and opens documents as an overlay instead. */
 export const NARROW_SPLIT = '(max-width: 820px)';
@@ -29,11 +37,14 @@ export interface Toast {
 }
 
 export interface AppState {
+  view: AppView;
   scope: Scope;
   query: string;
   /** Facet constraints shown as removable chips. */
   filters: Filters;
   sort: SortOrder;
+  /** Per-scope sort overrides remembered for the current session. */
+  sortByScope: Record<string, SortOrder>;
   layout: Layout;
   /** Document shown in the reader and inspector. */
   selectedId: string | null;
@@ -54,7 +65,9 @@ export interface AppState {
   /** IDs of parent folders currently collapsed in the sidebar tree. */
   collapsedFolders: string[];
 
+  setView(view: AppView): void;
   setScope(scope: Scope): void;
+  openLibraryWithFilters(filters: Filters, scope?: Scope): void;
   setQuery(query: string): void;
   setFilters(filters: Filters): void;
   setSort(sort: SortOrder): void;
@@ -122,10 +135,12 @@ export function applyTheme(pref: ThemePref): void {
 let toastSeq = 0;
 
 export const useApp = create<AppState>()((set) => ({
+  view: 'home',
   scope: { kind: 'library' },
   query: '',
   filters: emptyFilters(),
   sort: 'newest',
+  sortByScope: {},
   layout: 'split',
   selectedId: null,
   page: 1,
@@ -139,13 +154,53 @@ export const useApp = create<AppState>()((set) => ({
   navOpen: false,
   collapsedFolders: storedCollapsed(),
 
-  setScope: (scope) => set({ scope, filters: emptyFilters(), selection: [], selectedId: null, readerOpen: false, page: 1, navOpen: false }),
-  setQuery: (query) => set({ query }),
+  setView: (view) => set({ view, navOpen: false, readerOpen: false }),
+  setScope: (scope) =>
+    set((s) => ({
+      view: 'library',
+      scope,
+      filters: emptyFilters(),
+      selection: [],
+      selectedId: null,
+      readerOpen: false,
+      page: 1,
+      navOpen: false,
+      sort: s.sortByScope[scopeKey(scope)] ?? defaultSortForScope(scope),
+    })),
+  openLibraryWithFilters: (filters, scope = { kind: 'library' }) =>
+    set((s) => ({
+      view: 'library',
+      scope,
+      filters,
+      sort: s.sortByScope[scopeKey(scope)] ?? defaultSortForScope(scope),
+      selection: [],
+      selectedId: null,
+      readerOpen: false,
+      page: 1,
+      navOpen: false,
+    })),
+  setQuery: (query) =>
+    set((s) =>
+      s.view === 'home' && query.trim().length > 0
+        ? {
+            query,
+            view: 'library',
+            scope: { kind: 'library' },
+            sort: s.sortByScope['library'] ?? defaultSortForScope({ kind: 'library' }),
+            selectedId: null,
+            readerOpen: false,
+          }
+        : { query },
+    ),
   setFilters: (filters) => set({ filters }),
-  setSort: (sort) => set({ sort }),
-  setLayout: (layout) => set({ layout, readerOpen: false }),
+  setSort: (sort) => set((s) => ({ sort, sortByScope: { ...s.sortByScope, [scopeKey(s.scope)]: sort } })),
+  setLayout: (layout) => set({ layout, view: 'library', readerOpen: false }),
   open: (id, page = 1) =>
-    set((s) => ({ selectedId: id, page, readerOpen: id !== null && (s.layout !== 'split' || !!window.matchMedia?.(NARROW_SPLIT).matches) })),
+    set((s) => ({
+      selectedId: id,
+      page,
+      readerOpen: id !== null && (s.view === 'home' || s.layout !== 'split' || !!window.matchMedia?.(NARROW_SPLIT).matches),
+    })),
   setPage: (page) => set({ page }),
   closeReader: () => set({ readerOpen: false }),
   setSelection: (selection) => set({ selection }),

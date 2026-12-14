@@ -1,21 +1,35 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApp } from '../app/state';
 import {
-  emptyFilters, queryKeys, useClient, useSettings, useSidebar,
+  mutationId, queryKeys, useClient, useSettings, useSidebar,
   type AiProvider, type AiSettings, type CliPreset, type Settings,
 } from '../client';
-import { Button, Chip, OptionMenu, type MenuOption } from '../ui';
+import { Button, Checkbox, Chip, Icon, OptionMenu, type MenuOption } from '../ui';
+import { AgentIcon } from './AgentIcon';
+import { ConfirmDialog } from './ConfirmDialog';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
+import {
+  findTaxonomyDuplicates,
+  orderTranslationStepsForExecution,
+  planCatalogTranslation,
+  type CatalogTranslationStep,
+  type TaxonomyDuplicateGroup,
+} from './taxonomyDuplicates';
 
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
-  { id: 'off', label: 'Off', hint: 'Folio makes no filing suggestions.' },
-  { id: 'rules', label: 'Rules only (on this device)', hint: 'Basic keyword & date rules (not an AI model). Cannot understand document meaning or write descriptive titles. Nothing leaves this computer.' },
-  { id: 'cli', label: 'Installed CLI agent', hint: 'Real AI (Claude Code or Codex) that reads and understands each document to write explanatory names and pick categories. Usually sends extracted text to the cloud.' },
+  { id: 'off', label: 'Off', hint: 'No automatic suggestions.' },
+  { id: 'rules', label: 'Rules only (on this device)', hint: 'Local keyword & date rules only.' },
+  { id: 'cli', label: 'Installed CLI agent', hint: 'Use an installed AI CLI (Claude, Codex, agy, Gemini, etc.).' },
 ];
 
 const PRESETS: { id: CliPreset; label: string }[] = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
+  { id: 'agy', label: 'Antigravity (agy)' },
+  { id: 'gemini', label: 'Gemini CLI' },
+  { id: 'opencode', label: 'OpenCode' },
+  { id: 'copilot', label: 'GitHub Copilot' },
   { id: 'custom', label: 'Custom command' },
 ];
 
@@ -37,9 +51,17 @@ export const TITLE_LANGUAGES: { code: string; label: string }[] = [
   { code: 'zh', label: '中文 (Chinese)' },
 ];
 
+/** Single fixed organization language options (never `"auto"` or empty). */
+export const ORGANIZATION_LANGUAGES: { code: string; label: string }[] =
+  TITLE_LANGUAGES.filter((l) => l.code !== '');
+
 export function titleLanguageLabel(code: string): string {
   const norm = code === 'auto' ? '' : code;
   return TITLE_LANGUAGES.find((l) => l.code === norm)?.label ?? code;
+}
+
+function shortLanguageLabel(code: string): string {
+  return titleLanguageLabel(code).replace(/\s*\([^)]*\)$/, '');
 }
 
 /** What the user sees as the receiving agent: a preset's name or the custom command's program. */
@@ -70,7 +92,7 @@ export function AiSection() {
     <>
       <section className="set-group" aria-labelledby="set-h-ai">
         <h3 id="set-h-ai">AI suggestions</h3>
-        <p>Suggestions propose a title, category, folder and tags for new documents. You review every one before anything changes.</p>
+        <p>Suggest titles, folders, categories, and tags on import.</p>
         <CurrentState ai={ai} />
         <fieldset className="set-field">
           <legend>Provider</legend>
@@ -85,10 +107,76 @@ export function AiSection() {
           ))}
         </fieldset>
         <SaveNote note={note} at="provider" />
+        {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} setNote={setNote} keepOpen={() => setChoice('cli')} />}
+      </section>
+
+      <section className="set-group" aria-labelledby="set-h-lang">
+        <h3 id="set-h-lang">Organization &amp; title language</h3>
         <label className="set-label-block">
-          <span className="set-label">Suggested name language</span>
+          <span className="set-label">Organization language</span>
           <select
             className="set-input"
+            value={ai.taxonomyLanguage || 'en'}
+            onChange={(e) => {
+              const taxonomyLanguage = e.target.value;
+              void save(
+                'taxonomyLanguage',
+                (s) => ({ ...s, ai: { ...s.ai, taxonomyLanguage } }),
+                `Folders, categories and tags will use ${titleLanguageLabel(taxonomyLanguage)}`,
+              );
+            }}
+          >
+            {ORGANIZATION_LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>{l.label}</option>
+            ))}
+          </select>
+          <span className="set-hint">Used for all suggested folders, categories, tags, and roles.</span>
+        </label>
+        <SaveNote note={note} at="taxonomyLanguage" />
+        <TranslateCatalog taxonomyLanguage={ai.taxonomyLanguage || 'en'} />
+
+        <fieldset className="set-field">
+          <legend>Taxonomy strictness</legend>
+          <div className="set-seg">
+            <label>
+              <input
+                type="radio"
+                name="set-taxonomy-strict"
+                checked={!ai.taxonomyStrict}
+                onChange={() =>
+                  void save(
+                    'taxonomyStrict',
+                    (s) => ({ ...s, ai: { ...s.ai, taxonomyStrict: false } }),
+                    'Reuses existing folders and categories first, suggests new when needed',
+                  )
+                }
+              />
+              Reuse first, suggest new
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="set-taxonomy-strict"
+                checked={ai.taxonomyStrict}
+                onChange={() =>
+                  void save(
+                    'taxonomyStrict',
+                    (s) => ({ ...s, ai: { ...s.ai, taxonomyStrict: true } }),
+                    'Strict: existing folders & categories only',
+                  )
+                }
+              />
+              Strict (existing only)
+            </label>
+          </div>
+        </fieldset>
+        <SaveNote note={note} at="taxonomyStrict" />
+
+        <label className="set-label-block">
+          <span className="set-label">Document title language</span>
+          <select
+            className="set-input"
+            aria-label="Document title language (Suggested name language)"
             value={ai.titleLanguage === 'auto' ? '' : ai.titleLanguage}
             onChange={(e) => {
               const titleLanguage = e.target.value;
@@ -103,13 +191,344 @@ export function AiSection() {
               <option key={l.code || 'auto'} value={l.code}>{l.label}</option>
             ))}
           </select>
-          <span className="set-hint">AI writes an explanatory title so you know what is inside without opening the file.</span>
         </label>
         <SaveNote note={note} at="titleLanguage" />
-        {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} setNote={setNote} keepOpen={() => setChoice('cli')} />}
       </section>
+
+      <DuplicateCleanup taxonomyLanguage={ai.taxonomyLanguage || 'en'} />
       <Exclusions ai={ai} save={save} note={note} />
     </>
+  );
+}
+
+const KIND_LABEL: Record<TaxonomyDuplicateGroup['kind'], string> = {
+  category: 'Category',
+  tag: 'Tag',
+  folder: 'Folder',
+};
+
+type ExecutedTranslationOp =
+  | { op: 'merge'; undoId: string }
+  | {
+      op: 'rename';
+      kind: CatalogTranslationStep['kind'];
+      id: string;
+      previousName: string;
+      parentId: string | null;
+      color: string | null;
+    };
+
+function TranslateCatalog({ taxonomyLanguage }: { taxonomyLanguage: string }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const showToast = useApp((s) => s.showToast);
+  const sidebar = useSidebar().data;
+  const steps = useMemo(
+    () => (sidebar ? planCatalogTranslation(sidebar, taxonomyLanguage) : []),
+    [sidebar, taxonomyLanguage],
+  );
+  const [unchecked, setUnchecked] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastRun, setLastRun] = useState<{
+    ops: ExecutedTranslationOp[];
+    count: number;
+    langLabel: string;
+    partial: boolean;
+  } | null>(null);
+
+  if (steps.length === 0 && !lastRun && !error) return null;
+
+  const langLabel = shortLanguageLabel(taxonomyLanguage);
+  const stepKey = (id: string) => `${taxonomyLanguage}:${id}`;
+  const checkedSteps = steps.filter((s) => !unchecked[stepKey(s.id)]);
+  const selectedCount = checkedSteps.length;
+
+  const renameEntity = async (
+    kind: CatalogTranslationStep['kind'],
+    id: string,
+    name: string,
+    parentId: string | null,
+    color: string | null,
+  ) => {
+    if (kind === 'folder') {
+      await client.saveFolder({ id, name, parentId: parentId ?? undefined });
+    } else if (kind === 'category') {
+      await client.saveCategory({ id, name, color: color ?? undefined });
+    } else {
+      await client.saveTag({ id, name });
+    }
+  };
+
+  const runTranslate = async () => {
+    if (checkedSteps.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const ops: ExecutedTranslationOp[] = [];
+    let count = 0;
+    const ordered = orderTranslationStepsForExecution(checkedSteps);
+    try {
+      for (const step of ordered) {
+        if (step.action === 'merge') {
+          const receipt = await client.deleteEntity({
+            kind: step.kind,
+            id: step.source.id,
+            replaceWith: step.targetId!,
+            dryRun: false,
+            mutationId: mutationId(),
+          });
+          if (receipt.undoId) ops.push({ op: 'merge', undoId: receipt.undoId });
+        } else {
+          await renameEntity(step.kind, step.source.id, step.targetName, step.source.parentId, step.source.color);
+          ops.push({
+            op: 'rename',
+            kind: step.kind,
+            id: step.source.id,
+            previousName: step.source.name,
+            parentId: step.source.parentId,
+            color: step.source.color,
+          });
+        }
+        count++;
+      }
+      setLastRun({ ops, count, langLabel, partial: false });
+      await qc.invalidateQueries();
+      showToast(`Translated ${count} catalog ${count === 1 ? 'item' : 'items'} to ${langLabel}`);
+    } catch (e) {
+      if (ops.length > 0) {
+        setLastRun({ ops, count, langLabel, partial: true });
+      }
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoTranslate = async () => {
+    if (!lastRun || lastRun.ops.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const remaining = [...lastRun.ops];
+    try {
+      while (remaining.length > 0) {
+        const op = remaining[remaining.length - 1];
+        if (op.op === 'merge') {
+          await client.undo(op.undoId);
+        } else {
+          await renameEntity(op.kind, op.id, op.previousName, op.parentId, op.color);
+        }
+        remaining.pop();
+      }
+      setLastRun(null);
+      await qc.invalidateQueries();
+      showToast('Catalog translation undone');
+    } catch (e) {
+      setLastRun(remaining.length > 0 ? { ...lastRun, ops: remaining } : null);
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="set-translate" role="region" aria-label="Translate existing catalog">
+      <div className="set-translate-head">
+        <span className="set-strong">Translate existing folders, categories &amp; tags</span>
+      </div>
+
+      {error && (
+        <p className="set-error" role="alert">{error}</p>
+      )}
+
+      {lastRun && (
+        <div className="set-result set-cleanup-done" role="status">
+          <span className="set-cleanup-done-text">
+            {lastRun.partial
+              ? `Translated ${lastRun.count} ${lastRun.count === 1 ? 'item' : 'items'} before an error occurred.`
+              : `Translated ${lastRun.count} ${lastRun.count === 1 ? 'item' : 'items'} to ${lastRun.langLabel}.`}
+          </span>
+          <Button onClick={() => void undoTranslate()} disabled={busy}>
+            Undo
+          </Button>
+        </div>
+      )}
+
+      {steps.length > 0 && (
+        <>
+          <div className="set-translate-list">
+            {steps.map((step) => (
+              <div key={step.id} className="set-translate-row">
+                <Checkbox
+                  checked={!unchecked[stepKey(step.id)]}
+                  disabled={busy}
+                  onChange={(e) => setUnchecked((prev) => ({ ...prev, [stepKey(step.id)]: !e.target.checked }))}
+                >
+                  <span className="set-translate-meta">
+                    <span className="set-cleanup-kind">{KIND_LABEL[step.kind]}</span>
+                    <span className="set-cleanup-sources">{step.source.displayPath}</span>
+                    <span className="set-cleanup-target">
+                      {step.action === 'merge'
+                        ? `→ Merge into ${step.targetDisplay ?? step.targetName}`
+                        : `→ ${step.targetName}`}
+                    </span>
+                  </span>
+                </Checkbox>
+              </div>
+            ))}
+          </div>
+          <div className="set-row">
+            <Button variant="accent" disabled={selectedCount === 0 || busy} onClick={() => void runTranslate()}>
+              Translate {selectedCount} {selectedCount === 1 ? 'item' : 'items'} to {langLabel}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const showToast = useApp((s) => s.showToast);
+  const sidebar = useSidebar().data;
+  const groups = useMemo(
+    () => (sidebar ? findTaxonomyDuplicates(sidebar, taxonomyLanguage) : []),
+    [sidebar, taxonomyLanguage],
+  );
+  const [unchecked, setUnchecked] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastMerge, setLastMerge] = useState<{ undoIds: string[]; count: number; partial: boolean } | null>(null);
+
+  const checkedGroups = groups.filter((g) => !unchecked[g.id]);
+  const selectedCount = checkedGroups.length;
+
+  const runMerge = async () => {
+    if (checkedGroups.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const undoIds: string[] = [];
+    let mergedCount = 0;
+    const ordered = [...checkedGroups].sort((a, b) =>
+      a.kind === 'folder' && b.kind === 'folder' ? b.depth - a.depth : 0,
+    );
+    try {
+      for (const group of ordered) {
+        for (const src of group.sources) {
+          const receipt = await client.deleteEntity({
+            kind: group.kind,
+            id: src.id,
+            replaceWith: group.target.id,
+            dryRun: false,
+            mutationId: mutationId(),
+          });
+          if (receipt.undoId) undoIds.push(receipt.undoId);
+          mergedCount++;
+        }
+      }
+      if (undoIds.length > 0) {
+        setLastMerge({ undoIds, count: mergedCount, partial: false });
+      }
+      await qc.invalidateQueries();
+      if (mergedCount === 1 && undoIds.length === 1) {
+        showToast(`Merged “${ordered[0].sources[0].name}” into “${ordered[0].target.name}”`, undoIds[0]);
+      } else if (mergedCount > 0) {
+        showToast(`Merged ${mergedCount} bilingual duplicate${mergedCount === 1 ? '' : 's'}`);
+      }
+    } catch (e) {
+      if (undoIds.length > 0) {
+        setLastMerge({ undoIds, count: mergedCount, partial: true });
+      }
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoMerge = async () => {
+    if (!lastMerge || lastMerge.undoIds.length === 0 || busy) return;
+    setBusy(true);
+    setError(null);
+    const remaining = [...lastMerge.undoIds];
+    try {
+      while (remaining.length > 0) {
+        const id = remaining[remaining.length - 1];
+        await client.undo(id);
+        remaining.pop();
+      }
+      setLastMerge(null);
+      await qc.invalidateQueries();
+      showToast('Duplicate merge undone');
+    } catch (e) {
+      setLastMerge(remaining.length > 0 ? { ...lastMerge, undoIds: remaining } : null);
+      await qc.invalidateQueries();
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="set-group" aria-labelledby="set-h-cleanup">
+      <h3 id="set-h-cleanup">Bilingual duplicate cleanup</h3>
+      <p>Merge split folders, categories, and tags across languages.</p>
+
+      {error && (
+        <p className="set-error" role="alert">{error}</p>
+      )}
+
+      {lastMerge && (
+        <div className="set-result set-cleanup-done" role="status">
+          <span className="set-cleanup-done-text">
+            {lastMerge.partial
+              ? `Merged ${lastMerge.count} ${lastMerge.count === 1 ? 'duplicate' : 'duplicates'} before an error occurred.`
+              : `Merged ${lastMerge.count} bilingual ${lastMerge.count === 1 ? 'duplicate' : 'duplicates'}.`}
+          </span>
+          <Button onClick={() => void undoMerge()} disabled={busy}>
+            Undo merge
+          </Button>
+        </div>
+      )}
+
+      {groups.length === 0 ? (
+        !lastMerge && (
+          <p className="set-hint">No duplicates found.</p>
+        )
+      ) : (
+        <>
+          <div className="set-cleanup-list">
+            {groups.map((group) => (
+              <div key={group.id} className="set-cleanup-row">
+                <Checkbox
+                  checked={!unchecked[group.id]}
+                  disabled={busy}
+                  onChange={(e) => setUnchecked((prev) => ({ ...prev, [group.id]: !e.target.checked }))}
+                >
+                  <span className="set-cleanup-meta">
+                    <span className="set-cleanup-kind">{KIND_LABEL[group.kind]}</span>
+                    <span className="set-cleanup-sources">
+                      {group.sources.map((s) => `“${s.name}” (${s.documentCount})`).join(' + ')}
+                    </span>
+                    <span className="set-cleanup-target">
+                      → Merge into {group.target.name} ({group.target.documentCount} {group.target.documentCount === 1 ? 'doc' : 'docs'})
+                    </span>
+                  </span>
+                </Checkbox>
+              </div>
+            ))}
+          </div>
+          <div className="set-row">
+            <Button variant="primary" disabled={selectedCount === 0 || busy} onClick={() => void runMerge()}>
+              Merge {selectedCount} selected (Undoable)
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -118,10 +537,10 @@ function CurrentState({ ai }: { ai: AiSettings }) {
   const [tone, title, detail] =
     ai.provider === 'cli'
       ? ['cloud', `Sends text to ${agentName(ai.cliPreset, ai.cliCommand)}`,
-        `Turned on ${ai.disclosureAcceptedAt ? when(ai.disclosureAcceptedAt) : ''} after you reviewed what is sent. Document text goes to the agent’s provider.`]
+        `Active${ai.disclosureAcceptedAt ? ` since ${when(ai.disclosureAcceptedAt)}` : ''} · sends extracted text to cloud.`]
       : ai.provider === 'rules'
-        ? ['local', 'On this device', 'Rules run on this computer. Nothing is sent anywhere.']
-        : ['off', 'Off', 'No suggestions are made and nothing is sent anywhere.'];
+        ? ['local', 'On this device', 'Local rules only. Nothing leaves this device.']
+        : ['off', 'Off', 'Suggestions disabled.'];
   return (
     <div className="set-state" data-tone={tone}>
       <span className="set-dot" aria-hidden="true" />
@@ -139,34 +558,21 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   const ai = settings.ai;
   const on = ai.provider === 'cli';
   const agents = useQuery({ queryKey: setKeys.agents, queryFn: () => client.detectCliAgents(), staleTime: Infinity });
-  const docs = useQuery({
-    queryKey: setKeys.previewDocs,
-    queryFn: () => client.listDocuments({ scope: { kind: 'library' }, filters: emptyFilters(), sort: 'recentlyAdded', limit: 200 }),
-  });
   const [preset, setPreset] = useState(ai.cliPreset);
   const [command, setCommand] = useState(ai.cliCommand);
-  const [docId, setDocId] = useState('');
-  const doc = docs.data?.items.find((d) => d.id === docId);
-  // ponytail: direct folder only; the core decides for subfolders. Hint only, the core enforces exclusions.
-  const keptLocal = !!doc && ((doc.categoryId !== null && ai.excludedCategoryIds.includes(doc.categoryId)) ||
-    (doc.folderId !== null && ai.excludedFolderIds.includes(doc.folderId)));
-  const preview = useQuery({
-    queryKey: ['set-preview', docId, ai.titleLanguage, ai.excludedCategoryIds, ai.excludedFolderIds],
-    queryFn: () => client.previewSuggestionPayload(docId),
-    enabled: !!docId && !keptLocal,
-  });
+  const [confirming, setConfirming] = useState(false);
 
   const name = agentName(preset, command);
   const info = (p: CliPreset) => agents.data?.find((a) => a.preset === p);
   const runnable = preset === 'custom' ? !!command.trim() : !!info(preset)?.found;
-  const canEnable = !on && runnable && !keptLocal && preview.isSuccess;
+  const canEnable = !on && runnable;
 
   /** While on, a new target is saved at once; `secureAi` then turns the provider off and clears the acceptance. */
   const retarget = (p: CliPreset, c: string) => {
     if (on && (p !== ai.cliPreset || c !== ai.cliCommand)) {
       keepOpen();
       void save('target', (s) => ({ ...s, ai: { ...s.ai, cliPreset: p, cliCommand: c } }),
-        `Suggestions are off until you review what is sent to ${agentName(p, c)}`);
+        `Suggestions are off until you confirm ${agentName(p, c)}`);
     }
   };
 
@@ -188,10 +594,10 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   };
 
   const detail = (p: CliPreset) => {
-    if (p === 'custom') return 'Any command that reads text on standard input and prints JSON.';
-    if (agents.isPending) return 'Looking for it…';
+    if (p === 'custom') return 'Reads prompt on stdin, prints JSON.';
+    if (agents.isPending) return 'Looking…';
     const a = info(p);
-    return a?.found ? `Found${a.path ? ` at ${a.path}` : ''}${a.version ? `, version ${a.version}` : ''}` : 'Not found on this computer';
+    return a?.found ? `${a.version ? `v${a.version} · ` : ''}${a.path ?? 'Installed'}` : 'Not installed';
   };
 
   return (
@@ -199,7 +605,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       <fieldset className="set-field">
         <legend>Agent</legend>
         {PRESETS.map((p) => (
-          <label key={p.id} className="set-radio">
+          <label key={p.id} className="set-radio set-agent-radio">
             <input
               type="radio"
               name="set-preset"
@@ -209,6 +615,7 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
                 retarget(p.id, p.id === 'custom' ? command.trim() : ai.cliCommand);
               }}
             />
+            <AgentIcon preset={p.id} />
             <span>
               <span className="set-strong">{p.label}</span>
               <span className={`set-hint${p.id !== 'custom' && agents.data && !info(p.id)?.found ? ' set-error' : ''}`}>{detail(p.id)}</span>
@@ -231,53 +638,41 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       )}
       <SaveNote note={note} at="target" />
 
-      <div className="set-disclosure" role="group" aria-labelledby="set-h-disclose">
-        <h4 id="set-h-disclose">{on ? `What is sent to ${name}` : 'Before you turn this on'}</h4>
-        <p>
-          {name} runs on this computer, but it usually sends what it reads to its provider’s cloud service to work out an
-          answer. For each document Folio asks about, it would send the text shown below: text from the first pages, the
-          original filename and the names of your folders, categories, tags and people. It never sends the file itself or
-          where it is stored, and the agent gets no access to your files or commands. Documents in categories and folders
-          you keep local are never sent. What the provider does with the text is governed by its own terms.
-        </p>
-        <label className="set-label-block">
-          <span className="set-label">See exactly what would be sent for</span>
-          <select className="set-input" value={docId} onChange={(e) => setDocId(e.target.value)}>
-            <option value="">Choose a document…</option>
-            {docs.data?.items.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-          </select>
-        </label>
-        {keptLocal ? (
-          <p className="set-hint">This document is kept local, so nothing from it would be sent.</p>
-        ) : preview.isError ? (
-          <p className="set-error" role="alert">{errorText(preview.error)}</p>
-        ) : preview.data ? (
-          <>
-            <span className="set-hint">
-              {preview.data.text.length.toLocaleString()} characters, including {preview.data.candidateCount} folder, category, tag and person names to choose from:
-            </span>
-            {/* Rendered as text, never markup: React escapes it. */}
-            <pre className="set-payload" tabIndex={0} aria-label="Text that would be sent">{preview.data.text}</pre>
-          </>
-        ) : docId ? (
-          <p className="subtle">Preparing preview…</p>
-        ) : null}
+      <p className="set-cli-note">
+        <Icon name="alert" size={14} />
+        <span>
+          Sends page text and catalog names to {name} (kept-local items stay local).
+        </span>
+      </p>
+      {!on && (
         <div className="set-row">
-          {!on && (
-            <Button variant="accent" disabled={!canEnable} onClick={() => void enable()}>
-              Turn on and send text to {name}
-            </Button>
-          )}
+          <Button variant="accent" disabled={!canEnable} onClick={() => setConfirming(true)}>
+            Turn on and send text to {name}
+          </Button>
           <SaveNote note={note} at="enable" />
         </div>
-        {!on && !canEnable && (
-          <span className="set-hint">
-            {!runnable
-              ? preset === 'custom' ? 'Enter the command to run.' : `${name} was not found. Install it or choose another agent.`
-              : 'Step 1: Choose any document above to preview what text is sent, then click Turn on.'}
-          </span>
-        )}
-      </div>
+      )}
+      {on && <SaveNote note={note} at="enable" />}
+      {!on && !runnable && (
+        <span className="set-hint">
+          {preset === 'custom' ? 'Enter a command to run.' : `${name} is not installed.`}
+        </span>
+      )}
+      {confirming && (
+        <ConfirmDialog
+          title={`Enable ${name}?`}
+          body={`Folio will run ${name} locally and send extracted page text and catalog names to its cloud provider. Kept-local items stay local.`}
+          detail={preset === 'custom' ? command.trim() : (info(preset)?.path ?? undefined)}
+          confirmLabel={`Enable ${name}`}
+          confirmVariant="accent"
+          icon="alert"
+          onConfirm={() => {
+            setConfirming(false);
+            void enable();
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
     </div>
   );
 }
@@ -292,7 +687,7 @@ function Exclusions({ ai, save, note }: { ai: AiSettings; save: Save; note: Note
   return (
     <section className="set-group" aria-labelledby="set-h-local">
       <h3 id="set-h-local">Keep local</h3>
-      <p>Documents filed in these categories or folders are never sent to a CLI agent, for example health, tax or finance papers.</p>
+      <p>Never sent to cloud AI agents.</p>
       <Picker label="Categories" add="Add category" options={categories} value={ai.excludedCategoryIds} onChange={(ids) => set('excludedCategoryIds', ids)} />
       <SaveNote note={note} at="excludedCategoryIds" />
       <Picker label="Folders" add="Add folder" options={folders} value={ai.excludedFolderIds} onChange={(ids) => set('excludedFolderIds', ids)} />

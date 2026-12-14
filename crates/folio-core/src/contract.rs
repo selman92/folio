@@ -510,6 +510,52 @@ contract! {
         /// Background processing is paused (`setProcessingPaused`).
         pub processing_paused: bool,
     }
+
+    pub struct HomeCategorySlice {
+        /// `None` for active documents without a category (`Uncategorized`).
+        pub category_id: Option<String>,
+        pub name: String,
+        pub color: Option<String>,
+        pub count: u32,
+        pub bytes: u64,
+    }
+
+    pub struct HomeMonthPoint {
+        /// `YYYY-MM` UTC month key.
+        pub month: String,
+        /// Active documents whose `added_at` falls in this month.
+        pub added_count: u32,
+        /// Active documents whose printed `doc_date` falls in this month.
+        pub doc_date_count: u32,
+    }
+
+    pub struct HomeAttentionCounts {
+        pub needs_password: u32,
+        pub poor_scan: u32,
+        pub ocr_unavailable: u32,
+        pub failed_jobs: u32,
+        /// Distinct active documents carrying any recovery flag (`needsPassword`, `poorScan`, `ocrUnavailable`, `previewUnavailable`, `originalMissing`).
+        pub total_flagged_docs: u32,
+    }
+
+    pub struct HomeSummary {
+        pub document_count: u32,
+        pub total_bytes: u64,
+        pub inbox_count: u32,
+        pub unfiled_count: u32,
+        pub starred_count: u32,
+        pub indexed_count: u32,
+        pub pending_jobs: u32,
+        pub added_this_month: u32,
+        pub added_last_month: u32,
+        pub needs_review_count: u32,
+        pub attention: HomeAttentionCounts,
+        pub categories: Vec<HomeCategorySlice>,
+        /// Chronological 12-month series ending with the current UTC month (`YYYY-MM`).
+        pub activity: Vec<HomeMonthPoint>,
+        /// Up to 6 active documents needing review (flagged documents prioritized first, then `review_state = 'inbox'`, newest `added_at` first).
+        pub needs_review_items: Vec<DocumentRecord>,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -846,24 +892,6 @@ contract! {
         pub ocr_languages: Vec<String>,
     }
 
-    #[derive(Default)]
-    #[serde(default)]
-    pub struct AiSettings {
-        pub provider: AiProvider,
-        pub cli_preset: CliPreset,
-        /// Command template for `custom`; ignored for the presets.
-        pub cli_command: String,
-        /// When the user accepted the cloud disclosure; `cli` requires it. Set only by
-        /// `enableCliProvider`; `updateSettings` ignores the value sent.
-        pub disclosure_accepted_at: Option<i64>,
-        /// Documents filed here are never sent to a CLI provider.
-        pub excluded_category_ids: Vec<String>,
-        pub excluded_folder_ids: Vec<String>,
-        /// Preferred language for suggested titles: empty or `"auto"` matches the document's
-        /// language; otherwise an ISO 639-1 code such as `"en"`, `"tr"`, `"de"`.
-        pub title_language: String,
-    }
-
     /// Off by default: suggestions are opt-in.
     #[derive(Default)]
     pub enum AiProvider {
@@ -880,6 +908,10 @@ contract! {
         #[default]
         Claude,
         Codex,
+        Agy,
+        Gemini,
+        Opencode,
+        Copilot,
         Custom,
     }
 
@@ -890,6 +922,52 @@ contract! {
         pub cli_preset: CliPreset,
         /// Command template for `custom`; ignored for the presets.
         pub cli_command: String,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct AiSettings {
+    pub provider: AiProvider,
+    pub cli_preset: CliPreset,
+    /// Command template for `custom`; ignored for the presets.
+    pub cli_command: String,
+    /// When the user accepted the cloud disclosure; `cli` requires it. Set only by
+    /// `enableCliProvider`; `updateSettings` ignores the value sent.
+    pub disclosure_accepted_at: Option<i64>,
+    /// Documents filed here are never sent to a CLI provider.
+    pub excluded_category_ids: Vec<String>,
+    pub excluded_folder_ids: Vec<String>,
+    /// Preferred language for suggested titles: empty or `"auto"` matches the document's
+    /// language; otherwise an ISO 639-1 code such as `"en"`, `"tr"`, `"de"`.
+    pub title_language: String,
+    /// Single fixed ISO 639-1 language code governing Folders, Categories, Tags, and Person Roles.
+    /// Defaults to `"en"`. Never `"auto"` or empty.
+    #[serde(default = "default_taxonomy_language")]
+    pub taxonomy_language: String,
+    /// When true, only existing folders/categories are allowed (drops proposed `newFolder` / `newCategory`).
+    #[serde(default)]
+    pub taxonomy_strict: bool,
+}
+
+fn default_taxonomy_language() -> String {
+    "en".to_owned()
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            provider: AiProvider::Off,
+            cli_preset: CliPreset::Claude,
+            cli_command: String::new(),
+            disclosure_accepted_at: None,
+            excluded_category_ids: Vec::new(),
+            excluded_folder_ids: Vec::new(),
+            title_language: String::new(),
+            taxonomy_language: default_taxonomy_language(),
+            taxonomy_strict: false,
+        }
     }
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import './App.css';
 import { NARROW_SPLIT, applyTheme, useApp } from './app/state';
 import { isFolioError, useClient } from './client';
+import { HomeView } from './home/HomeView';
 import { ImportHost } from './import/ImportHost';
 import { Inspector } from './inspector/Inspector';
 import { LibraryView } from './library/LibraryView';
@@ -24,6 +25,7 @@ type Presence = { mounted: boolean; closing: boolean };
  * with reader and inspector in an overlay (also used by Split when the window is too narrow).
  */
 export function App() {
+  const view = useApp((s) => s.view);
   const layout = useApp((s) => s.layout);
   const selectedId = useApp((s) => s.selectedId);
   const inspector = usePresence(useApp((s) => s.inspectorOpen));
@@ -36,7 +38,7 @@ export function App() {
   useEffect(() => installFocusRescue(), []);
   // Hide the split reader/inspector when nothing is selected (e.g. empty Inbox or empty folder)
   // so stale previews from another scope never linger and empty states get the full canvas.
-  const split = layout === 'split' && !narrowSplit && selectedId !== null;
+  const split = view === 'library' && layout === 'split' && !narrowSplit && selectedId !== null;
   const overlay = readerOpen && !split;
 
   return (
@@ -53,7 +55,7 @@ export function App() {
         <Topbar />
       </header>
       <main className="app-library" inert={overlay || drawer}>
-        <LibraryView />
+        {view === 'home' ? <HomeView /> : <LibraryView />}
       </main>
       {drawer && <div className="app-scrim" onMouseDown={() => useApp.getState().setNavOpen(false)} />}
       {split && (
@@ -277,7 +279,7 @@ function useFrameShortcuts() {
       if (e.key === 'Escape') {
         const narrow = !!window.matchMedia?.(NARROW_SPLIT).matches;
         if (s.navOpen && narrow) s.setNavOpen(false);
-        else if (s.readerOpen && (s.layout !== 'split' || narrow)) s.closeReader();
+        else if (s.readerOpen && (s.view === 'home' || s.layout !== 'split' || narrow)) s.closeReader();
         else if (s.query) s.setQuery('');
         else if (s.selection.length) s.setSelection([]);
         return;

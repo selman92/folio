@@ -71,6 +71,75 @@ export async function pickQuickImport(folderId = currentFolder()): Promise<void>
   }
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const comma = reader.result.indexOf(',');
+        resolve(comma >= 0 ? reader.result.slice(comma + 1) : reader.result);
+      } else {
+        reject(new Error('Could not read clipboard image'));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read clipboard image'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Stages pasted clipboard image blob(s) and immediately imports, OCRs, and processes them in Inbox. */
+export async function importClipboardImages(files: Blob[], folderId: string | null = null): Promise<void> {
+  const images = files.filter((f) => f.type.startsWith('image/')).slice(0, QUICK_IMPORT_LIMIT);
+  if (!images.length) return;
+  try {
+    const client = hostClient();
+    const staged: string[] = [];
+    for (const img of images) {
+      const dataBase64 = await blobToBase64(img);
+      const filename = 'name' in img && typeof (img as File).name === 'string' ? (img as File).name : undefined;
+      const path = await client.stageClipboardImage({
+        dataBase64,
+        mediaType: img.type || 'image/png',
+        filename,
+      });
+      staged.push(path);
+    }
+    if (staged.length) {
+      await runQuickImport(staged, folderId);
+    }
+  } catch (e) {
+    toast(errorText('Could not paste image', e));
+  }
+}
+
+/** Reads image(s) from the system clipboard via Async Clipboard API and imports them into Inbox. */
+export async function pasteFromClipboard(folderId: string | null = null): Promise<void> {
+  if (!navigator.clipboard?.read) {
+    toast('Press Ctrl+V to paste an image');
+    return;
+  }
+  try {
+    const items = await navigator.clipboard.read();
+    const blobs: Blob[] = [];
+    for (const item of items) {
+      const imgType =
+        item.types.find((t) => t === 'image/png') ??
+        item.types.find((t) => t === 'image/jpeg' || t === 'image/webp') ??
+        item.types.find((t) => t.startsWith('image/'));
+      if (imgType) {
+        blobs.push(await item.getType(imgType));
+      }
+    }
+    if (!blobs.length) {
+      toast('No image found on the clipboard');
+      return;
+    }
+    await importClipboardImages(blobs, folderId);
+  } catch {
+    toast('Press Ctrl+V to paste an image');
+  }
+}
+
 /**
  * Dropped paths (files or folders):
  * - Option A: loose files (<= QUICK_IMPORT_LIMIT) dropped in Inbox or a folder quick-import inline.

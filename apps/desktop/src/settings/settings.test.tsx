@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp, type SettingsSection } from '../app/state';
 import { ClientProvider, createMockClient, type DocumentClient, type Settings } from '../client';
+import { ORGANIZATION_LANGUAGES, TITLE_LANGUAGES } from './AiSection';
 import { SettingsHost } from './SettingsHost';
 import { secureAi } from './shared';
 
@@ -45,30 +46,29 @@ function expectNoCliEnableThroughUpdate(update: { mock: { calls: [Settings][] } 
 }
 
 describe('AI opt-in', () => {
-  it('turns the CLI provider on only through enableCliProvider, after the disclosure', async () => {
+  it('turns the CLI provider on only through enableCliProvider, after the brief warning', async () => {
     const client = createMockClient();
-    client.previewSuggestionPayload = async () => ({ provider: 'off', text: 'Page 1: <img src=x onerror=alert(1)> deposit', candidateCount: 3 });
     const update = vi.spyOn(client, 'updateSettings');
     const enableCli = vi.spyOn(client, 'enableCliProvider');
     setup('ai', client);
 
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
-    await screen.findByText(/Found at C:\\Tools\\claude.exe/);
-    expect(screen.getByText(/usually sends what it reads to its provider’s cloud service/)).toBeTruthy();
+    await screen.findByText(/C:\\Tools\\claude\.exe/);
+    expect(screen.getByText(/Sends page text and catalog names to Claude Code/)).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /See exactly/ })).toBeNull();
     const enable = button('Turn on and send text to Claude Code');
-    expect(enable.disabled).toBe(true);
+    await waitFor(() => expect(enable.disabled).toBe(false));
     expect(update).not.toHaveBeenCalled();
     expect(screen.getByText('Now: Off')).toBeTruthy();
 
-    // The payload preview is plain text, never markup.
-    const select = screen.getByRole('combobox', { name: /See exactly what would be sent/ });
-    fireEvent.change(select, { target: { value: 'd_lease' } });
-    const payload = await screen.findByLabelText('Text that would be sent');
-    expect(payload.textContent).toBe('Page 1: <img src=x onerror=alert(1)> deposit');
-    expect(document.querySelector('img')).toBeNull();
-
-    await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Enable Claude Code?' });
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
+    expect(enableCli).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Enable Claude Code?' })).toBeNull();
+
+    fireEvent.click(enable);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Claude Code?' })).getByRole('button', { name: 'Enable Claude Code' }));
     await waitFor(() => expect(enableCli).toHaveBeenCalledTimes(1));
     expect(enableCli.mock.calls[0][0]).toEqual({ cliPreset: 'claude', cliCommand: '' });
     expect(update).not.toHaveBeenCalled();
@@ -78,19 +78,17 @@ describe('AI opt-in', () => {
 
   it('a declined host confirmation leaves the provider off with a calm note', async () => {
     const client = createMockClient();
-    client.previewSuggestionPayload = async () => ({ provider: 'off', text: 'deposit', candidateCount: 1 });
     client.enableCliProvider = async () => {
       throw { class: 'invalid', message: 'you chose not to turn on the CLI agent' };
     };
     const update = vi.spyOn(client, 'updateSettings');
     setup('ai', client);
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
-    await screen.findByText(/Found at C:\\Tools\\claude.exe/);
-    fireEvent.change(screen.getByRole('combobox', { name: /See exactly/ }), { target: { value: 'd_lease' } });
-    await screen.findByLabelText('Text that would be sent');
+    await screen.findByText(/C:\\Tools\\claude\.exe/);
     const enable = button('Turn on and send text to Claude Code');
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Claude Code?' })).getByRole('button', { name: 'Enable Claude Code' }));
     expect(await screen.findByText(/Not turned on; suggestions stay off\. You chose not to turn on the CLI agent/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('Now: Off')).toBeTruthy();
@@ -102,15 +100,37 @@ describe('AI opt-in', () => {
     setup('ai');
     fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
     fireEvent.click(await screen.findByRole('radio', { name: /^Codex/ }));
-    fireEvent.change(screen.getByRole('combobox', { name: /See exactly/ }), { target: { value: 'd_lease' } });
-    await screen.findByLabelText('Text that would be sent');
     expect(button('Turn on and send text to Codex').disabled).toBe(true);
-    expect(screen.getByText(/Codex was not found/)).toBeTruthy();
+    expect(screen.getByText(/Codex is not installed/)).toBeTruthy();
 
     fireEvent.click(radio(/^Custom command/));
     expect(button(/Turn on and send text to a custom command/).disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Command' }), { target: { value: 'my-agent --json' } });
     expect(button('Turn on and send text to my-agent').disabled).toBe(false);
+  });
+
+  it('renders icons for all supported agents and enables Gemini CLI preset', async () => {
+    const client = createMockClient();
+    const enableCli = vi.spyOn(client, 'enableCliProvider');
+    setup('ai', client);
+
+    fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
+    await screen.findByText(/C:\\Tools\\gemini\.cmd/);
+
+    for (const preset of ['claude', 'codex', 'agy', 'gemini', 'opencode', 'copilot', 'custom']) {
+      expect(document.querySelector(`.set-agent-icon[data-agent="${preset}"] svg`)).toBeTruthy();
+    }
+    expect(screen.getByRole('radio', { name: /^Antigravity \(agy\).*1\.5\.30/ })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /^OpenCode/ })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /^GitHub Copilot/ })).toBeTruthy();
+
+    fireEvent.click(radio(/^Gemini CLI/));
+    const enable = button('Turn on and send text to Gemini CLI');
+    await waitFor(() => expect(enable.disabled).toBe(false));
+    fireEvent.click(enable);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Gemini CLI?' })).getByRole('button', { name: 'Enable Gemini CLI' }));
+    await waitFor(() => expect(enableCli).toHaveBeenCalledWith({ cliPreset: 'gemini', cliCommand: '' }));
+    expect(await screen.findByText('Now: Sends text to Gemini CLI')).toBeTruthy();
   });
 
   it('turning the provider off clears the acceptance', async () => {
@@ -133,9 +153,8 @@ describe('AI opt-in', () => {
     fireEvent.blur(field);
     await waitFor(async () =>
       expect((await client.getSettings()).ai).toMatchObject({ provider: 'off', cliCommand: 'new-agent --json', disclosureAcceptedAt: null }));
-    // The disclosure is shown again for the new command.
-    expect(await screen.findByText(/Suggestions are off until you review what is sent to new-agent/)).toBeTruthy();
-    expect(button('Turn on and send text to new-agent').disabled).toBe(true);
+    expect(await screen.findByText(/Suggestions are off until you confirm new-agent/)).toBeTruthy();
+    expect(button('Turn on and send text to new-agent').disabled).toBe(false);
     expectNoCliEnableThroughUpdate(update, null);
 
     const other = await cliOnClient();
@@ -147,7 +166,7 @@ describe('AI opt-in', () => {
 
   it('secureAi never lets updateSettings turn the CLI on or write an acceptance', () => {
     const base: Settings = {
-      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '' },
+      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false },
       hideThumbnails: false,
       ocrLanguages: ['eng'],
     };
@@ -284,7 +303,7 @@ describe('Backup, restore and export', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Export everything/ }));
     fireEvent.click(button('Choose destination'));
     await screen.findByText('D:\\Folio backups');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Name files by their title/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Use document titles as filenames/ }));
     fireEvent.click(radio(/Keep both/));
     fireEvent.click(button('Export'));
     expect(await screen.findByText(/Exported 10 files/)).toBeTruthy();
@@ -336,5 +355,200 @@ describe('General and import', () => {
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Import' }));
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
     expect(useApp.getState().settings).toBe('telegram');
+  });
+});
+
+describe('Organization language, strictness & bilingual duplicate cleanup', () => {
+  it('excludes auto/empty from ORGANIZATION_LANGUAGES while preserving TITLE_LANGUAGES', () => {
+    expect(TITLE_LANGUAGES.some((l) => l.code === '')).toBe(true);
+    expect(ORGANIZATION_LANGUAGES.some((l) => l.code === '' || l.code === 'auto')).toBe(false);
+    expect(ORGANIZATION_LANGUAGES.length).toBe(TITLE_LANGUAGES.length - 1);
+  });
+
+  it('persists taxonomyLanguage, taxonomyStrict, and titleLanguage and updates suggestion payloads', async () => {
+    const client = createMockClient();
+    setup('ai', client);
+
+    const orgSelect = await screen.findByRole<HTMLSelectElement>('combobox', { name: /Organization language/ });
+    const orgValues = Array.from(orgSelect.options).map((o) => o.value);
+    expect(orgValues).not.toContain('');
+    expect(orgValues).not.toContain('auto');
+    expect(orgSelect.value).toBe('en');
+
+    const titleSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: /Document title language/ });
+    expect(titleSelect.value).toBe('');
+
+    fireEvent.change(orgSelect, { target: { value: 'tr' } });
+    await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
+    expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Organization language: tr');
+
+    fireEvent.click(radio(/Strict \(existing only\)/));
+    await waitFor(async () => expect((await client.getSettings()).ai.taxonomyStrict).toBe(true));
+    expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Taxonomy strictness: strict');
+
+    fireEvent.change(titleSelect, { target: { value: 'de' } });
+    await waitFor(async () => expect((await client.getSettings()).ai.titleLanguage).toBe('de'));
+  });
+
+  it('detects bilingual & nested folder duplicates, merges bottom-up via deleteEntity, and supports reverse Undo', async () => {
+    const client = createMockClient();
+    const receiptCat = (await client.getSidebar()).categories.find((c) => c.name === 'Receipt')!;
+    const receiptFld = await client.saveFolder({ name: 'Receipts' });
+    const groceriesFld = await client.saveFolder({ name: 'Groceries', parentId: receiptFld.id });
+    const fisCat = await client.saveCategory({ name: 'Fiş' });
+    const faturaTag = await client.saveTag({ name: 'Fatura' });
+    const invoiceTag = await client.saveTag({ name: 'Invoice' });
+    const fislerFld = await client.saveFolder({ name: 'Fişler' });
+    const marketFld = await client.saveFolder({ name: 'Market', parentId: fislerFld.id });
+
+    const delSpy = vi.spyOn(client, 'deleteEntity');
+    const undoSpy = vi.spyOn(client, 'undo');
+    setup('ai', client);
+
+    const cleanupSection = await screen.findByRole('region', { name: 'Bilingual duplicate cleanup' });
+    expect(await within(cleanupSection).findByText(/“Fiş”/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/→ Merge into Receipt \(/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/“Fatura”/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/→ Merge into Invoice \(/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/“Fişler \/ Market”/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/→ Merge into Receipts \/ Groceries \(/)).toBeTruthy();
+
+    const boxes = within(cleanupSection).getAllByRole<HTMLInputElement>('checkbox');
+    expect(boxes).toHaveLength(4);
+    expect(boxes.every((b) => b.checked)).toBe(true);
+    expect(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected (Undoable)' })).toBeTruthy();
+
+    // Uncheck one group and verify count updates, then re-check.
+    fireEvent.click(boxes[0]);
+    expect(within(cleanupSection).getByRole('button', { name: 'Merge 3 selected (Undoable)' })).toBeTruthy();
+    fireEvent.click(boxes[0]);
+
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected (Undoable)' }));
+
+    await waitFor(() => expect(delSpy).toHaveBeenCalledTimes(4));
+    // Deepest folder (Market -> Groceries) MUST be merged before parent folder (Fişler -> Receipts).
+    const folderCalls = delSpy.mock.calls.filter(([req]) => req.kind === 'folder').map(([req]) => req);
+    expect(folderCalls.map((c) => [c.id, c.replaceWith])).toEqual([
+      [marketFld.id, groceriesFld.id],
+      [fislerFld.id, receiptFld.id],
+    ]);
+    expect(delSpy.mock.calls.some(([req]) => req.kind === 'category' && req.id === fisCat.id && req.replaceWith === receiptCat.id && !req.dryRun)).toBe(true);
+    expect(delSpy.mock.calls.some(([req]) => req.kind === 'tag' && req.id === faturaTag.id && req.replaceWith === invoiceTag.id && !req.dryRun)).toBe(true);
+
+    const undoBtn = await within(cleanupSection).findByRole('button', { name: 'Undo merge' });
+    expect(within(cleanupSection).getByText(/Merged 4 bilingual duplicates/)).toBeTruthy();
+
+    const sidebarAfterMerge = await client.getSidebar();
+    expect(sidebarAfterMerge.categories.some((c) => c.id === fisCat.id)).toBe(false);
+    expect(sidebarAfterMerge.tags.some((t) => t.id === faturaTag.id)).toBe(false);
+    expect(sidebarAfterMerge.folders.some((f) => f.id === fislerFld.id || f.id === marketFld.id)).toBe(false);
+
+    // Undo restores in reverse order (last merged first -> parent folder before child folder).
+    const emittedUndoIds = (await Promise.all(delSpy.mock.results.map((r) => r.value))).map((v) => v.undoId);
+    fireEvent.click(undoBtn);
+    await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(4));
+    expect(undoSpy.mock.calls.map(([id]) => id)).toEqual([...emittedUndoIds].reverse());
+
+    await within(cleanupSection).findByRole('button', { name: 'Merge 4 selected (Undoable)' });
+    const sidebarAfterUndo = await client.getSidebar();
+    expect(sidebarAfterUndo.categories.some((c) => c.id === fisCat.id)).toBe(true);
+    expect(sidebarAfterUndo.folders.some((f) => f.id === marketFld.id)).toBe(true);
+  });
+
+  it('passes undoId to showToast on single-entity merge and preserves partial undoIds on mid-batch error', async () => {
+    const client = createMockClient();
+    const fisCat = await client.saveCategory({ name: 'Fiş' });
+    const faturaTag = await client.saveTag({ name: 'Fatura' });
+    await client.saveTag({ name: 'Invoice' });
+
+    // First test: single-group merge passes undoId to showToast.
+    const realDel = client.deleteEntity.bind(client);
+    setup('ai', client);
+    const cleanupSection = await screen.findByRole('region', { name: 'Bilingual duplicate cleanup' });
+    const boxes = await within(cleanupSection).findAllByRole<HTMLInputElement>('checkbox');
+    fireEvent.click(boxes[1]); // uncheck second group so only 1 entity merges
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 1 selected (Undoable)' }));
+
+    await waitFor(() => expect(useApp.getState().toast?.undoId).toBeTruthy());
+    await within(cleanupSection).findByRole('button', { name: 'Undo merge' });
+    // Undo via button so both groups exist again, then re-check the second group for partial-failure test.
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Undo merge' }));
+    await waitFor(async () => expect((await client.getSidebar()).categories.some((c) => c.id === fisCat.id)).toBe(true));
+    const boxesAfterUndo = await within(cleanupSection).findAllByRole<HTMLInputElement>('checkbox');
+    expect(boxesAfterUndo).toHaveLength(2);
+    fireEvent.click(boxesAfterUndo[1]);
+    await within(cleanupSection).findByRole('button', { name: 'Merge 2 selected (Undoable)' });
+
+    // Second test: fail on the 2nd deleteEntity call and verify first merge remains undoable.
+    let calls = 0;
+    client.deleteEntity = async (req) => {
+      calls++;
+      if (calls === 2) throw { class: 'conflict', message: 'a subfolder collision occurred' };
+      return realDel(req);
+    };
+    const undoSpy = vi.spyOn(client, 'undo');
+
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 2 selected (Undoable)' }));
+    const alert = await within(cleanupSection).findByRole('alert');
+    expect(alert.textContent).toBe('A subfolder collision occurred');
+    expect(within(cleanupSection).getByText(/Merged 1 duplicate before an error occurred/)).toBeTruthy();
+
+    // First entity (Fiş category) was merged, second (Fatura tag) stayed.
+    const midSidebar = await client.getSidebar();
+    expect(midSidebar.categories.some((c) => c.id === fisCat.id)).toBe(false);
+    expect(midSidebar.tags.some((t) => t.id === faturaTag.id)).toBe(true);
+
+    // Undo restores the partial merge cleanly.
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Undo merge' }));
+    await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(1));
+    await waitFor(async () => expect((await client.getSidebar()).categories.some((c) => c.id === fisCat.id)).toBe(true));
+  });
+
+  it('translates existing folders, categories & tags in 1 click (renaming & merging) with full reverse Undo', async () => {
+    const client = createMockClient();
+    const fisCat = await client.saveCategory({ name: 'Fiş', color: '#C67D24' });
+    const sidebarBefore = await client.getSidebar();
+    const rcptCat = sidebarBefore.categories.find((c) => c.name === 'Receipt')!;
+    const invCat = sidebarBefore.categories.find((c) => c.name === 'Invoice')!;
+    const homeFld = sidebarBefore.folders.find((f) => f.name === 'Home')!;
+
+    const delSpy = vi.spyOn(client, 'deleteEntity');
+    const undoSpy = vi.spyOn(client, 'undo');
+    setup('ai', client);
+
+    // Default English catalog has no English-to-English translations (Fiş is Turkish, Wait -> in EN mode Fiş translates Fiş -> Receipt!).
+    // Switch Organization language to Turkish.
+    fireEvent.change(await screen.findByLabelText(/Organization language/), { target: { value: 'tr' } });
+    await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
+
+    const translateRegion = await screen.findByRole('region', { name: 'Translate existing catalog' });
+    expect(within(translateRegion).getByText('Translate existing folders, categories & tags')).toBeTruthy();
+    expect(within(translateRegion).getByText('→ Fatura')).toBeTruthy();
+    expect(within(translateRegion).getByText('→ Ev')).toBeTruthy();
+    expect(within(translateRegion).getByText(/→ Merge into Fiş/)).toBeTruthy();
+
+    const boxes = within(translateRegion).getAllByRole<HTMLInputElement>('checkbox');
+    expect(boxes.length).toBeGreaterThan(5);
+    const translateBtn = within(translateRegion).getByRole('button', { name: new RegExp(`Translate ${boxes.length} items to Türkçe`) });
+    fireEvent.click(translateBtn);
+
+    const undoBtn = await within(translateRegion).findByRole('button', { name: 'Undo' });
+    expect(within(translateRegion).getByText(new RegExp(`Translated ${boxes.length} items to Türkçe\\.`))).toBeTruthy();
+    expect(delSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: 'category', id: rcptCat.id, replaceWith: fisCat.id }));
+
+    const sidebarAfter = await client.getSidebar();
+    expect(sidebarAfter.categories.find((c) => c.id === invCat.id)).toMatchObject({ name: 'Fatura', color: invCat.color });
+    expect(sidebarAfter.folders.find((f) => f.id === homeFld.id)).toMatchObject({ name: 'Ev' });
+    expect(sidebarAfter.categories.some((c) => c.id === rcptCat.id)).toBe(false);
+
+    // Undo restores both in-place renames (preserving color/id) and merged entities.
+    fireEvent.click(undoBtn);
+    await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(1));
+    await waitFor(async () => {
+      const restored = await client.getSidebar();
+      expect(restored.categories.find((c) => c.id === invCat.id)).toMatchObject({ name: 'Invoice', color: invCat.color });
+      expect(restored.folders.find((f) => f.id === homeFld.id)).toMatchObject({ name: 'Home' });
+      expect(restored.categories.some((c) => c.id === rcptCat.id)).toBe(true);
+    });
   });
 });

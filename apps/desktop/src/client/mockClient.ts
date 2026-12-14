@@ -13,8 +13,12 @@ import type {
   Folder,
   FolioError,
   FolioEvent,
+  HomeCategorySlice,
+  HomeMonthPoint,
+  HomeSummary,
   JobFailure,
   LibraryStatus,
+  ParsedReceipt,
   Person,
   PersonLink,
   ReceiptProgress,
@@ -311,6 +315,8 @@ function validSettings(s: Settings, prev: Settings): FolioError | null {
   if (s.ocrLanguages.some((l) => !/^[a-z0-9_]{3,16}$/.test(l))) return fail('invalid', 'not an OCR language code');
   const lang = s.ai.titleLanguage ?? '';
   if (lang && lang !== 'auto' && !/^[a-z]{2,8}$/.test(lang)) return fail('invalid', `${JSON.stringify(lang)} is not a title language code`);
+  const taxLang = s.ai.taxonomyLanguage ?? '';
+  if (!taxLang || taxLang === 'auto' || !/^[a-z]{2,8}$/.test(taxLang)) return fail('invalid', `${JSON.stringify(taxLang)} is not an organization language code`);
   const a = s.ai, p = prev.ai;
   if (a.provider === 'cli' && (p.provider !== 'cli' || a.cliPreset !== p.cliPreset || a.cliCommand !== p.cliCommand || a.disclosureAcceptedAt !== p.disclosureAcceptedAt))
     return fail('invalid', 'the CLI provider can only be turned on with your confirmation');
@@ -325,6 +331,7 @@ export function createMockClient(): DocumentClient {
   const docs = seedDocs();
   let cat = seedCatalog();
   const suggestions = seedSuggestions();
+  const docReceipts = new Map<string, ParsedReceipt>();
   const undos = new Map<string, UndoEntry>();
   const listeners = new Set<(e: FolioEvent) => void>();
   const idempotent = new Map<string, unknown>();
@@ -517,7 +524,7 @@ export function createMockClient(): DocumentClient {
   let watch: WatchFolderStatus | null = null;
   let backup: BackupStatus = { lastVerifiedAt: null, destination: null, destinationAvailable: false, stale: true };
   let settings: Settings = {
-    ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '' },
+    ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false },
     hideThumbnails: false,
     ocrLanguages: ['eng', 'tur'],
   };
@@ -650,6 +657,122 @@ export function createMockClient(): DocumentClient {
 
     async getLibraryStatus() {
       return status();
+    },
+
+    async getHomeSummary(): Promise<HomeSummary> {
+      const liveDocs = active();
+      const live = liveDocs.map((m) => m.rec);
+      const documentCount = live.length;
+      const totalBytes = live.reduce((sum, r) => sum + r.sizeBytes, 0);
+      const inboxCount = live.filter((r) => r.reviewState === 'inbox').length;
+      const unfiledCount = live.filter((r) => r.folderId === null).length;
+      const starredCount = live.filter((r) => r.starred).length;
+
+      const failedStages = new Set(['extract', 'ocr', 'index']);
+      const docFailedIds = new Set(failures.filter((f) => live.some((r) => r.id === f.documentId)).map((f) => f.documentId));
+      const docFailedIndexingIds = new Set(
+        failures.filter((f) => failedStages.has(f.stage) && live.some((r) => r.id === f.documentId)).map((f) => f.documentId),
+      );
+      const indexedCount = live.filter((r) => {
+        const hasPending = r.flags.includes('indexing');
+        const hasFailedIndex = r.flags.includes('poorScan') || r.flags.includes('ocrUnavailable') || docFailedIndexingIds.has(r.id);
+        return !hasPending && !hasFailedIndex;
+      }).length;
+
+      const needsPassword = live.filter((r) => r.flags.includes('needsPassword')).length;
+      const poorScan = live.filter((r) => r.flags.includes('poorScan')).length;
+      const ocrUnavailable = live.filter((r) => r.flags.includes('ocrUnavailable')).length;
+      const failedJobs = docFailedIds.size;
+      const flaggedIds = new Set<string>();
+      for (const r of live) {
+        if (
+          r.flags.some(
+            (f) => f === 'needsPassword' || f === 'poorScan' || f === 'ocrUnavailable' || f === 'previewUnavailable' || f === 'originalMissing',
+          ) ||
+          docFailedIds.has(r.id)
+        ) {
+          flaggedIds.add(r.id);
+        }
+      }
+
+      const reviewDocs = liveDocs.filter((m) => flaggedIds.has(m.rec.id) || m.rec.reviewState === 'inbox');
+      const needsReviewCount = reviewDocs.length;
+      reviewDocs.sort(
+        (a, b) =>
+          Number(flaggedIds.has(b.rec.id)) - Number(flaggedIds.has(a.rec.id)) ||
+          b.rec.addedAt - a.rec.addedAt ||
+          (a.rec.id < b.rec.id ? -1 : 1),
+      );
+      const needsReviewItems = reviewDocs.slice(0, 6).map(out);
+
+      const catBuckets = new Map<string | null, HomeCategorySlice>();
+      for (const r of live) {
+        const key = r.categoryId ?? null;
+        const existing = catBuckets.get(key);
+        if (existing) {
+          existing.count += 1;
+          existing.bytes += r.sizeBytes;
+        } else {
+          const catObj = key ? cat.categories.find((c) => c.id === key) : undefined;
+          catBuckets.set(key, {
+            categoryId: key,
+            name: catObj?.name ?? 'Uncategorized',
+            color: catObj?.color ?? null,
+            count: 1,
+            bytes: r.sizeBytes,
+          });
+        }
+      }
+      const categories = [...catBuckets.values()].sort(
+        (a, b) => b.count - a.count || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+      );
+
+      const now = new Date();
+      const curYear = now.getUTCFullYear();
+      const curMonth = now.getUTCMonth();
+      const months: string[] = [];
+      for (let delta = -11; delta <= 0; delta++) {
+        const d = new Date(Date.UTC(curYear, curMonth + delta, 1));
+        months.push(d.toISOString().slice(0, 7));
+      }
+      const addedCounts = new Map<string, number>();
+      const docDateCounts = new Map<string, number>();
+      for (const r of live) {
+        const addedYm = new Date(r.addedAt).toISOString().slice(0, 7);
+        addedCounts.set(addedYm, (addedCounts.get(addedYm) ?? 0) + 1);
+        if (r.date) {
+          const docYm = r.date.value.slice(0, 7);
+          docDateCounts.set(docYm, (docDateCounts.get(docYm) ?? 0) + 1);
+        }
+      }
+      const activity: HomeMonthPoint[] = months.map((month) => ({
+        month,
+        addedCount: addedCounts.get(month) ?? 0,
+        docDateCount: docDateCounts.get(month) ?? 0,
+      }));
+
+      return {
+        documentCount,
+        totalBytes,
+        inboxCount,
+        unfiledCount,
+        starredCount,
+        indexedCount,
+        pendingJobs: 0,
+        addedThisMonth: activity[11].addedCount,
+        addedLastMonth: activity[10].addedCount,
+        needsReviewCount,
+        attention: {
+          needsPassword,
+          poorScan,
+          ocrUnavailable,
+          failedJobs,
+          totalFlaggedDocs: flaggedIds.size,
+        },
+        categories,
+        activity,
+        needsReviewItems,
+      };
     },
 
     async getSuggestion(documentId) {
@@ -961,6 +1084,38 @@ export function createMockClient(): DocumentClient {
       };
     },
 
+    async getDocumentReceipt(documentId) {
+      return clone(docReceipts.get(documentId) ?? null);
+    },
+
+    async parseDocumentReceipt(documentId) {
+      const m = get(documentId);
+      const rawText = m.pages.join('\n');
+      const parser = settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules';
+      const parsed: ParsedReceipt = {
+        title: m.rec.title,
+        merchant: /migros/i.test(rawText) ? 'MİGROS' : m.rec.title.slice(0, 24),
+        subtitle: /edirne|kipa/i.test(rawText) ? '5523-5M HIPER 5M EDİRNE KİPA AVM' : undefined,
+        date: m.rec.date?.value ?? '2026-05-16',
+        time: '08:29',
+        receiptNumber: '876922617',
+        currency: /₺|kdv|tl|fatura|migros/i.test(rawText) ? '₺' : '$',
+        items: [
+          { name: 'Pınar Süt 1L', price: '75.00' },
+          { name: 'Sütaş Kaymaksız Yoğurt 600g', price: '59.50' },
+          { name: 'Domates Salkım', quantity: '1 Kg', price: '154.50' },
+        ],
+        subtotal: '289.00',
+        tax: '18.42',
+        total: '289.00',
+        rawText,
+        parser,
+        sourceLanguage: 'tr',
+      };
+      docReceipts.set(documentId, parsed);
+      return clone(parsed);
+    },
+
     async importReceipt(req) {
       return once(req.idempotencyKey, () => {
         if (!req.sourcePaths.length) throw fail('invalid', 'pick at least one receipt image');
@@ -995,6 +1150,15 @@ export function createMockClient(): DocumentClient {
       m.rec.mediaType = 'image/png';
       m.rec.format = 'PNG';
       docsChanged([req.documentId]);
+    },
+
+    async stageClipboardImage(req) {
+      if (!req.dataBase64.trim()) throw fail('invalid', 'clipboard image is empty');
+      if (!req.mediaType.toLowerCase().startsWith('image/')) throw fail('invalid', `unsupported clipboard image type ${req.mediaType}`);
+      const ext = req.mediaType.includes('jpeg') || req.mediaType.includes('jpg') ? 'jpg' : req.mediaType.includes('webp') ? 'webp' : 'png';
+      const stem = req.filename?.replace(/\.[^.]+$/, '').trim();
+      const name = stem && !/^(image|blob|clipboard)$/i.test(stem) ? `${stem}.${ext}` : `Pasted image ${++seq}.${ext}`;
+      return `C:\\Temp\\folio-clipboard\\${name}`;
     },
 
     // No phone ever connects to the mock: a fake link and a placeholder code.
@@ -1122,10 +1286,15 @@ export function createMockClient(): DocumentClient {
       }
       if (categoryId && categoryId !== m.rec.categoryId) {
         fields.push({ key: 'category', change: { op: 'setCategory', categoryId }, preselected: true, note: null, createNames: [] });
+      } else if (!categoryId && !settings.ai.taxonomyStrict) {
+        const proposedCategory = isReceipt ? 'Receipt' : isInvoice ? 'Invoice' : isContract ? 'Contract' : 'Document';
+        fields.push({ key: 'category', change: { op: 'setCategory', categoryId: null }, preselected: false, note: 'New category', createNames: [proposedCategory] });
       }
       const folderId = cat.folders[0]?.id ?? null;
       if (folderId && folderId !== m.rec.folderId) {
         fields.push({ key: 'folder', change: { op: 'setFolder', folderId }, preselected: false, note: null, createNames: [] });
+      } else if (!folderId && !settings.ai.taxonomyStrict) {
+        fields.push({ key: 'folder', change: { op: 'setFolder', folderId: null }, preselected: false, note: 'New folder', createNames: ['Inbox Archive'] });
       }
       const tagName = isReceipt ? 'receipt' : isInvoice ? 'invoice' : 'archive';
       fields.push({ key: 'tags', change: { op: 'addTags', tagIds: [] }, preselected: false, note: 'Creates new tag', createNames: [tagName] });
@@ -1152,7 +1321,17 @@ export function createMockClient(): DocumentClient {
         ...cat.people.map((p) => `person ${p.id} ${p.name}`),
       ];
       const lang = ex.titleLanguage || 'auto';
-      const text = [`Title language: ${lang}`, `Filename: ${m.rec.originalFilename}`, `Page 1: ${m.pages[0] ?? ''}`, 'Candidates:', ...candidates].join('\n');
+      const taxLang = ex.taxonomyLanguage || 'en';
+      const strict = ex.taxonomyStrict ? 'strict' : 'flexible';
+      const text = [
+        `Title language: ${lang}`,
+        `Organization language: ${taxLang}`,
+        `Taxonomy strictness: ${strict}`,
+        `Filename: ${m.rec.originalFilename}`,
+        `Page 1: ${m.pages[0] ?? ''}`,
+        'Candidates:',
+        ...candidates,
+      ].join('\n');
       return { provider: ex.provider, text, candidateCount: candidates.length };
     },
 
@@ -1160,6 +1339,10 @@ export function createMockClient(): DocumentClient {
       return [
         { preset: 'claude' as const, found: true, path: 'C:\\Tools\\claude.exe', version: '2.1.0' },
         { preset: 'codex' as const, found: false, path: null, version: null },
+        { preset: 'agy' as const, found: true, path: 'C:\\Users\\Selman\\AppData\\Local\\agy\\bin\\agy.exe', version: '1.5.30' },
+        { preset: 'gemini' as const, found: true, path: 'C:\\Tools\\gemini.cmd', version: '0.38.0' },
+        { preset: 'opencode' as const, found: false, path: null, version: null },
+        { preset: 'copilot' as const, found: false, path: null, version: null },
       ];
     },
 

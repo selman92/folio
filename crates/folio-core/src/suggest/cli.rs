@@ -88,6 +88,27 @@ const CODEX_ARGS: &[&str] = &[
     "-",
 ];
 
+/// Antigravity CLI (`agy`), print mode: plain text output, read-only plan mode,
+/// slash commands/skills disabled, terminal sandbox enabled.
+const AGY_ARGS: &[&str] = &[
+    "--print",
+    "--output-format",
+    "text",
+    "--mode",
+    "plan",
+    "--disable-slash-commands",
+    "--sandbox",
+];
+
+/// Gemini CLI, non-interactive print mode (`-p ""` reads stdin), text output, read-only plan mode.
+const GEMINI_ARGS: &[&str] = &["-p", "", "--output-format", "text", "--approval-mode", "plan"];
+
+/// OpenCode CLI, non-interactive run subcommand reading stdin with read-only plan agent.
+const OPENCODE_ARGS: &[&str] = &["run", "--agent", "plan"];
+
+/// GitHub Copilot CLI, silent print mode reading stdin.
+const COPILOT_ARGS: &[&str] = &["-s"];
+
 /// Passed through when set: what a CLI needs to start, find its login and reach its API.
 /// `TEMP`, `TMP` and `TMPDIR` are pointed at the empty working directory instead.
 pub(super) const BASE_ENV: &[&str] = &[
@@ -125,6 +146,10 @@ pub(super) fn call(ai: &AiSettings) -> Option<Call> {
     let (name, argv, env): (&str, Vec<String>, &'static [&'static str]) = match ai.cli_preset {
         CliPreset::Claude => ("claude", preset("claude", CLAUDE_ARGS)?, &["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"]),
         CliPreset::Codex => ("codex", preset("codex", CODEX_ARGS)?, &["OPENAI_API_KEY", "CODEX_HOME"]),
+        CliPreset::Agy => ("agy", preset("agy", AGY_ARGS)?, &["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTIGRAVITY_API_KEY", "AGY_CONFIG_DIR", "XDG_CONFIG_HOME"]),
+        CliPreset::Gemini => ("gemini", preset("gemini", GEMINI_ARGS)?, &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "GEMINI_CLI_HOME"]),
+        CliPreset::Opencode => ("opencode", preset("opencode", OPENCODE_ARGS)?, &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG"]),
+        CliPreset::Copilot => ("copilot", preset("copilot", COPILOT_ARGS)?, &["GITHUB_TOKEN", "GH_TOKEN", "COPILOT_GITHUB_TOKEN", "XDG_CONFIG_HOME"]),
         // Never a batch script: Windows runs those through cmd.exe, which re-parses the
         // user's arguments. The presets may resolve to npm's `codex.cmd`/`claude.cmd` shims;
         // their arguments are our constants and the payload goes on stdin, and std refuses

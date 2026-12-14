@@ -325,3 +325,60 @@ describe('mock client notes', () => {
     expect(await c.listNotes('d_flight')).toEqual([added.note]);
   });
 });
+
+describe('mock client home summary and AI taxonomy settings', () => {
+  it('computes accurate home summary metrics and excludes trashed documents', async () => {
+    const c = createMockClient();
+    const s = await c.getHomeSummary();
+    expect(s.documentCount).toBe(10);
+    expect(s.inboxCount).toBe(2);
+    expect(s.unfiledCount).toBe(2);
+    expect(s.starredCount).toBe(4);
+    expect(s.indexedCount).toBe(10);
+    expect(s.pendingJobs).toBe(0);
+    expect(s.needsReviewCount).toBe(2);
+    expect(s.needsReviewItems.map((d) => d.id)).toEqual(['d_img4821', 'd_scan0094']);
+    expect(s.categories.find((cat) => cat.categoryId === null)?.name).toBe('Uncategorized');
+    expect(s.categories.find((cat) => cat.categoryId === null)?.count).toBe(2);
+    expect(s.activity).toHaveLength(12);
+
+    // Trashing an inbox document updates counts and excludes it from home summary.
+    await c.trashDocuments({ documentIds: ['d_img4821'], mutationId: 'trash-1' });
+    const after = await c.getHomeSummary();
+    expect(after.documentCount).toBe(9);
+    expect(after.inboxCount).toBe(1);
+    expect(after.needsReviewCount).toBe(1);
+    expect(after.needsReviewItems.map((d) => d.id)).toEqual(['d_scan0094']);
+  });
+
+  it('validates taxonomyLanguage, previews organization language, and enforces taxonomyStrict', async () => {
+    const c = createMockClient();
+    const s = await c.getSettings();
+    expect(s.ai.taxonomyLanguage).toBe('en');
+    expect(s.ai.taxonomyStrict).toBe(false);
+    expect(s.ai.titleLanguage).toBe('');
+
+    await expect(c.updateSettings({ ...s, ai: { ...s.ai, taxonomyLanguage: '' } })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.updateSettings({ ...s, ai: { ...s.ai, taxonomyLanguage: 'auto' } })).rejects.toMatchObject({ class: 'invalid' });
+
+    const updated = await c.updateSettings({ ...s, ai: { ...s.ai, provider: 'rules', taxonomyLanguage: 'tr', taxonomyStrict: true } });
+    expect(updated.ai.taxonomyLanguage).toBe('tr');
+    expect(updated.ai.taxonomyStrict).toBe(true);
+
+    const preview = await c.previewSuggestionPayload('d_img4821');
+    expect(preview.text).toContain('Organization language: tr');
+    expect(preview.text).toContain('Taxonomy strictness: strict');
+
+    // Remove all categories/folders to verify taxonomyStrict omits createNames for category/folder.
+    for (const cat of (await c.getSidebar()).categories) {
+      await c.deleteEntity({ kind: 'category', id: cat.id, dryRun: false, mutationId: `dc_${cat.id}` });
+    }
+    for (const f of (await c.getSidebar()).folders) {
+      await c.deleteEntity({ kind: 'folder', id: f.id, dryRun: false, mutationId: `df_${f.id}` });
+    }
+    await c.requestSuggestion('d_img4821');
+    const sug = await c.getSuggestion('d_img4821');
+    expect(sug?.fields.some((f) => f.key === 'category')).toBe(false);
+    expect(sug?.fields.some((f) => f.key === 'folder')).toBe(false);
+  });
+});

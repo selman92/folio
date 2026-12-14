@@ -40,16 +40,13 @@ export function BackupSection() {
     <>
       <section className="set-group" aria-labelledby="set-h-backup">
         <h3 id="set-h-backup">Backup</h3>
-        <p>
-          A backup is an encrypted copy of your whole library, every original and the catalog, written to a folder you choose
-          such as an external drive. Keep one away from this computer so you can recover your library if the computer is lost or breaks.
-        </p>
+        <p>Create an encrypted snapshot of your library and originals.</p>
         {status.isError ? (
           <p className="set-error">{errorText(status.error)}</p>
         ) : !s ? null : s.lastVerifiedAt === null ? (
-          <p className="set-warn"><Icon name="alert" size={14} /> No verified backup yet. If this computer is lost, your library goes with it.</p>
+          <p className="set-warn"><Icon name="alert" size={14} /> No verified backup yet.</p>
         ) : s.stale ? (
-          <p className="set-warn"><Icon name="alert" size={14} /> Your last verified backup is from {when(s.lastVerifiedAt)}. Back up again to include recent changes.</p>
+          <p className="set-warn"><Icon name="alert" size={14} /> Last backup: {when(s.lastVerifiedAt)}.</p>
         ) : (
           <p className="set-okline">
             <span className="set-dot set-dot-ok" aria-hidden="true" /> Last verified backup {when(s.lastVerifiedAt)}
@@ -66,7 +63,7 @@ export function BackupSection() {
 
       <section className="set-group" aria-labelledby="set-h-restore">
         <h3 id="set-h-restore">Restore from backup</h3>
-        <p>Restore always goes into a separate, empty folder. Your current library is never replaced or changed.</p>
+        <p>Restores into a new empty folder without modifying your current library.</p>
         {flow === 'restore' ? (
           <RestoreForm onCancel={() => setFlow(null)} onDone={finish} />
         ) : (
@@ -77,7 +74,7 @@ export function BackupSection() {
 
       <section className="set-group" aria-labelledby="set-h-export">
         <h3 id="set-h-export">Export everything</h3>
-        <p>Copies the original of every document not in the trash to a folder you choose. Files already there are never overwritten.</p>
+        <p>Copy all active originals to a folder (existing files are skipped).</p>
         {flow === 'export' ? (
           <ExportForm onCancel={() => setFlow(null)} onDone={finish} />
         ) : (
@@ -175,8 +172,7 @@ function BackupForm({ initialDest, onCancel, onDone }: FormProps & { initialDest
       <Passphrase label="Enter the passphrase again" value={again} onChange={setAgain} invalid={mismatch} autoComplete="new-password" />
       {mismatch && <p className="set-error" role="alert">The passphrases do not match.</p>}
       <p className="set-warn">
-        <Icon name="lock" size={14} /> Folio does not store this passphrase and cannot recover it. Without it the backup can never
-        be opened, so write it down and keep it somewhere away from this computer.
+        <Icon name="lock" size={14} /> Passphrase is not stored and cannot be recovered.
       </p>
       {error && <p className="set-error" role="alert">{error}</p>}
       <Actions busy={busy} ready={ready} label="Back up" onCancel={onCancel} />
@@ -284,10 +280,10 @@ function ExportForm({ onCancel, onDone }: FormProps) {
     <form className="set-form" onSubmit={submit} aria-label="Export everything">
       <PathField label="Destination" value={dest} empty="No folder chosen" pick={() => void run(async () => setDest((await client.pickDirectory()) ?? dest))} />
       <Checkbox checked={useTitles} onChange={(e) => setUseTitles(e.target.checked)}>
-        Name files by their title instead of the original filename
+        Use document titles as filenames
       </Checkbox>
       <Checkbox checked={includeManifest} onChange={(e) => setIncludeManifest(e.target.checked)}>
-        Include a manifest: JSON with checksums, plus a CSV you can open in a spreadsheet
+        Include JSON manifest and CSV
       </Checkbox>
       <fieldset className="set-field">
         <legend>When a file with the same name is already there</legend>

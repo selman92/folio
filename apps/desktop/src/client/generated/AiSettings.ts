@@ -20,4 +20,13 @@ excludedCategoryIds: Array<string>, excludedFolderIds: Array<string>,
  * Preferred language for suggested titles: empty or `"auto"` matches the document's
  * language; otherwise an ISO 639-1 code such as `"en"`, `"tr"`, `"de"`.
  */
-titleLanguage: string, };
+titleLanguage: string, 
+/**
+ * Single fixed ISO 639-1 language code governing Folders, Categories, Tags, and Person Roles.
+ * Defaults to `"en"`. Never `"auto"` or empty.
+ */
+taxonomyLanguage: string, 
+/**
+ * When true, only existing folders/categories are allowed (drops proposed `newFolder` / `newCategory`).
+ */
+taxonomyStrict: boolean, };

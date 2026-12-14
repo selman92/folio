@@ -33,11 +33,19 @@
 /* ---------------------------------------------------------------------------
    Populated Inbox Drop Strip
    --------------------------------------------------------------------------- */
+.qi-strip-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
 .qi-strip {
   position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 1;
+  min-width: 0;
   width: 100%;
   padding: 11px 15px;
   text-align: left;
@@ -50,6 +58,17 @@
     background 200ms var(--ease),
     box-shadow 220ms var(--ease),
     transform 220ms var(--ease-spring);
+}
+.qi-paste-btn.btn {
+  flex: none;
+  height: auto;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 0.7813rem;
+}
+.qi-section.is-compact .qi-paste-btn.btn {
+  padding: 0 9px;
+  border-radius: 10px;
 }
 .qi-section.is-compact .qi-strip {
   padding: 9px 11px;

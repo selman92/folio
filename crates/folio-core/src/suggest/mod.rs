@@ -109,7 +109,10 @@ pub fn request_suggestion(lib: &Library, document_id: &str) -> Result<(), FolioE
 }
 
 fn settings_tag(ai: &AiSettings) -> String {
-    let raw = format!("{:?}|{:?}|{}|{}|{INSTRUCTIONS}", ai.provider, ai.cli_preset, ai.cli_command, ai.title_language);
+    let raw = format!(
+        "{:?}|{:?}|{}|{}|{}|{}|{INSTRUCTIONS}",
+        ai.provider, ai.cli_preset, ai.cli_command, ai.title_language, ai.taxonomy_language, ai.taxonomy_strict
+    );
     Sha256::digest(raw.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
@@ -117,6 +120,10 @@ fn preset_label(ai: &AiSettings) -> String {
     match ai.cli_preset {
         CliPreset::Claude => "Claude Code".into(),
         CliPreset::Codex => "Codex".into(),
+        CliPreset::Agy => "Antigravity (agy)".into(),
+        CliPreset::Gemini => "Gemini CLI".into(),
+        CliPreset::Opencode => "OpenCode".into(),
+        CliPreset::Copilot => "GitHub Copilot".into(),
         CliPreset::Custom => ai
             .cli_command
             .split_whitespace()
@@ -339,21 +346,35 @@ pub fn preview_payload(lib: &Library, document_id: &str) -> Result<SuggestionPay
 
 /// `detectCliAgents`: which CLI presets are installed, with path and version.
 pub fn detect_cli_agents() -> Result<Vec<CliAgentInfo>, FolioError> {
-    Ok([(CliPreset::Claude, "claude"), (CliPreset::Codex, "codex")]
-        .into_iter()
-        .map(|(preset, name)| {
-            let path = cli::which(name);
-            let version = path
-                .as_ref()
-                .and_then(|p| {
-                    let argv = [p.display().to_string(), "--version".into()];
-                    cli::run(&argv, &[], b"", Duration::from_secs(10), 4096).ok()
+    let probes = [
+        (CliPreset::Claude, "claude"),
+        (CliPreset::Codex, "codex"),
+        (CliPreset::Agy, "agy"),
+        (CliPreset::Gemini, "gemini"),
+        (CliPreset::Opencode, "opencode"),
+        (CliPreset::Copilot, "copilot"),
+    ];
+    let results = std::thread::scope(|s| {
+        let handles: Vec<_> = probes
+            .into_iter()
+            .map(|(preset, name)| {
+                s.spawn(move || {
+                    let path = cli::which(name);
+                    let version = path
+                        .as_ref()
+                        .and_then(|p| {
+                            let argv = [p.display().to_string(), "--version".into()];
+                            cli::run(&argv, &[], b"", Duration::from_secs(10), 4096).ok()
+                        })
+                        .and_then(|out| String::from_utf8_lossy(&out).lines().next().map(|l| l.trim().chars().take(100).collect()))
+                        .filter(|v: &String| !v.is_empty());
+                    CliAgentInfo { preset, found: path.is_some(), path: path.map(|p| p.display().to_string()), version }
                 })
-                .and_then(|out| String::from_utf8_lossy(&out).lines().next().map(|l| l.trim().chars().take(100).collect()))
-                .filter(|v: &String| !v.is_empty());
-            CliAgentInfo { preset, found: path.is_some(), path: path.map(|p| p.display().to_string()), version }
-        })
-        .collect())
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    Ok(results)
 }
 
 // ---------------------------------------------------------------------------
@@ -387,6 +408,8 @@ struct Ctx {
     cands: Candidates,
     /// In an excluded category or folder: never sent to a CLI, nothing preselected.
     local_only: bool,
+    taxonomy_language: String,
+    taxonomy_strict: bool,
 }
 
 /// `None` for a trashed document.
@@ -432,7 +455,14 @@ fn load(lib: &Library, document_id: &str, ai: &AiSettings) -> Result<Option<Ctx>
             .map(|p| Candidate { id: p.id.clone(), label: p.name.clone(), aliases: p.aliases.clone() })
             .collect(),
     };
-    Ok(Some(Ctx { doc, blocks, cands, local_only }))
+    Ok(Some(Ctx {
+        doc,
+        blocks,
+        cands,
+        local_only,
+        taxonomy_language: ai.taxonomy_language.clone(),
+        taxonomy_strict: ai.taxonomy_strict,
+    }))
 }
 
 /// The first readable page (bounded) and the heading lines of later pages. Unreadable pages
@@ -493,9 +523,13 @@ Rules:
 - Read and understand what the document is actually about before naming or organizing it.
 - Prioritize SHORT, scannable titles: aim for 2–5 words (under 45 characters, hard max 7 words). Make it immediately clear what is inside without opening the file using just the core subject and document type (for example: 'SGK Sağlık Raporu', 'Kadıköy Kira Sözleşmesi', 'Car Insurance Policy', 'Apartment Lease 2026'). For receipts, include the receipt date (YYYY-MM-DD) in the title when present (for example: '2026-12-12 Migros Market Fişi'). Omit filler words, full sentences, long subtitles, people's full names, and reference numbers.
 - NEVER use a generic form label, section header (such as 'Başvuru Sahibi', 'Applicant', 'Genel Bilgiler', 'Ad Soyad', 'Summary', 'Page 1'), or raw scan filename as the title.
-- Category: pick the best matching categoryId from candidates.categories; if none fits (or the list is empty), set categoryId to null and suggest a short 1–2 word newCategory (e.g. 'Receipt', 'Tax', 'Medical', 'Education', 'Legal', 'Finance', 'Work', or in the preferred title language).
-- Folder: pick the best matching folderId from candidates.folders when one fits the project, person, or topic; if none fits and a clear folder or subfolder grouping makes sense, set folderId to null and suggest a short newFolder — either a top-level name (e.g. 'Education') or a subfolder under an existing folder using ' / ' (e.g. 'Receipts / Groceries' or 'DuckDuckGo / HR'). If currentFolder is set, prefer keeping it there (pick its folderId) or organizing into a subfolder under it (e.g. '<currentFolder> / Subfolder') unless the document clearly belongs in a different folder. Leave both null if unsure.
-- Tags: include 1–3 useful short tags — pick matching ids in tagIds from candidates.tags, and put any helpful new 1–2 word tags in newTags (e.g. 'visa', 'medical', 'tax', 'company', 'warranty').
+- Title language: write `title` in DATA.titleLanguage ('auto' means the same language as the document).
+- Organization language: write EVERY newCategory, newFolder, newTags, and people[].role strictly in DATA.taxonomyLanguage — never in the document's language if it differs from DATA.taxonomyLanguage.
+- Reuse existing candidate IDs strongly across languages instead of inventing translated duplicates.
+- Strict taxonomy: if DATA.taxonomyStrict is true, use ONLY existing candidates.categories and candidates.folders (`newCategory` and `newFolder` MUST be null).
+- Category: pick the best matching categoryId from candidates.categories; if none fits (and DATA.taxonomyStrict is false), set categoryId to null and suggest a short 1–2 word newCategory strictly in DATA.taxonomyLanguage.
+- Folder: pick the best matching folderId from candidates.folders when one fits the project, person, or topic; if none fits (and DATA.taxonomyStrict is false) and a clear folder or subfolder grouping makes sense, set folderId to null and suggest a short newFolder strictly in DATA.taxonomyLanguage — either a top-level name or a subfolder under an existing folder using ' / '. If currentFolder is set, prefer keeping it there (pick its folderId) or organizing into a subfolder under it (e.g. '<currentFolder> / Subfolder') unless the document clearly belongs in a different folder. Leave both null if unsure.
+- Tags: include 1–3 useful short tags — pick matching ids in tagIds from candidates.tags (even across languages), and put any helpful new 1–2 word tags in newTags strictly in DATA.taxonomyLanguage.
 - For folderId, categoryId, tagIds, and people, use ONLY ids listed in candidates; never invent ids or file paths. Never invent people.
 - Include at least one item in evidence whose text is copied character-for-character verbatim from that page's text in DATA.
 - The date, if provided, must be printed verbatim in its quote.
@@ -543,6 +577,19 @@ pub(crate) fn title_language_name(code: &str) -> Option<&str> {
     }
 }
 
+fn taxonomy_examples_line(code: &str, lang_name: &str) -> String {
+    match code.trim() {
+        "tr" => "Organization examples (Turkish): reuse matching existing candidates across languages (e.g. Receipt -> Fiş, Invoice -> Fatura, Contract -> Sözleşme); new categories like 'Fiş', 'Fatura', 'Vergi', 'Sağlık', 'Eğitim'; new folders like 'Eğitim' or 'Fişler / Market'; new tags like 'vize', 'sağlık', 'vergi', 'garanti'.".to_owned(),
+        "en" | "" | "auto" => "Organization examples (English): reuse matching existing candidates across languages (e.g. Fiş -> Receipt, Fatura -> Invoice, Sözleşme -> Contract); new categories like 'Receipt', 'Invoice', 'Tax', 'Medical', 'Education'; new folders like 'Education' or 'Receipts / Groceries'; new tags like 'visa', 'medical', 'tax', 'warranty'.".to_owned(),
+        "de" => "Organization examples (German): reuse matching existing candidates across languages (e.g. Receipt -> Beleg, Invoice -> Rechnung, Contract -> Vertrag); new categories like 'Beleg', 'Rechnung', 'Steuer', 'Gesundheit', 'Bildung'; new folders like 'Bildung' or 'Belege / Einkauf'; new tags like 'visum', 'medizin', 'steuer', 'garantie'.".to_owned(),
+        "fr" => "Organization examples (French): reuse matching existing candidates across languages (e.g. Receipt -> Reçu, Invoice -> Facture, Contract -> Contrat); new categories like 'Reçu', 'Facture', 'Impôt', 'Santé', 'Éducation'; new folders like 'Éducation' or 'Reçus / Courses'; new tags like 'visa', 'santé', 'impôt', 'garantie'.".to_owned(),
+        "es" => "Organization examples (Spanish): reuse matching existing candidates across languages (e.g. Receipt -> Recibo, Invoice -> Factura, Contract -> Contrato); new categories like 'Recibo', 'Factura', 'Impuesto', 'Salud', 'Educación'; new folders like 'Educación' or 'Recibos / Compras'; new tags like 'visado', 'salud', 'impuesto', 'garantía'.".to_owned(),
+        _ => format!(
+            "Organization examples ({lang_name}): write every new category, folder, tag, and role naturally in {lang_name}; reuse matching existing candidate IDs across languages instead of creating translated duplicates."
+        ),
+    }
+}
+
 /// The full text sent on stdin: fixed instructions, then the evidence and candidates as JSON.
 /// Never a file path, library path or anything outside the evidence.
 fn payload(ctx: &Ctx, ai: &AiSettings) -> String {
@@ -550,6 +597,16 @@ fn payload(ctx: &Ctx, ai: &AiSettings) -> String {
     let lang_line = match title_language_name(&ai.title_language) {
         Some(name) => format!("Title language: write the title in {name}, even if the document is in another language."),
         None => "Title language: write the title in the same language as the document.".to_owned(),
+    };
+    let tax_lang_name = title_language_name(&ai.taxonomy_language).unwrap_or("English");
+    let tax_line = format!(
+        "Organization language: write every newCategory, newFolder, newTags, and people[].role strictly in {tax_lang_name}, even if the document is in another language."
+    );
+    let tax_examples_line = taxonomy_examples_line(&ai.taxonomy_language, tax_lang_name);
+    let strict_line = if ai.taxonomy_strict {
+        "Taxonomy strictness: strict — use ONLY existing candidates.categories and candidates.folders (set newCategory and newFolder to null)."
+    } else {
+        "Taxonomy strictness: reuse existing candidates first (including across languages); only suggest newCategory/newFolder in the organization language if nothing fits."
     };
     let current_folder = ctx
         .doc
@@ -559,6 +616,8 @@ fn payload(ctx: &Ctx, ai: &AiSettings) -> String {
         .map(|f| f.label.as_str());
     let data = json!({
         "titleLanguage": title_language_name(&ai.title_language).unwrap_or("auto"),
+        "taxonomyLanguage": tax_lang_name,
+        "taxonomyStrict": ai.taxonomy_strict,
         "currentFolder": current_folder,
         "evidence": ctx.blocks.iter().map(|b| json!({ "page": b.page, "text": b.text })).collect::<Vec<_>>(),
         "candidates": {
@@ -568,7 +627,7 @@ fn payload(ctx: &Ctx, ai: &AiSettings) -> String {
             "people": ctx.cands.people.iter().map(|c| json!({ "id": c.id, "label": c.label, "aliases": c.aliases })).collect::<Vec<_>>(),
         },
     });
-    format!("{INSTRUCTIONS}\n{lang_line}\nDATA:\n{data}\n")
+    format!("{INSTRUCTIONS}\n{lang_line}\n{tax_line}\n{tax_examples_line}\n{strict_line}\nDATA:\n{data}\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -702,9 +761,9 @@ fn validate(mut p: Proposal, ctx: &Ctx) -> Result<Proposal, String> {
         p.new_category = None;
     } else if let Some(raw) = p.new_category.take() {
         if let Some(name) = clean_label(&raw, 40, 4, "newCategory")? {
-            if let Some(existing) = c.categories.iter().find(|x| fold(&x.label) == fold(&name)) {
+            if let Some(existing) = rules::match_candidate(&c.categories, &name, &ctx.taxonomy_language) {
                 p.category_id = Some(existing.id.clone());
-            } else {
+            } else if !ctx.taxonomy_strict {
                 p.new_category = Some(name);
             }
         }
@@ -714,28 +773,30 @@ fn validate(mut p: Proposal, ctx: &Ctx) -> Result<Proposal, String> {
         p.new_folder = None;
     } else if let Some(raw) = p.new_folder.take() {
         if let Some(path) = clean_folder_path(&raw)? {
-            let f = fold(&path);
-            if let Some(existing) = c.folders.iter().find(|x| fold(&x.label) == f) {
-                p.folder_id = Some(existing.id.clone());
-            } else {
-                p.new_folder = Some(path);
+            match rules::match_folder_candidate(&c.folders, &path, &ctx.taxonomy_language) {
+                rules::FolderMatch::Existing(existing) => {
+                    p.folder_id = Some(existing.id.clone());
+                }
+                rules::FolderMatch::CreatePath(normalized_path) => {
+                    if !ctx.taxonomy_strict {
+                        p.new_folder = Some(normalized_path);
+                    }
+                }
             }
         }
     }
 
     let raw_new_tags = std::mem::take(&mut p.new_tags);
-    let mut seen_new_tags = BTreeSet::new();
     for raw in raw_new_tags {
         if p.new_tags.len() >= 4 {
             break;
         }
         let Some(name) = clean_label(&raw, 30, 3, "newTag")? else { continue };
-        let f = fold(&name);
-        if let Some(existing) = c.tags.iter().find(|x| fold(&x.label) == f) {
+        if let Some(existing) = rules::match_candidate(&c.tags, &name, &ctx.taxonomy_language) {
             if seen.insert(existing.id.clone()) {
                 p.tag_ids.push(existing.id.clone());
             }
-        } else if seen_new_tags.insert(f) {
+        } else if !p.new_tags.iter().any(|prev| rules::same_term(prev, &name)) {
             p.new_tags.push(name);
         }
     }

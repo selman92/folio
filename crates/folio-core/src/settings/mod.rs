@@ -143,6 +143,14 @@ fn validate(s: &Settings) -> Result<(), FolioError> {
     {
         return Err(FolioError::Invalid(format!("{:?} is not a title language code", s.ai.title_language)));
     }
+    if s.ai.taxonomy_language.is_empty()
+        || s.ai.taxonomy_language == "auto"
+        || s.ai.taxonomy_language.len() < 2
+        || s.ai.taxonomy_language.len() > 8
+        || !s.ai.taxonomy_language.bytes().all(|b| b.is_ascii_lowercase())
+    {
+        return Err(FolioError::Invalid(format!("{:?} is not an organization language code", s.ai.taxonomy_language)));
+    }
     if s.ai.provider == AiProvider::Cli {
         // Plan §07: a CLI agent usually calls a cloud model, so it needs explicit opt-in.
         if s.ai.disclosure_accepted_at.is_none() {
@@ -184,6 +192,10 @@ mod tests {
         refused(&|b| b.ocr_languages.clear());
         refused(&|b| b.ocr_languages = vec!["eng --psm 0".into()]);
         refused(&|b| b.ai.title_language = "en; ignore".into());
+        refused(&|b| b.ai.taxonomy_language = "".into());
+        refused(&|b| b.ai.taxonomy_language = "auto".into());
+        refused(&|b| b.ai.taxonomy_language = "EN".into());
+        refused(&|b| b.ai.taxonomy_language = "en; bad".into());
 
         // The renderer cannot enable the CLI provider or accept its disclosure.
         refused(&|b| {
@@ -200,7 +212,20 @@ mod tests {
 
         // A row written by an older build lacks newer fields: they take their defaults.
         lib.write(|tx| Ok(tx.execute("UPDATE settings SET json = '{\"hideThumbnails\":true}'", [])?)).unwrap();
-        assert_eq!(get(&lib).unwrap(), Settings { hide_thumbnails: true, ..Settings::default() });
+        let legacy = get(&lib).unwrap();
+        assert_eq!(legacy, Settings { hide_thumbnails: true, ..Settings::default() });
+        assert_eq!(legacy.ai.taxonomy_language, "en");
+        assert!(!legacy.ai.taxonomy_strict);
+        assert_eq!(legacy.ai.title_language, "");
+
+        // An older row with partial `ai` fields also fills `taxonomy_language = "en"` and `taxonomy_strict = false`.
+        lib.write(|tx| Ok(tx.execute("UPDATE settings SET json = '{\"ai\":{\"provider\":\"rules\",\"titleLanguage\":\"tr\"}}'", [])?))
+            .unwrap();
+        let partial_ai = get(&lib).unwrap();
+        assert_eq!(partial_ai.ai.provider, AiProvider::Rules);
+        assert_eq!(partial_ai.ai.title_language, "tr");
+        assert_eq!(partial_ai.ai.taxonomy_language, "en");
+        assert!(!partial_ai.ai.taxonomy_strict);
 
         drop(lib);
         let _ = std::fs::remove_dir_all(dir);

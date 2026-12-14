@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../app/state';
 import { useCatalog, useSettings, type DocumentRecord, type Suggestion } from '../client';
-import { pickQuickImport, requestImport } from '../import/actions';
+import { importClipboardImages, pasteFromClipboard, pickQuickImport, requestImport } from '../import/actions';
 import {
   AUTO_COLLAPSE_MS,
   clearReadyNotice,
@@ -17,7 +17,7 @@ import {
 } from '../import/quickImport';
 import { enterPassword } from '../reader/actions';
 import type { Catalog } from '../library/items';
-import { Button, CategoryPill, Icon, IconButton } from '../ui';
+import { Button, CategoryPill, Icon, IconButton, isTyping, modalOpen } from '../ui';
 import { InboxOrganizer } from './InboxOrganizer';
 import './inboxIntake.css';
 
@@ -71,6 +71,7 @@ function extractSuggestedPreview(s: Suggestion | null | undefined, catalog: Cata
  * finished items fold smoothly into the Inbox list and hand off to Organize with AI or Split review.
  */
 export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
+  const view = useApp((s) => s.view);
   const scope = useApp((s) => s.scope);
   const layout = useApp((s) => s.layout);
   const selectedId = useApp((s) => s.selectedId);
@@ -88,6 +89,33 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
   const inInbox = scope.kind === 'inbox';
   const folderId = scope.kind === 'folder' ? scope.id : null;
   const items = allItems.filter((it) => (inInbox ? it.folderId === null : folderId !== null && it.folderId === folderId));
+
+  // Ctrl+V / Cmd+V in Inbox immediately imports, OCRs, and processes pasted clipboard images.
+  useEffect(() => {
+    if (!inInbox || view !== 'library') return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (modalOpen() || isTyping(e.target)) return;
+      const dt = e.clipboardData;
+      if (!dt) return;
+      const images: Blob[] = [];
+      for (const item of Array.from(dt.items ?? [])) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) images.push(f);
+        }
+      }
+      if (images.length === 0) {
+        for (const f of Array.from(dt.files ?? [])) {
+          if (f.type.startsWith('image/')) images.push(f);
+        }
+      }
+      if (images.length === 0) return;
+      e.preventDefault();
+      void importClipboardImages(images, null);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [inInbox, view]);
 
   // Clear the "ready to organize" handoff when leaving Inbox or when Inbox becomes empty.
   useEffect(() => {
@@ -151,7 +179,7 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
               <span className="qi-hero-sub">
                 {dragActive
                   ? 'Imports instantly with live preview, text reading, and filing suggestions.'
-                  : 'Loose files import and process right here with no dialog. Drop a folder anytime for batch options.'}
+                  : 'Drop files or press Ctrl+V to paste an image — imports, reads text, and suggests filing right here.'}
               </span>
               <span className="qi-formats mono" aria-hidden="true">
                 {FORMATS.join(' · ')}
@@ -161,47 +189,61 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
               <Button variant="primary" icon="upload" onClick={() => void pickQuickImport(null)}>
                 Choose files
               </Button>
+              <Button icon="clipboard" onClick={() => void pasteFromClipboard(null)}>
+                Paste image
+              </Button>
               <Button icon="scan" onClick={() => requestImport('scan')}>
                 Scan document
               </Button>
             </div>
           </div>
         ) : (
-          <button
-            type="button"
-            className={`qi-strip${dragActive ? ' is-drag' : ''}`}
-            onClick={() => void pickQuickImport(null)}
-            aria-label="Drop files for instant import or click to choose files"
-          >
-            <span className="qi-strip-icon" aria-hidden="true">
-              <Icon name="upload" size={compact ? 14 : 15} />
-            </span>
-            <span className="qi-strip-text">
-              <span className="qi-strip-title trunc">
-                {dragActive
-                  ? `Release to quick-import ${dragCount === 1 ? '1 file' : `${dragCount} files`}`
-                  : compact
-                    ? 'Drop files here or browse'
-                    : 'Drop PDFs or images here for instant import'}
+          <div className="qi-strip-row">
+            <button
+              type="button"
+              className={`qi-strip${dragActive ? ' is-drag' : ''}`}
+              onClick={() => void pickQuickImport(null)}
+              aria-label="Drop files for instant import or click to choose files"
+            >
+              <span className="qi-strip-icon" aria-hidden="true">
+                <Icon name="upload" size={compact ? 14 : 15} />
+              </span>
+              <span className="qi-strip-text">
+                <span className="qi-strip-title trunc">
+                  {dragActive
+                    ? `Release to quick-import ${dragCount === 1 ? '1 file' : `${dragCount} files`}`
+                    : compact
+                      ? 'Drop, browse, or Ctrl+V'
+                      : 'Drop PDFs or images here for instant import'}
+                </span>
+                {!compact && (
+                  <span className="qi-strip-sub trunc">
+                    {dragActive
+                      ? 'Copies into Inbox and runs preview, OCR, and filing right here.'
+                      : 'Press Ctrl+V to paste an image · drop up to 10 loose files, or hold Shift for batch dialog.'}
+                  </span>
+                )}
               </span>
               {!compact && (
-                <span className="qi-strip-sub trunc">
-                  {dragActive
-                    ? 'Copies into Inbox and runs preview, OCR, and filing right here.'
-                    : 'Instant for up to 10 loose files · drop a folder or hold Shift for batch dialog.'}
-                </span>
+                dragActive ? (
+                  <span className="qi-strip-badge mono">{dragCount === 1 ? '1 file' : `${dragCount} files`}</span>
+                ) : (
+                  <span className="qi-strip-formats mono" aria-hidden="true">
+                    {FORMATS.join(' · ')}
+                  </span>
+                )
               )}
-            </span>
-            {!compact && (
-              dragActive ? (
-                <span className="qi-strip-badge mono">{dragCount === 1 ? '1 file' : `${dragCount} files`}</span>
-              ) : (
-                <span className="qi-strip-formats mono" aria-hidden="true">
-                  {FORMATS.join(' · ')}
-                </span>
-              )
-            )}
-          </button>
+            </button>
+            <Button
+              icon="clipboard"
+              className="qi-paste-btn"
+              title="Paste image from clipboard (Ctrl+V)"
+              aria-label="Paste image from clipboard"
+              onClick={() => void pasteFromClipboard(null)}
+            >
+              {compact ? '' : 'Paste'}
+            </Button>
+          </div>
         )
       )}
 

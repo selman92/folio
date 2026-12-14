@@ -45,6 +45,19 @@ function respond(text) {
       newTags: ['Warranty', 'oak-desk', 'receipts'],
       evidence: [{ page: 1, text: 'CUSTOMER / ADA KAYA' }],
     });
+    case 'bilingual-duplicates': return out({
+      title: '2026-12-12 FORMA Receipt',
+      newCategory: 'Fiş',
+      newFolder: 'Ev / Mobilya',
+      newTags: ['garantiler', 'fiş', 'makbuz', 'oak-desk', 'oak-desks'],
+      evidence: [{ page: 1, text: 'CUSTOMER / ADA KAYA' }],
+    });
+    case 'bilingual-exact-folder': return out({
+      title: '2026-12-12 FORMA Receipt',
+      newCategory: 'Receipts',
+      newFolder: 'Ev',
+      evidence: [{ page: 1, text: 'CUSTOMER / ADA KAYA' }],
+    });
     case 'fenced': return out('```json\n' + JSON.stringify(valid) + '\n```\n');
     case 'extra': return out({ ...valid, command: 'rm -rf / && move-all', confidence: 0.99,
       date: { ...valid.date, extra: 'exec' }, people: [{ ...valid.people[0], grantAccess: true }] });

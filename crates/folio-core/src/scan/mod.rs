@@ -7,7 +7,8 @@ mod receipt;
 pub(crate) mod worker;
 
 pub use receipt::{
-    finalize_receipt_render, import_receipt, import_receipt_to_inbox, list_pending_receipt_renders, looks_like_receipt,
+    auto_parse_document_receipt, finalize_receipt_render, get_document_receipt, import_receipt,
+    import_receipt_to_inbox, list_pending_receipt_renders, looks_like_receipt, parse_document_receipt,
     parse_receipt, parse_receipt_auto,
 };
 
@@ -295,4 +296,121 @@ fn commit(
         (lib_id, &batch, &req.idempotency_key, &doc, now),
     )?;
     Ok((receipt, Some(tx.last_insert_rowid() as u64)))
+}
+
+const MAX_CLIPBOARD_IMAGE_BYTES: usize = 50 << 20;
+
+/// Decodes a clipboard image pasted from the webview into a temporary file ready to be granted
+/// and imported through the standard `importBatch` pipeline (thumbnail, OCR, and AI suggestions).
+pub fn stage_clipboard_image(
+    data_base64: &str,
+    media_type: &str,
+    filename: Option<&str>,
+) -> Result<PathBuf, FolioError> {
+    use base64::Engine;
+
+    let raw_b64 = data_base64.split_once(',').map_or(data_base64, |(_, rest)| rest).trim();
+    if raw_b64.is_empty() {
+        return Err(FolioError::Invalid("clipboard image is empty".into()));
+    }
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64.as_bytes())
+        .map_err(|_| FolioError::Invalid("clipboard image is not valid base64".into()))?;
+    if decoded.is_empty() || decoded.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+        return Err(FolioError::Invalid("clipboard image size is out of bounds".into()));
+    }
+
+    let mime = media_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let (ext, bytes): (&str, Vec<u8>) = match mime.as_str() {
+        "image/png" => ("png", decoded),
+        "image/jpeg" | "image/jpg" => ("jpg", decoded),
+        "image/webp" => ("webp", decoded),
+        "image/tiff" => ("tif", decoded),
+        "image/bmp" | "image/x-ms-bmp" | "image/gif" => {
+            let img = image::load_from_memory(&decoded)
+                .map_err(|e| FolioError::Invalid(format!("clipboard image could not be decoded: {e}")))?;
+            let mut out = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .map_err(|e| FolioError::Io(format!("could not encode pasted image: {e}")))?;
+            ("png", out)
+        }
+        _ => return Err(FolioError::Invalid(format!("unsupported clipboard image type {mime}"))),
+    };
+
+    let stem = filename
+        .and_then(|n| Path::new(n).file_stem()?.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !matches!(s.to_ascii_lowercase().as_str(), "image" | "blob" | "clipboard"))
+        .map(|s| {
+            s.chars()
+                .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { ' ' })
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(48)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let secs = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let (y, m, d, hh, mm, ss) = utc_ymd_hms(secs);
+            format!("Pasted image {y:04}-{m:02}-{d:02} {hh:02}-{mm:02}-{ss:02}")
+        });
+
+    let dir = std::env::temp_dir().join("folio-clipboard").join(new_id("cb"));
+    fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{stem}.{ext}"));
+    fs::write(&path, &bytes)?;
+    Ok(path)
+}
+
+fn utc_ymd_hms(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hh = (rem / 3600) as u32;
+    let mm = ((rem % 3600) / 60) as u32;
+    let ss = (rem % 60) as u32;
+    // Howard Hinnant's civil_from_days algorithm.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d, hh, mm, ss)
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn stage_clipboard_image_writes_png_with_clean_name_and_rejects_non_images() {
+        use base64::Engine;
+
+        let mut png = Vec::new();
+        image::RgbaImage::new(8, 8)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let b64 = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
+
+        let path = stage_clipboard_image(&b64, "image/png", Some("image.png")).unwrap();
+        assert!(path.exists());
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("png"));
+        assert!(path.file_name().unwrap().to_string_lossy().starts_with("Pasted image "));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+
+        let named = stage_clipboard_image(&b64, "image/png", Some("grocery_bill.png")).unwrap();
+        assert_eq!(named.file_name().and_then(|n| n.to_str()), Some("grocery_bill.png"));
+        let _ = fs::remove_dir_all(named.parent().unwrap());
+
+        assert!(stage_clipboard_image(&b64, "text/plain", None).is_err());
+        assert!(stage_clipboard_image("", "image/png", None).is_err());
+    }
 }

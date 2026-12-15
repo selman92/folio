@@ -180,8 +180,19 @@ impl Host {
     }
 
     pub fn backup_now(&self, req: BackupRequest) -> R<BackupReceipt> {
-        self.check(&req.destination_dir)?;
-        backup::backup_now(&self.lib(), req)
+        let lib = self.lib();
+        let saved_dest = backup::backup_status(&lib).ok().and_then(|s| s.destination);
+        let is_saved = saved_dest.as_deref().is_some_and(|saved| {
+            if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&req.destination_dir), std::fs::canonicalize(saved)) {
+                a == b
+            } else {
+                Path::new(&req.destination_dir) == Path::new(saved)
+            }
+        });
+        if !is_saved {
+            self.check(&req.destination_dir)?;
+        }
+        backup::backup_now(&lib, req)
     }
 
     /// Restores into a granted empty folder; the restored library may then be opened.
@@ -786,6 +797,28 @@ mod tests {
         assert_eq!(h.import_batch(batch(vec![file])).unwrap().document_ids.len(), 1);
         h.grant([tmp.0.join("library")]);
         h.open_library(&s(&tmp.0.join("library"))).unwrap();
+    }
+
+    #[test]
+    fn backup_remembers_previously_chosen_destination_across_sessions() {
+        let (h1, tmp) = host();
+        let backup_dir = tmp.0.join("backups");
+        let other_dir = tmp.0.join("elsewhere");
+        std::fs::create_dir_all(&backup_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+
+        // Session 1: user picks backup_dir and runs a backup.
+        h1.grant([backup_dir.clone()]);
+        let r1 = h1.backup_now(BackupRequest { destination_dir: s(&backup_dir), passphrase: "secret".into() }).unwrap();
+        assert!(r1.verified);
+        drop(h1);
+
+        // Session 2 (fresh Host, empty session grants): remembered backup_dir works without re-picking,
+        // while an unchosen directory is still refused.
+        let h2 = Host::open(&tmp.0.join("library"), Arc::new(|_| {}), None).unwrap();
+        assert_refused("unchosen backup", h2.backup_now(BackupRequest { destination_dir: s(&other_dir), passphrase: "secret".into() }));
+        let r2 = h2.backup_now(BackupRequest { destination_dir: s(&backup_dir), passphrase: "secret".into() }).unwrap();
+        assert!(r2.verified);
     }
 
     #[test]

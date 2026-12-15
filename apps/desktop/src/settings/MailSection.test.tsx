@@ -62,7 +62,7 @@ describe('Mail settings', () => {
     expect(connect).toHaveBeenCalledWith({
       method: 'password', address: 'you@gmail.com', password: 'abcd efgh ijkl mnop', server: '', clientId: '', clientSecret: '', backfillDays: 0,
     });
-    expect(await screen.findByText(/2 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 2/, {}, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText(/2 imported\. Reached 2 limit/, {}, { timeout: 4000 })).toBeTruthy();
     expect(past).toHaveBeenCalledTimes(1);
     expect(past).toHaveBeenCalledWith({ days: 30, cap: 2 });
     expect(update).not.toHaveBeenCalled();
@@ -222,7 +222,7 @@ describe('Mail settings', () => {
     expect(screen.getByText(/keeps going if you close Settings/)).toBeTruthy();
     fireEvent.click(busy);
     // The mock takes about a second for this (progress events as it goes).
-    expect(await screen.findByText(/^3 imported · 0 already in your library · 0 could not be imported\. Stopped at your limit of 3; run it again/, {}, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText(/^3 imported\. Reached 3 limit — run again/, {}, { timeout: 4000 })).toBeTruthy();
     expect(past).toHaveBeenCalledTimes(1);
     expect(past).toHaveBeenCalledWith({ days: null, cap: 3 });
     // The status's counts follow.
@@ -248,7 +248,7 @@ describe('Mail settings', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(button('Stopping…').disabled).toBe(true);
     expect((await running).stopped).toBe('stopped');
-    expect(await screen.findByText(/Stopped as you asked; running it again continues from here\./)).toBeTruthy();
+    expect(await screen.findByText(/Stopped — run again to resume\./)).toBeTruthy();
     expect(button('Import from past mail').disabled).toBe(false);
   });
 
@@ -283,10 +283,10 @@ describe('Mail settings', () => {
     setup(client);
     const go = await screen.findByRole<HTMLButtonElement>('button', { name: 'Import from past mail' });
     const expected = [
-      '4 imported · 2 already in your library · 1 could not be imported. That is all the mail in this period.',
-      'Nothing new: Folio had already looked at all 120 messages in this period.',
-      '1 imported · 0 already in your library · 0 could not be imported. Looked at 2000 messages, as many as one run does; run it again to go further back.',
-      '2 imported · 0 already in your library · 0 could not be imported. Stopped early: the mail server did not answer in time. Running it again continues from here.',
+      '4 imported · 2 duplicates · 1 failed.',
+      'Up to date (120 emails already checked).',
+      '1 imported. Scanned 2,000 emails — run again for older mail.',
+      '2 imported. Stopped early: the mail server did not answer in time. Run again to resume.',
     ];
     for (const text of expected) {
       fireEvent.click(go);

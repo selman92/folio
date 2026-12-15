@@ -37,22 +37,32 @@ function pastRequest(p: Past): PastMailRequest | null | undefined {
 
 type PastOutcome = Pick<MailProgress, 'imported' | 'duplicates' | 'failed' | 'messages' | 'earlier'> & { stopped: PastMailStop | null };
 
-/** What a past-mail run did, in words; `cap` is the limit it ran with, `error` why it stopped early. */
+const fmt = (v: number) => v.toLocaleString('en-US');
+
+/** Compact count summary: omits zero duplicate/failure counts so common cases stay short. */
+export function mailCounts(r: Pick<MailProgress, 'imported' | 'duplicates' | 'failed'>): string {
+  const parts = [`${fmt(r.imported)} imported`];
+  if (r.duplicates > 0) parts.push(`${fmt(r.duplicates)} ${r.duplicates === 1 ? 'duplicate' : 'duplicates'}`);
+  if (r.failed > 0) parts.push(`${fmt(r.failed)} failed`);
+  return parts.join(' · ');
+}
+
+/** What a past-mail run did, in concise words; `cap` is the limit it ran with, `error` why it stopped early. */
 export function pastText(r: PastOutcome, cap: number | null, error: string | null): string {
-  const counts = `${r.imported} imported · ${r.duplicates} already in your library · ${r.failed} could not be imported.`;
+  const counts = mailCounts(r);
   switch (r.stopped) {
     case 'cap':
-      return `${counts} Stopped at your limit of ${cap}; run it again to import older mail.`;
+      return `${counts}. ${cap !== null ? `Reached ${fmt(cap)} limit` : 'Limit reached'} — run again for older mail.`;
     case 'bound':
-      return `${counts} Looked at ${r.messages} messages, as many as one run does; run it again to go further back.`;
+      return `${counts}. Scanned ${fmt(r.messages)} emails — run again for older mail.`;
     case 'interrupted':
-      return `${counts} Stopped early: ${error ?? 'the mail server did not answer'}. Running it again continues from here.`;
+      return `${counts}. Stopped early: ${error ?? 'mail server did not respond'}. Run again to resume.`;
     case 'stopped':
-      return `${counts} Stopped as you asked; running it again continues from here.`;
+      return `${counts}. Stopped — run again to resume.`;
     default:
       return r.messages === 0 && r.earlier > 0
-        ? `Nothing new: Folio had already looked at all ${r.earlier} messages in this period.`
-        : `${counts} That is all the mail in this period.`;
+        ? `Up to date (${fmt(r.earlier)} emails already checked).`
+        : `${counts}.`;
   }
 }
 

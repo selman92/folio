@@ -78,7 +78,7 @@ describe('Mail import indicator', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await send({ running: false, imported: 100, stopped: 'cap' });
     expect(dock().getByText('Imported from mail')).toBeTruthy();
-    expect(dock().getByText(/^100 imported · 1 already in your library · 0 could not be imported\. Stopped at your limit of 100/)).toBeTruthy();
+    expect(dock().getByText(/^100 imported · 1 duplicate\. Reached 100 limit/)).toBeTruthy();
     expect(said()).toMatch(/^Imported from mail\. 100 imported/);
     expect(bar()).toBeNull();
     act(() => vi.advanceTimersByTime(OUTCOME_MS));
@@ -105,7 +105,7 @@ describe('Mail import indicator', () => {
     client.getMailProgress = async () => ({ ...RUN, running: false, failed: 2, stopped: 'end' });
     render(<ClientProvider client={client}><ImportHost /></ClientProvider>);
     expect(await screen.findByRole('region', { name: 'Import progress' })).toBeTruthy();
-    expect(dock().getByText('Imported from mail, with problems')).toBeTruthy();
+    expect(dock().getByText('Imported with errors')).toBeTruthy();
   });
 
   it('Stop calls the command once', async () => {

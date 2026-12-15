@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../app/state';
 import { useClient, useMailProgress, type MailProgress } from '../client';
-import { pastText } from '../settings/MailSection';
+import { mailCounts, pastText } from '../settings/MailSection';
 import { Button, IconButton } from '../ui';
 import { errorText, toast } from './actions';
 
@@ -34,15 +34,15 @@ export function mailWords(p: MailProgress): { title: string; detail: string } {
     return { title: 'Importing from mail', detail };
   }
   if (!p.past) {
-    const counts = `${n(p.imported)} imported · ${n(p.duplicates)} already in your library · ${n(p.failed)} could not be imported.`;
+    const counts = mailCounts(p);
     return p.error
-      ? { title: 'Mail check stopped early', detail: `${counts} Stopped early: ${p.error}. Folio tries again later.` }
-      : { title: p.failed ? 'Imported from new mail, with problems' : 'Imported from new mail', detail: counts };
+      ? { title: 'Mail check stopped early', detail: `${counts}. ${p.error}. Will retry later.` }
+      : { title: p.failed ? 'Imported with errors' : 'Imported from new mail', detail: counts };
   }
   const title =
     p.stopped === 'interrupted' ? 'Mail import stopped early'
       : p.stopped === 'stopped' ? 'Mail import stopped'
-        : p.failed ? 'Imported from mail, with problems' : 'Imported from mail';
+        : p.failed ? 'Imported with errors' : 'Imported from mail';
   return { title, detail: pastText(p, p.cap, p.error) };
 }
 

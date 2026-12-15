@@ -25,8 +25,8 @@ export function Sidebar() {
   const setManage = useApp((s) => s.setManage);
   const openOrganizer = useApp((s) => s.openOrganizer);
   const showToast = useApp((s) => s.showToast);
-  const collapsedFolders = useApp((s) => s.collapsedFolders);
-  const toggleFolderCollapsed = useApp((s) => s.toggleFolderCollapsed);
+  const expandedFolders = useApp((s) => s.expandedFolders);
+  const toggleFolderExpanded = useApp((s) => s.toggleFolderExpanded);
   const expandFolders = useApp((s) => s.expandFolders);
   const browseBy = useApp((s) => s.browseBy);
   const setBrowseBy = useApp((s) => s.setBrowseBy);
@@ -45,17 +45,25 @@ export function Sidebar() {
   const people = data?.people ?? [];
   const hasHierarchy = folders.some((f) => f.parentId !== null);
 
-  // Auto-expand collapsed ancestors when navigating directly to a nested folder.
+  // Auto-expand collapsed ancestors once when navigating directly to a nested folder,
+  // without re-opening folders the user later collapses manually (even as sidebar refetches).
+  const lastAutoExpandedRef = useRef<string | null>(null);
+  const activeFolderId = scope.kind === 'folder' ? scope.id : null;
   useEffect(() => {
-    if (scope.kind !== 'folder' || folders.length === 0) return;
+    if (!activeFolderId) {
+      lastAutoExpandedRef.current = null;
+      return;
+    }
+    if (folders.length === 0 || lastAutoExpandedRef.current === activeFolderId) return;
+    lastAutoExpandedRef.current = activeFolderId;
     const ancestors: string[] = [];
-    let cur = folders.find((f) => f.id === scope.id)?.parentId ?? null;
+    let cur = folders.find((f) => f.id === activeFolderId)?.parentId ?? null;
     while (cur && !ancestors.includes(cur)) {
       ancestors.push(cur);
       cur = folders.find((f) => f.id === cur)?.parentId ?? null;
     }
     if (ancestors.length > 0) expandFolders(ancestors);
-  }, [scope, folders, expandFolders]);
+  }, [activeFolderId, folders, expandFolders]);
 
   // Keep the spring-gliding active pill synced to the current nav row.
   const measurePill = useCallback(() => {
@@ -82,7 +90,7 @@ export function Sidebar() {
     // Re-measure after folder accordion animation settles so the pill tracks cleanly.
     const t = setTimeout(measurePill, 240);
     return () => clearTimeout(t);
-  }, [measurePill, view, current, browseBy, collapsedFolders, folders.length, categories.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId, renamingCategoryId]);
+  }, [measurePill, view, current, browseBy, expandedFolders, folders.length, categories.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId, renamingCategoryId]);
 
   useEffect(() => {
     const wrap = navWrapRef.current;
@@ -354,7 +362,7 @@ export function Sidebar() {
   };
 
   const folderRow = (f: Folder, depth: number, hasChildren: boolean, collapsed: boolean): ReactNode => {
-    const padLeft = (hasHierarchy ? 26 : 13) + depth * 14;
+    const padLeft = (hasHierarchy ? 28 : 13) + depth * 14;
     if (renamingFolderId === f.id) {
       return (
         <div key={`rename:${f.id}`} style={{ paddingLeft: Math.max(0, padLeft - 10) }}>
@@ -393,13 +401,14 @@ export function Sidebar() {
           <button
             type="button"
             className="shell-folder-chev"
-            style={{ left: 7 + depth * 14 }}
+            style={{ left: 4 + depth * 14 }}
             tabIndex={-1}
             aria-expanded={!collapsed}
             aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${f.name}`}
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              toggleFolderCollapsed(f.id);
+              toggleFolderExpanded(f.id);
             }}
           >
             <Icon name="right" size={11} />
@@ -476,7 +485,7 @@ export function Sidebar() {
       .map((f) => {
         const children = folders.filter((c) => c.parentId === f.id);
         const hasChildren = children.length > 0;
-        const collapsed = hasChildren && collapsedFolders.includes(f.id);
+        const collapsed = hasChildren && !expandedFolders.includes(f.id);
         const addingSub = subfolderOf === f.id;
         const guideX = 14 + depth * 14;
         return (

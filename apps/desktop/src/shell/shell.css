@@ -120,14 +120,14 @@
 .shell-nav-manage.btn-icon:hover { color: var(--ink); background: var(--bg-hover); }
 
 /* Collapsible folder tree & vertical guide hairlines. */
+/* Do not use transform: translateY(-50%) here — global button:active overrides transform and shifts the hit target. */
 .shell-folder-chev {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
+  top: 2px;
+  z-index: 3;
+  width: 22px;
+  height: 29px;
+  border-radius: 5px;
   color: var(--ink-3);
   padding: 0;
   display: inline-grid;
@@ -135,6 +135,7 @@
   transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
 }
 .shell-folder-chev:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.shell-folder-chev:active { transform: none; }
 .shell-folder-chev svg { transition: transform 180ms var(--ease-spring); }
 .shell-folder-chev[aria-expanded="true"] svg { transform: rotate(90deg); }
 

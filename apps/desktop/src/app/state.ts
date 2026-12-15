@@ -89,8 +89,8 @@ export interface AppState {
   navOpen: boolean;
   /** Whether the sidebar shows folders or categories. */
   browseBy: BrowseBy;
-  /** IDs of parent folders currently collapsed in the sidebar tree. */
-  collapsedFolders: string[];
+  /** IDs of parent folders currently expanded in the sidebar tree (all start collapsed by default). */
+  expandedFolders: string[];
   /** The library's Filters side panel is open. */
   filtersOpen: boolean;
 
@@ -119,12 +119,12 @@ export interface AppState {
   closeOrganizer(): void;
   setNavOpen(open: boolean): void;
   setFiltersOpen(open: boolean): void;
-  toggleFolderCollapsed(id: string): void;
+  toggleFolderExpanded(id: string): void;
   expandFolders(ids: string[]): void;
 }
 
 const THEME_KEY = 'folio.theme';
-const COLLAPSED_KEY = 'folio.collapsedFolders';
+const EXPANDED_KEY = 'folio.expandedFolders';
 const BROWSE_BY_KEY = 'folio.browseBy';
 
 function storedBrowseBy(): BrowseBy {
@@ -144,9 +144,9 @@ function saveBrowseBy(mode: BrowseBy): void {
   }
 }
 
-function storedCollapsed(): string[] {
+function storedExpanded(): string[] {
   try {
-    const raw = localStorage.getItem(COLLAPSED_KEY);
+    const raw = localStorage.getItem(EXPANDED_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
@@ -155,10 +155,10 @@ function storedCollapsed(): string[] {
   }
 }
 
-function saveCollapsed(ids: string[]): void {
+function saveExpanded(ids: string[]): void {
   try {
-    if (ids.length === 0) localStorage.removeItem(COLLAPSED_KEY);
-    else localStorage.setItem(COLLAPSED_KEY, JSON.stringify(ids));
+    if (ids.length === 0) localStorage.removeItem(EXPANDED_KEY);
+    else localStorage.setItem(EXPANDED_KEY, JSON.stringify(ids));
   } catch {
     // storage unavailable
   }
@@ -205,7 +205,7 @@ export const useApp = create<AppState>()((set) => ({
   organizing: null,
   navOpen: false,
   browseBy: storedBrowseBy(),
-  collapsedFolders: storedCollapsed(),
+  expandedFolders: storedExpanded(),
   filtersOpen: false,
 
   setView: (view) => set({ view, organizing: null, navOpen: false, readerOpen: false }),
@@ -325,19 +325,20 @@ export const useApp = create<AppState>()((set) => ({
   closeOrganizer: () => set({ organizing: null }),
   setNavOpen: (navOpen) => set({ navOpen }),
   setFiltersOpen: (filtersOpen) => set({ filtersOpen }),
-  toggleFolderCollapsed: (id) =>
+  toggleFolderExpanded: (id) =>
     set((s) => {
-      const next = s.collapsedFolders.includes(id)
-        ? s.collapsedFolders.filter((x) => x !== id)
-        : [...s.collapsedFolders, id];
-      saveCollapsed(next);
-      return { collapsedFolders: next };
+      const next = s.expandedFolders.includes(id)
+        ? s.expandedFolders.filter((x) => x !== id)
+        : [...s.expandedFolders, id];
+      saveExpanded(next);
+      return { expandedFolders: next };
     }),
   expandFolders: (ids) =>
     set((s) => {
-      if (ids.length === 0 || !ids.some((id) => s.collapsedFolders.includes(id))) return s;
-      const next = s.collapsedFolders.filter((x) => !ids.includes(x));
-      saveCollapsed(next);
-      return { collapsedFolders: next };
+      const missing = ids.filter((id) => !s.expandedFolders.includes(id));
+      if (missing.length === 0) return s;
+      const next = [...s.expandedFolders, ...missing];
+      saveExpanded(next);
+      return { expandedFolders: next };
     }),
 }));

@@ -162,22 +162,29 @@ describe('Folder context menu', () => {
     expect(screen.getByRole('textbox', { name: 'Folder name' })).toBeTruthy();
   });
 
-  it('collapses and expands parent folders via disclosure chevrons', async () => {
+  it('starts parent folders collapsed by default and toggles cleanly via disclosure chevrons', async () => {
     const client = createMockClient();
-    await client.saveFolder({ name: 'Utilities', parentId: 'f_home' });
+    const util = await client.saveFolder({ name: 'Utilities', parentId: 'f_home' });
     setup(client);
 
-    const toggle = await screen.findByRole('button', { name: 'Collapse Home' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-
-    fireEvent.click(toggle);
+    // Top-level parent folders start collapsed by default.
     const expand = await screen.findByRole('button', { name: 'Expand Home' });
     expect(expand.getAttribute('aria-expanded')).toBe('false');
-    expect(useApp.getState().collapsedFolders).toContain('f_home');
+    expect(useApp.getState().expandedFolders).not.toContain('f_home');
 
     fireEvent.click(expand);
-    expect((await screen.findByRole('button', { name: 'Collapse Home' })).getAttribute('aria-expanded')).toBe('true');
-    expect(useApp.getState().collapsedFolders).not.toContain('f_home');
+    const collapse = await screen.findByRole('button', { name: 'Collapse Home' });
+    expect(collapse.getAttribute('aria-expanded')).toBe('true');
+    expect(useApp.getState().expandedFolders).toContain('f_home');
+
+    // Navigating to a child folder does not prevent manually collapsing its parent afterward.
+    const utilBtn = await findFolderButton('Utilities');
+    fireEvent.click(utilBtn);
+    expect(useApp.getState().scope).toEqual({ kind: 'folder', id: util.id });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Collapse Home' }));
+    expect((await screen.findByRole('button', { name: 'Expand Home' })).getAttribute('aria-expanded')).toBe('false');
+    expect(useApp.getState().expandedFolders).not.toContain('f_home');
   });
 });
 

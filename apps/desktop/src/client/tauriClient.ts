@@ -38,6 +38,7 @@ export function createTauriClient(): DocumentClient {
     purgeDocuments: (req) => call('purge_documents', { req }),
     undo: (undoId) => call('undo', { undoId }),
     reviewSuggestion: (req) => call('review_suggestion', { req }),
+    applyInboxSuggestions: (req) => call('apply_inbox_suggestions', { req }),
     unlockDocument: (req) => call('unlock_document', { req }),
     listNotes: (documentId) => call('list_notes', { documentId }),
     addNote: (req) => call('add_note', { req }),

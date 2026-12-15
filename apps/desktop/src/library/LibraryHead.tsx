@@ -1,8 +1,8 @@
 import { useRef, useState, type CSSProperties } from 'react';
 import { useApp } from '../app/state';
 import { emptyFilters, useClient, useSidebar, type Folder, type Scope, type SortOrder } from '../client';
-import { Button, Chip, Icon, IconButton, OptionMenu } from '../ui';
-import { saveCurrentView } from './actions';
+import { Button, Chip, Dialog, Icon, IconButton, OptionMenu } from '../ui';
+import { applyAllInboxSuggestions, files, saveCurrentView } from './actions';
 import { filterChips } from './filters';
 import type { Catalog } from './items';
 
@@ -42,7 +42,10 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
   const setFiltersOpen = useApp((s) => s.setFiltersOpen);
   const layout = useApp((s) => s.layout);
   const openOrganizer = useApp((s) => s.openOrganizer);
+  const client = useClient();
   const { data: sidebar } = useSidebar();
+  const [confirmApplyAi, setConfirmApplyAi] = useState(false);
+  const [applyingAllAi, setApplyingAllAi] = useState(false);
   const chips = filterChips(filters, catalog);
   const view = scope.kind === 'savedView' ? catalog.savedViews.get(scope.id) : undefined;
   const activeCategory = scope.kind === 'category' ? catalog.categories.get(scope.id) : undefined;
@@ -64,6 +67,8 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
   const subfolders = scope.kind === 'folder' && !searching ? folders.filter((f) => f.parentId === scope.id) : [];
 
   const canOrganizeInbox = scope.kind === 'inbox' && (count ?? 0) > 0;
+  const readySuggestions = scope.kind === 'inbox' ? (sidebar?.inboxReadySuggestions ?? 0) : 0;
+  const canApplyAllAi = scope.kind === 'inbox' && readySuggestions > 0;
   const canReorganizeScope = (scope.kind === 'folder' || scope.kind === 'category') && (count ?? 0) > 0;
   const startOrganize = () => {
     if (scope.kind === 'folder' || scope.kind === 'category') {
@@ -72,9 +77,31 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
       openOrganizer({ kind: 'inbox' });
     }
   };
+  const runApplyAllAi = async () => {
+    setConfirmApplyAi(false);
+    setApplyingAllAi(true);
+    try {
+      await applyAllInboxSuggestions(client);
+    } finally {
+      setApplyingAllAi(false);
+    }
+  };
   const sortOptions = SORTS.filter((s) => searching || s.id !== 'relevance');
   const tools = (
     <div className="lib-tools">
+      {!split && canApplyAllAi && (
+        <Button
+          icon="check"
+          variant="accent"
+          className="lib-tool lib-apply-ai-tool"
+          disabled={applyingAllAi}
+          title={`Apply recommended AI suggestions to ${files(readySuggestions)} ready in Inbox`}
+          onClick={() => setConfirmApplyAi(true)}
+        >
+          {applyingAllAi ? 'Applying…' : 'Apply all AI Suggestions'}
+          <span className="lib-apply-ai-count mono">{readySuggestions}</span>
+        </Button>
+      )}
       {!split && canOrganizeInbox && (
         <Button icon="spark" className="lib-tool lib-ai-tool" onClick={startOrganize}>
           Organize with AI
@@ -163,12 +190,53 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
         </h1>
         {tools}
       </div>
-      {split && canOrganizeInbox && (
-        <button type="button" className="lib-ai-bar" onClick={startOrganize}>
-          <Icon name="spark" size={14} />
-          <span className="trunc grow">Organize Inbox with AI</span>
-          <Icon name="right" size={13} />
-        </button>
+      {split && (canOrganizeInbox || canApplyAllAi) && (
+        <div className="lib-ai-bars">
+          {canApplyAllAi && (
+            <button
+              type="button"
+              className="lib-ai-bar lib-apply-ai-bar"
+              disabled={applyingAllAi}
+              onClick={() => setConfirmApplyAi(true)}
+            >
+              <Icon name="check" size={14} />
+              <span className="trunc grow">{applyingAllAi ? 'Applying AI suggestions…' : 'Apply all AI Suggestions'}</span>
+              <span className="lib-apply-ai-count mono">{readySuggestions}</span>
+            </button>
+          )}
+          {canOrganizeInbox && (
+            <button type="button" className="lib-ai-bar" onClick={startOrganize}>
+              <Icon name="spark" size={14} />
+              <span className="trunc grow">Organize Inbox with AI</span>
+              <Icon name="right" size={13} />
+            </button>
+          )}
+        </div>
+      )}
+      {confirmApplyAi && (
+        <Dialog
+          title={`Apply AI suggestions to ${files(readySuggestions)}?`}
+          onClose={() => setConfirmApplyAi(false)}
+          footer={
+            <>
+              <Button onClick={() => setConfirmApplyAi(false)}>Cancel</Button>
+              <Button variant="accent" icon="check" onClick={() => void runApplyAllAi()}>
+                Apply to {files(readySuggestions)}
+              </Button>
+            </>
+          }
+        >
+          <p>
+            Applies the recommended title, category, folder, tags, and verified date to{' '}
+            {files(readySuggestions)} already processed and analyzed by AI, then marks them as reviewed.
+          </p>
+          {(count ?? 0) > readySuggestions && (
+            <p>
+              {files((count ?? 0) - readySuggestions)} still waiting for processing or AI analysis will stay in Inbox untouched.
+            </p>
+          )}
+          <p>People are never linked automatically. You can undo the whole batch in one click.</p>
+        </Dialog>
       )}
       {subfolders.length > 0 && (
         <div className="lib-subfolders" role="list" aria-label="Subfolders">

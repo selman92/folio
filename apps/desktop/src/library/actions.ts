@@ -98,3 +98,27 @@ export async function saveCurrentView(client: DocumentClient, name: string) {
     toast(isFolioError(e) ? `Could not save view: ${e.message}` : 'Could not save view');
   }
 }
+
+/**
+ * Applies all ready recommended AI suggestions in Inbox in one undoable batch,
+ * leaving unprocessed/unanalyzed files and People links untouched.
+ */
+export async function applyAllInboxSuggestions(client: DocumentClient): Promise<ChangeReceipt | null> {
+  try {
+    const r = await client.applyInboxSuggestions({ mutationId: mutationId() });
+    if (r.affected === 0) {
+      toast('No ready AI suggestions to apply');
+      return r;
+    }
+    toast(`Applied AI suggestions to ${files(r.affected)}`, r.undoId);
+    const s = useApp.getState();
+    const applied = new Set(r.documentIds);
+    if (s.selection.length) s.setSelection(s.selection.filter((id) => !applied.has(id)));
+    if (s.selectedId && applied.has(s.selectedId)) s.open(null);
+    focusList();
+    return r;
+  } catch (e) {
+    toast(isFolioError(e) ? `Could not apply suggestions: ${e.message}` : 'Could not apply suggestions');
+    return null;
+  }
+}

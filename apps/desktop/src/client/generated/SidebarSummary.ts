@@ -6,4 +6,8 @@ import type { Person } from "./Person";
 import type { SavedView } from "./SavedView";
 import type { Tag } from "./Tag";
 
-export type SidebarSummary = { folders: Array<Folder>, categories: Array<Category>, tags: Array<Tag>, people: Array<Person>, savedViews: Array<SavedView>, inboxCount: number, trashCount: number, status: LibraryStatus, };
+export type SidebarSummary = { folders: Array<Folder>, categories: Array<Category>, tags: Array<Tag>, people: Array<Person>, savedViews: Array<SavedView>, inboxCount: number, 
+/**
+ * Inbox documents that are processed, analyzed, and have ready recommended suggestions to apply.
+ */
+inboxReadySuggestions: number, trashCount: number, status: LibraryStatus, };

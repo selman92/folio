@@ -30,7 +30,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
     tauri::generate_handler![
         list_documents, search, get_filter_facets, get_document, get_page, sidebar, library_status, get_home_summary, get_suggestion,
         import_preview, update_document, bulk_update, trash_documents, restore_documents,
-        purge_documents, undo, review_suggestion, unlock_document, import_batch, import_scan,
+        purge_documents, undo, review_suggestion, apply_inbox_suggestions, unlock_document, import_batch, import_scan,
         parse_receipt, get_document_receipt, parse_document_receipt, import_receipt, list_pending_receipt_renders, finalize_receipt_render, stage_clipboard_image, start_phone_capture,
         stop_phone_capture, phone_capture_status,
         cancel_import, set_processing_paused, retry_failed, list_failures, prioritize,
@@ -176,6 +176,11 @@ async fn review_suggestion(h: H<'_>, req: ReviewSuggestionRequest) -> R<UpdateOu
         Ok(out)
     })
     .await
+}
+
+#[tauri::command]
+async fn apply_inbox_suggestions(h: H<'_>, req: ApplyInboxSuggestionsRequest) -> R<ChangeReceipt> {
+    run(&h, move |h| catalog::apply_inbox_suggestions(&h.lib(), req)).await
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 import type {
   AddNoteRequest,
+  ApplyInboxSuggestionsRequest,
   BackupReceipt,
   BackupRequest,
   BackupStatus,
@@ -121,6 +122,8 @@ export interface DocumentClient {
   undo(undoId: string): Promise<UndoReport>;
   /** See `ReviewSuggestionRequest` for how edits combine with accepted keys. */
   reviewSuggestion(req: ReviewSuggestionRequest): Promise<UpdateOutcome>;
+  /** Applies recommended suggestions for all processed & analyzed Inbox files in one undoable batch. */
+  applyInboxSuggestions(req: ApplyInboxSuggestionsRequest): Promise<ChangeReceipt>;
   /** Re-extracts a locked PDF. A wrong password rejects with `needsPassword`; nothing is kept. */
   unlockDocument(req: UnlockRequest): Promise<DocumentRecord>;
 

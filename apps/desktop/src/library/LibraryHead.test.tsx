@@ -133,3 +133,59 @@ describe('LibraryHead filters toggle and constraints', () => {
     expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull();
   });
 });
+
+describe('LibraryHead batch apply all AI suggestions', () => {
+  it('shows Apply all AI with live count in Inbox, confirms, applies in one batch with Undo, and hides when none ready', async () => {
+    const client = createMockClient();
+    act(() => {
+      useApp.getState().setScope({ kind: 'inbox' });
+      useApp.setState({ layout: 'list' });
+    });
+    const spy = vi.spyOn(client, 'applyInboxSuggestions');
+    render(
+      <ClientProvider client={client}>
+        <Harness sort="newest" onSort={vi.fn()} />
+      </ClientProvider>,
+    );
+
+    // Seed mockClient has 2 Inbox docs with ready pending suggestions (rules provider by default).
+    const btn = await screen.findByRole('button', { name: /Apply all AI Suggestions/ });
+    expect(btn.textContent).toContain('2');
+
+    // Clicking opens the confirmation dialog explaining ready + remaining Inbox files.
+    fireEvent.click(btn);
+    const dialog = screen.getByRole('dialog', { name: 'Apply AI suggestions to 2 files?' });
+    expect(within(dialog).getByText(/8 files still waiting for processing or AI analysis/)).toBeTruthy();
+
+    // Confirming applies the batch and shows an Undoable toast.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 files' }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().toast?.message).toBe('Applied AI suggestions to 2 files');
+    expect(useApp.getState().toast?.undoId).toBeTruthy();
+  });
+
+  it('also shows Apply all AI in Split layout on Inbox, and hides it outside Inbox', async () => {
+    const client = createMockClient();
+    act(() => {
+      useApp.getState().setScope({ kind: 'inbox' });
+      useApp.setState({ layout: 'split' });
+    });
+    const { rerender } = render(
+      <ClientProvider client={client}>
+        <Harness sort="newest" onSort={vi.fn()} />
+      </ClientProvider>,
+    );
+    expect(await screen.findByRole('button', { name: /Apply all AI Suggestions/ })).toBeTruthy();
+
+    act(() => useApp.getState().setScope({ kind: 'library' }));
+    rerender(
+      <ClientProvider client={client}>
+        <Harness sort="newest" onSort={vi.fn()} />
+      </ClientProvider>,
+    );
+    expect(screen.queryByRole('button', { name: /Apply all AI Suggestions/ })).toBeNull();
+  });
+});

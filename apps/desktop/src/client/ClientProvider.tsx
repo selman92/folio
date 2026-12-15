@@ -105,6 +105,7 @@ function EventBridge({ client }: { client: DocumentClient }) {
         case 'documentStage':
           handleDocumentStageEvent(e);
           handleSuggestStageEvent(e, client, qc);
+          if (e.stage === 'suggest' && e.state === 'done') sidebar();
           break;
         case 'jobProgress':
           qc.setQueryData(queryKeys.jobProgress, e);

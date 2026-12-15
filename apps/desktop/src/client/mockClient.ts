@@ -739,9 +739,20 @@ export function createMockClient(): DocumentClient {
 
     async getSidebar() {
       const c = counts();
+      const cliOnly = settings.ai.provider === 'cli';
+      const inboxReadySuggestions = active().filter((m) => {
+        if (m.rec.reviewState !== 'inbox') return false;
+        const s = suggestions.get(m.rec.id);
+        if (!s) return false;
+        if (cliOnly && !s.provider.startsWith('cli:')) return false;
+        return s.fields.some((f) =>
+          f.key === 'title' || f.key === 'category' || f.key === 'folder' || f.key === 'tags' || (f.key === 'date' && f.preselected),
+        );
+      }).length;
       return {
         ...c,
         inboxCount: active().filter((m) => m.rec.reviewState === 'inbox').length,
+        inboxReadySuggestions,
         trashCount: all().filter((m) => m.rec.trashedAt !== null).length,
         status: status(),
       };
@@ -1061,6 +1072,81 @@ export function createMockClient(): DocumentClient {
         if (createdCatalog) catalogChanged();
         docsChanged([s.documentId]);
         return { status: 'updated' as const, document: out(m), undoId };
+      });
+    },
+
+    async applyInboxSuggestions(req) {
+      return once(req.mutationId, () => {
+        const cliOnly = settings.ai.provider === 'cli';
+        const only = req.documentIds ? new Set(req.documentIds) : null;
+        const targets: { m: MockDoc; s: Suggestion; fields: Suggestion['fields'] }[] = [];
+        for (const m of active()) {
+          if (m.rec.reviewState !== 'inbox') continue;
+          if (only && !only.has(m.rec.id)) continue;
+          const s = suggestions.get(m.rec.id);
+          if (!s) continue;
+          if (cliOnly && !s.provider.startsWith('cli:')) continue;
+          const fields = s.fields.filter((f) =>
+            f.key === 'title' || f.key === 'category' || f.key === 'folder' || f.key === 'tags' || (f.key === 'date' && f.preselected),
+          );
+          if (fields.length > 0) targets.push({ m, s, fields });
+        }
+        if (targets.length === 0) return receipt([], null);
+
+        const docIds = targets.map((t) => t.m.rec.id);
+        const undoId = record(docIds, { suggestions: docIds, catalog: true });
+        let createdCatalog = false;
+        for (const { m, fields } of targets) {
+          const changes: DocumentChange[] = [];
+          for (const f of fields) {
+            const names = f.createNames ?? [];
+            if (!names.length) {
+              changes.push(f.change);
+              continue;
+            }
+            if (f.key === 'category' && f.change.op === 'setCategory' && !f.change.categoryId) {
+              let existing = cat.categories.find((c) => c.name.toLowerCase() === names[0].toLowerCase());
+              if (!existing) {
+                existing = { id: rid('c'), name: names[0], color: '#B84A27', documentCount: 0 };
+                cat.categories.push(existing);
+                createdCatalog = true;
+              }
+              changes.push({ op: 'setCategory', categoryId: existing.id });
+            } else if (f.key === 'folder' && f.change.op === 'setFolder' && !f.change.folderId) {
+              let parentId: string | null = null;
+              for (const seg of names[0].split(' / ').map((x) => x.trim()).filter(Boolean)) {
+                let existing = cat.folders.find((x) => x.parentId === parentId && x.name.toLowerCase() === seg.toLowerCase());
+                if (!existing) {
+                  existing = { id: rid('f'), name: seg, parentId, documentCount: 0 };
+                  cat.folders.push(existing);
+                  createdCatalog = true;
+                }
+                parentId = existing.id;
+              }
+              if (parentId) changes.push({ op: 'setFolder', folderId: parentId });
+            } else if (f.key === 'tags' && f.change.op === 'addTags') {
+              const ids = [...f.change.tagIds];
+              for (const tn of names) {
+                let existing = cat.tags.find((t) => t.name.toLowerCase() === tn.toLowerCase());
+                if (!existing) {
+                  existing = { id: rid('t'), name: tn, documentCount: 0 };
+                  cat.tags.push(existing);
+                  createdCatalog = true;
+                }
+                if (!ids.includes(existing.id)) ids.push(existing.id);
+              }
+              if (ids.length) changes.push({ op: 'addTags', tagIds: ids });
+            } else {
+              changes.push(f.change);
+            }
+          }
+          changes.push({ op: 'setReviewState', reviewState: 'reviewed' });
+          change([m.rec.id], changes);
+          suggestions.delete(m.rec.id);
+        }
+        if (createdCatalog) catalogChanged();
+        docsChanged(docIds);
+        return receipt(docIds, undoId);
       });
     },
 

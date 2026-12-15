@@ -19,11 +19,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::contract::{
-    AddNoteRequest, BulkUpdateRequest, Category, CategoryInput, ChangeReceipt, DatePrecision, DeleteEntityRequest,
-    DeleteNoteRequest, DocDate, DocumentChange, DocumentIdsRequest, DocumentNote, DocumentRecord, FieldKey, Filters,
-    Folder, FolderInput, NoteOutcome, Person, PersonInput, ReviewState, ReviewSuggestionRequest, SavedView,
-    SavedViewInput, SidebarSummary, SuggestedField, Suggestion, Tag, TagInput, UndoReport, UpdateDocumentRequest,
-    UpdateNoteRequest, UpdateOutcome,
+    AddNoteRequest, AiProvider, ApplyInboxSuggestionsRequest, BulkUpdateRequest, Category, CategoryInput,
+    ChangeReceipt, DatePrecision, DeleteEntityRequest, DeleteNoteRequest, DocDate, DocumentChange, DocumentIdsRequest,
+    DocumentNote, DocumentRecord, FieldKey, Filters, Folder, FolderInput, NoteOutcome, Person, PersonInput,
+    ReviewState, ReviewSuggestionRequest, SavedView, SavedViewInput, SidebarSummary, SuggestedField, Suggestion, Tag,
+    TagInput, UndoReport, UpdateDocumentRequest, UpdateNoteRequest, UpdateOutcome,
 };
 use crate::db::{Library, enum_to_sql, load_documents, name_key, new_id, now_ms};
 use crate::error::FolioError;
@@ -115,6 +115,7 @@ const FOLDER_COUNT: &str = "WITH RECURSIVE sub(id) AS (SELECT ?1 UNION SELECT f.
 /// a folder counts its subfolders' documents too (as the folder scope lists them).
 pub fn sidebar(lib: &Library) -> Result<SidebarSummary, FolioError> {
     let status = store::library_status(lib)?;
+    let ai_provider = crate::settings::get(lib)?.ai.provider;
     let l = lib.id();
     lib.read(|c| {
         let count = |sql: &str| -> Result<u32, FolioError> { Ok(c.query_row(sql, [l], |r| r.get(0))?) };
@@ -178,6 +179,7 @@ pub fn sidebar(lib: &Library) -> Result<SidebarSummary, FolioError> {
             inbox_count: count(
                 "SELECT count(*) FROM document WHERE library_id = ?1 AND review_state = 'inbox' AND trashed_at IS NULL",
             )?,
+            inbox_ready_suggestions: ready_inbox_suggestions(c, l, &ai_provider)?.len() as u32,
             trash_count: count("SELECT count(*) FROM document WHERE library_id = ?1 AND trashed_at IS NOT NULL")?,
             status,
         })
@@ -568,6 +570,213 @@ fn field_key(c: &DocumentChange) -> Option<FieldKey> {
     })
 }
 
+fn is_recommended_batch_field(f: &SuggestedField) -> bool {
+    match f.key {
+        FieldKey::Title | FieldKey::Category | FieldKey::Folder | FieldKey::Tags => true,
+        FieldKey::Date => f.preselected,
+        FieldKey::People => false,
+    }
+}
+
+/// Resolves a proposed field's change, creating any proposed new category, folder path, or tags
+/// in the same transaction.
+fn resolve_suggested_change(tx: &Connection, log: &mut Log, f: SuggestedField) -> Result<Option<DocumentChange>, FolioError> {
+    if f.create_names.is_empty() {
+        return Ok(Some(f.change));
+    }
+    match (f.key, f.change) {
+        (FieldKey::Category, DocumentChange::SetCategory { category_id: None }) => {
+            let name = required_name(&f.create_names[0], "category")?;
+            let color = category_color(&name);
+            let cat_fields = fields([("name", json!(name)), ("color", json!(color))]);
+            let cat_id = save_named(tx, log, "category", None, &cat_fields)?;
+            Ok(Some(DocumentChange::SetCategory { category_id: Some(cat_id) }))
+        }
+        (FieldKey::Folder, DocumentChange::SetFolder { folder_id: None }) => {
+            let mut parent_id: Option<String> = None;
+            for raw_seg in f.create_names[0].split(" / ") {
+                let name = required_name(raw_seg, "folder")?;
+                let existing: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM folder WHERE library_id = ?1 AND coalesce(parent_id, '') = coalesce(?2, '') AND name = ?3 COLLATE NOCASE",
+                        (&log.lib, &parent_id, &name),
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let id = match existing {
+                    Some(id) => id,
+                    None => {
+                        let id = new_id("f");
+                        let folder_fields = fields([("name", json!(name)), ("parentId", json!(parent_id))]);
+                        create_entity(tx, log, "folder", &id, &folder_fields)?;
+                        id
+                    }
+                };
+                parent_id = Some(id);
+            }
+            Ok(parent_id.map(|folder_id| DocumentChange::SetFolder { folder_id: Some(folder_id) }))
+        }
+        (FieldKey::Tags, DocumentChange::AddTags { mut tag_ids }) => {
+            for raw in &f.create_names {
+                let name = required_name(raw, "tag")?;
+                let tag_fields = fields([("name", json!(name))]);
+                let tag_id = save_named(tx, log, "tag", None, &tag_fields)?;
+                if !tag_ids.contains(&tag_id) {
+                    tag_ids.push(tag_id);
+                }
+            }
+            Ok((!tag_ids.is_empty()).then_some(DocumentChange::AddTags { tag_ids }))
+        }
+        (_, change) => Ok(Some(change)),
+    }
+}
+
+/// Filters out stale entity references inside a batch-applied field so one deleted folder,
+/// category, or tag never aborts a multi-document batch.
+fn sanitize_batch_field(tx: &Connection, lib: &str, mut f: SuggestedField) -> Result<Option<SuggestedField>, FolioError> {
+    if field_key(&f.change).as_ref() != Some(&f.key) {
+        return Ok(None);
+    }
+    match &mut f.change {
+        DocumentChange::SetTitle { title } if title.trim().is_empty() => return Ok(None),
+        DocumentChange::SetDate { date: Some(d) } if validate_date(d).is_err() => return Ok(None),
+        DocumentChange::SetFolder { folder_id: Some(id) } if !exists(tx, lib, "folder", id)? => return Ok(None),
+        DocumentChange::SetCategory { category_id: Some(id) } if !exists(tx, lib, "category", id)? => return Ok(None),
+        DocumentChange::AddTags { tag_ids } => {
+            let mut valid = Vec::with_capacity(tag_ids.len());
+            for id in tag_ids.iter() {
+                if exists(tx, lib, "tag", id)? {
+                    valid.push(id.clone());
+                }
+            }
+            *tag_ids = valid;
+            if tag_ids.is_empty() && f.create_names.is_empty() {
+                return Ok(None);
+            }
+        }
+        _ => {}
+    }
+    Ok(Some(f))
+}
+
+/// Processed & analyzed Inbox documents whose latest pending suggestion matches the active AI
+/// provider (CLI-analyzed when CLI AI is enabled) and has at least one recommended field to apply.
+fn ready_inbox_suggestions(
+    c: &Connection,
+    lib_id: &str,
+    ai_provider: &AiProvider,
+) -> Result<Vec<(String, String, Vec<SuggestedField>)>, FolioError> {
+    let cli_only = *ai_provider == AiProvider::Cli;
+    let sql = if cli_only {
+        "SELECT s.document_id, s.id, s.fields_json
+         FROM suggestion s
+         JOIN document d ON d.id = s.document_id
+         WHERE s.library_id = ?1
+           AND s.state = 'pending'
+           AND s.provider LIKE 'cli:%'
+           AND d.review_state = 'inbox'
+           AND d.trashed_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM job j
+             WHERE j.revision_id = d.current_revision_id
+               AND j.stage IN ('extract', 'ocr', 'suggest')
+               AND j.state IN ('queued', 'running')
+           )
+         ORDER BY s.created_at DESC, s.id"
+    } else {
+        "SELECT s.document_id, s.id, s.fields_json
+         FROM suggestion s
+         JOIN document d ON d.id = s.document_id
+         WHERE s.library_id = ?1
+           AND s.state = 'pending'
+           AND d.review_state = 'inbox'
+           AND d.trashed_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM job j
+             WHERE j.revision_id = d.current_revision_id
+               AND j.stage IN ('extract', 'ocr', 'suggest')
+               AND j.state IN ('queued', 'running')
+           )
+         ORDER BY s.created_at DESC, s.id"
+    };
+    let mut stmt = c.prepare(sql)?;
+    let rows = stmt.query_map([lib_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+    let mut seen_docs = BTreeSet::new();
+    let mut ready = Vec::new();
+    for row in rows {
+        let (doc_id, suggestion_id, fields_json) = row?;
+        if !seen_docs.insert(doc_id.clone()) {
+            continue;
+        }
+        let Ok(mut fields) = serde_json::from_str::<Vec<SuggestedField>>(&fields_json) else { continue };
+        for f in &mut fields {
+            f.preselected &= f.key != FieldKey::People;
+        }
+        let mut applicable = Vec::new();
+        for f in fields {
+            if !is_recommended_batch_field(&f) {
+                continue;
+            }
+            if let Some(clean) = sanitize_batch_field(c, lib_id, f)? {
+                applicable.push(clean);
+            }
+        }
+        if !applicable.is_empty() {
+            ready.push((doc_id, suggestion_id, applicable));
+        }
+    }
+    Ok(ready)
+}
+
+/// Applies all ready recommended suggestions for processed & analyzed Inbox documents in one
+/// atomic, single-undo transaction. Leaves unprocessed, unanalyzed, and People fields untouched.
+pub fn apply_inbox_suggestions(lib: &Library, req: ApplyInboxSuggestionsRequest) -> Result<ChangeReceipt, FolioError> {
+    let ai_provider = crate::settings::get(lib)?.ai.provider;
+    run(lib, request(&req.mutation_id, &req)?, |tx, log| {
+        let filter_ids: Option<BTreeSet<String>> = req.document_ids.as_ref().map(|v| v.iter().cloned().collect());
+        let ready = ready_inbox_suggestions(tx, &log.lib, &ai_provider)?;
+        let now = now_ms();
+        let mut applied_any = false;
+        for (doc_id, suggestion_id, fields_to_apply) in ready {
+            if let Some(ref only) = filter_ids
+                && !only.contains(&doc_id)
+            {
+                continue;
+            }
+            let mut accepted_keys = Vec::new();
+            let mut changes = Vec::new();
+            for f in fields_to_apply {
+                let key = f.key.clone();
+                if let Some(change) = resolve_suggested_change(tx, log, f)? {
+                    if !accepted_keys.contains(&key) {
+                        accepted_keys.push(key);
+                    }
+                    changes.push(change);
+                }
+            }
+            if changes.is_empty() {
+                continue;
+            }
+            changes.push(DocumentChange::SetReviewState { review_state: ReviewState::Reviewed });
+            let (t, order) = targets(tx, &log.lib, &changes)?;
+            let old = change_doc_ordered(tx, log, &doc_id, &t, &order)?;
+            update_entity(tx, log, "suggestion", &suggestion_id, &fields([("state", json!("applied"))]))?;
+            let decision = json!({ "acceptedKeys": accepted_keys, "edits": [], "markReviewed": true });
+            tx.execute(
+                "UPDATE suggestion SET decision_json = ?2, old_values_json = ?3, decided_at = ?4 WHERE id = ?1",
+                (&suggestion_id, decision.to_string(), old.map(|o| Value::Object(o).to_string()), now),
+            )?;
+            applied_any = true;
+        }
+        if !applied_any {
+            log.keep = false;
+            return Ok(ChangeReceipt { affected: 0, document_ids: Vec::new(), undo_id: None });
+        }
+        log.finish(tx)?;
+        Ok(log.receipt())
+    })
+}
+
 /// Applies accepted fields in one transaction against the expected version; an edit replaces
 /// the suggestion's change for its field, and an edit for a field not accepted is `Invalid`
 /// (see `ReviewSuggestionRequest`), so people are linked only when `People` is accepted. The
@@ -616,58 +825,8 @@ pub fn review_suggestion(lib: &Library, req: ReviewSuggestionRequest) -> Result<
             if !req.accepted_keys.contains(&f.key) || edited.contains(&f.key) {
                 continue;
             }
-            if f.create_names.is_empty() {
-                changes.push(f.change);
-                continue;
-            }
-            match (f.key, f.change) {
-                (FieldKey::Category, DocumentChange::SetCategory { category_id: None }) => {
-                    let name = required_name(&f.create_names[0], "category")?;
-                    let color = category_color(&name);
-                    let cat_fields = fields([("name", json!(name)), ("color", json!(color))]);
-                    let cat_id = save_named(tx, log, "category", None, &cat_fields)?;
-                    changes.push(DocumentChange::SetCategory { category_id: Some(cat_id) });
-                }
-                (FieldKey::Folder, DocumentChange::SetFolder { folder_id: None }) => {
-                    let mut parent_id: Option<String> = None;
-                    for raw_seg in f.create_names[0].split(" / ") {
-                        let name = required_name(raw_seg, "folder")?;
-                        let existing: Option<String> = tx
-                            .query_row(
-                                "SELECT id FROM folder WHERE library_id = ?1 AND coalesce(parent_id, '') = coalesce(?2, '') AND name = ?3 COLLATE NOCASE",
-                                (&log.lib, &parent_id, &name),
-                                |r| r.get(0),
-                            )
-                            .optional()?;
-                        let id = match existing {
-                            Some(id) => id,
-                            None => {
-                                let id = new_id("f");
-                                let folder_fields = fields([("name", json!(name)), ("parentId", json!(parent_id))]);
-                                create_entity(tx, log, "folder", &id, &folder_fields)?;
-                                id
-                            }
-                        };
-                        parent_id = Some(id);
-                    }
-                    if let Some(folder_id) = parent_id {
-                        changes.push(DocumentChange::SetFolder { folder_id: Some(folder_id) });
-                    }
-                }
-                (FieldKey::Tags, DocumentChange::AddTags { mut tag_ids }) => {
-                    for raw in &f.create_names {
-                        let name = required_name(raw, "tag")?;
-                        let tag_fields = fields([("name", json!(name))]);
-                        let tag_id = save_named(tx, log, "tag", None, &tag_fields)?;
-                        if !tag_ids.contains(&tag_id) {
-                            tag_ids.push(tag_id);
-                        }
-                    }
-                    if !tag_ids.is_empty() {
-                        changes.push(DocumentChange::AddTags { tag_ids });
-                    }
-                }
-                (_, change) => changes.push(change),
+            if let Some(change) = resolve_suggested_change(tx, log, f)? {
+                changes.push(change);
             }
         }
         changes.extend(req.edits.iter().cloned());

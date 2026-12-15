@@ -19,6 +19,7 @@ function makeSidebar(partial: Partial<SidebarSummary> = {}): SidebarSummary {
     people: [],
     savedViews: [],
     inboxCount: 0,
+    inboxReadySuggestions: 0,
     trashCount: 0,
     status: {
       libraryId: 'lib_1',

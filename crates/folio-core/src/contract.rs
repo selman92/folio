@@ -527,6 +527,8 @@ contract! {
         pub people: Vec<Person>,
         pub saved_views: Vec<SavedView>,
         pub inbox_count: u32,
+        /// Inbox documents that are processed, analyzed, and have ready recommended suggestions to apply.
+        pub inbox_ready_suggestions: u32,
         pub trash_count: u32,
         pub status: LibraryStatus,
     }
@@ -892,6 +894,15 @@ contract! {
         pub edits: Vec<DocumentChange>,
         pub mark_reviewed: bool,
         pub mutation_id: String,
+    }
+
+    /// Applies recommended suggestions for processed and analyzed Inbox documents in one
+    /// undoable transaction. People are never auto-linked; unverified dates are skipped.
+    pub struct ApplyInboxSuggestionsRequest {
+        pub mutation_id: String,
+        /// Optional subset of Inbox document IDs; absent applies to all ready Inbox documents.
+        #[ts(optional)]
+        pub document_ids: Option<Vec<String>>,
     }
 
     /// Exactly what a provider would receive for one document (plan §07 disclosure).

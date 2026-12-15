@@ -2,6 +2,7 @@
 export type { AddNoteRequest } from './AddNoteRequest';
 export type { AiProvider } from './AiProvider';
 export type { AiSettings } from './AiSettings';
+export type { ApplyInboxSuggestionsRequest } from './ApplyInboxSuggestionsRequest';
 export type { BackupReceipt } from './BackupReceipt';
 export type { BackupRequest } from './BackupRequest';
 export type { BackupStatus } from './BackupStatus';

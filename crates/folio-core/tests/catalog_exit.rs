@@ -826,3 +826,206 @@ fn events_carry_increasing_seq() {
     // tag, update, delete (unlink then tag), Spare tag, undo delete (tag then relink), undo update.
     assert_eq!(kinds, ["catalog", "docs", "docs", "catalog", "catalog", "catalog", "docs", "docs"]);
 }
+
+fn seed_suggestion_with_provider(
+    lib: &Library,
+    doc: &str,
+    version: u32,
+    provider: &str,
+    fields: &[SuggestedField],
+    hash: &str,
+) -> String {
+    let id = new_id("s");
+    let l = lib.id().to_owned();
+    let fields = serde_json::to_string(fields).unwrap();
+    let evidence = serde_json::to_string(&[Evidence { page: 1, text: "Northline".into(), rect: None }]).unwrap();
+    lib.write(|c| {
+        c.execute(
+            "INSERT INTO suggestion (id, library_id, document_id, source_version, provider, input_hash, fields_json, evidence_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![id, l, doc, version, provider, hash, fields, evidence, now_ms()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    id
+}
+
+#[test]
+fn batch_apply_inbox_suggestions_respects_ai_readiness_and_undoes_in_one_shot() {
+    let t = TempLibrary::new();
+    let lib = t.lib();
+    let (receipt, paid, ada) = (category(lib, "Receipt"), tag(lib, "Paid"), person(lib, "Ada", None));
+
+    // Switch settings to CLI AI mode directly in DB so `ready_inbox_suggestions` filters to `cli:%`.
+    let mut cfg = folio_core::settings::get(lib).unwrap();
+    cfg.ai.provider = AiProvider::Cli;
+    lib.write(|c| {
+        c.execute(
+            "INSERT INTO settings (library_id, json, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (library_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at",
+            params![lib.id(), serde_json::to_string(&cfg).unwrap(), now_ms()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let d_ready_1 = seed_doc(lib, "IMG_001");
+    let d_ready_2 = seed_doc(lib, "IMG_002");
+    let d_rules_only = seed_doc(lib, "IMG_003_rules");
+    let d_processing = seed_doc(lib, "IMG_004_busy");
+    let d_unanalyzed = seed_doc(lib, "IMG_005_none");
+
+    // Ready doc 1: CLI-analyzed with Title, Category, Tags, verified Date, and People (People must NOT be linked).
+    seed_suggestion_with_provider(
+        lib,
+        &d_ready_1,
+        1,
+        "cli:claude",
+        &[
+            SuggestedField {
+                key: FieldKey::Title,
+                change: DocumentChange::SetTitle { title: "Northline Receipt".into() },
+                preselected: false,
+                note: None,
+                create_names: Vec::new(),
+            },
+            SuggestedField {
+                key: FieldKey::Category,
+                change: DocumentChange::SetCategory { category_id: Some(receipt.clone()) },
+                preselected: false,
+                note: None,
+                create_names: Vec::new(),
+            },
+            SuggestedField {
+                key: FieldKey::Tags,
+                change: DocumentChange::AddTags { tag_ids: vec![paid.clone()] },
+                preselected: false,
+                note: None,
+                create_names: vec!["Grocery".into()],
+            },
+            SuggestedField {
+                key: FieldKey::Date,
+                change: DocumentChange::SetDate {
+                    date: Some(DocDate { value: "2026-12-10".into(), precision: DatePrecision::Day, source: DateSource::Document }),
+                },
+                preselected: true,
+                note: None,
+                create_names: Vec::new(),
+            },
+            SuggestedField {
+                key: FieldKey::People,
+                change: DocumentChange::AddPeople { people: vec![link(&ada, None)] },
+                preselected: false,
+                note: None,
+                create_names: Vec::new(),
+            },
+        ],
+        "batch_h1",
+    );
+
+    // Ready doc 2: CLI-analyzed with new nested folder and an UNVERIFIED date (unverified date must be skipped).
+    seed_suggestion_with_provider(
+        lib,
+        &d_ready_2,
+        1,
+        "cli:claude",
+        &[
+            SuggestedField {
+                key: FieldKey::Folder,
+                change: DocumentChange::SetFolder { folder_id: None },
+                preselected: false,
+                note: Some("New subfolder".into()),
+                create_names: vec!["Finance / Receipts".into()],
+            },
+            SuggestedField {
+                key: FieldKey::Date,
+                change: DocumentChange::SetDate {
+                    date: Some(DocDate { value: "2026-01-01".into(), precision: DatePrecision::Day, source: DateSource::Document }),
+                },
+                preselected: false,
+                note: Some("Verify date".into()),
+                create_names: Vec::new(),
+            },
+        ],
+        "batch_h2",
+    );
+
+    // Rules fallback: must be skipped while CLI AI is enabled.
+    seed_suggestion_with_provider(
+        lib,
+        &d_rules_only,
+        1,
+        "rules",
+        &[field(FieldKey::Title, DocumentChange::SetTitle { title: "Rules Title".into() })],
+        "batch_h3",
+    );
+
+    // Currently running suggest job: must be skipped until processing finishes.
+    seed_suggestion_with_provider(
+        lib,
+        &d_processing,
+        1,
+        "cli:claude",
+        &[field(FieldKey::Title, DocumentChange::SetTitle { title: "Still Processing".into() })],
+        "batch_h4",
+    );
+    let busy_rev = doc(lib, &d_processing).revision_id;
+    lib.write(|c| {
+        c.execute(
+            "INSERT INTO job (library_id, stage, revision_id, ordinal, state, created_at, updated_at)
+             VALUES (?1, 'suggest', ?2, 0, 'running', 0, 0)",
+            params![lib.id(), busy_rev],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Sidebar reports only the 2 processed & CLI-analyzed docs as ready.
+    let before_sidebar = catalog::sidebar(lib).unwrap();
+    assert_eq!(before_sidebar.inbox_count, 5);
+    assert_eq!(before_sidebar.inbox_ready_suggestions, 2);
+
+    // Apply all ready suggestions in one transaction.
+    let res = catalog::apply_inbox_suggestions(
+        lib,
+        ApplyInboxSuggestionsRequest { mutation_id: new_id("m"), document_ids: None },
+    )
+    .unwrap();
+    assert_eq!(res.affected, 2);
+    assert!(res.undo_id.is_some());
+
+    // Doc 1 applied Title, Category, existing+new Tags, verified Date, marked Reviewed, did NOT link People.
+    let d1 = doc(lib, &d_ready_1);
+    assert_eq!(d1.title, "Northline Receipt");
+    assert_eq!(d1.category_id.as_deref(), Some(receipt.as_str()));
+    assert_eq!(d1.tag_ids.len(), 2);
+    assert_eq!(d1.date.as_ref().map(|x| x.value.as_str()), Some("2026-12-10"));
+    assert_eq!(d1.review_state, ReviewState::Reviewed);
+    assert!(d1.people.is_empty(), "people must never be auto-linked in batch");
+    assert!(catalog::get_suggestion(lib, &d_ready_1).unwrap().is_none());
+
+    // Doc 2 created nested folder and skipped unverified date.
+    let d2 = doc(lib, &d_ready_2);
+    assert!(d2.folder_id.is_some());
+    assert!(d2.date.is_none(), "unverified date must not be auto-applied");
+    assert_eq!(d2.review_state, ReviewState::Reviewed);
+
+    // Rules-only, mid-processing, and unanalyzed docs stay untouched in Inbox.
+    assert_eq!(doc(lib, &d_rules_only).review_state, ReviewState::Inbox);
+    assert_eq!(doc(lib, &d_rules_only).title, "IMG_003_rules");
+    assert_eq!(doc(lib, &d_processing).review_state, ReviewState::Inbox);
+    assert_eq!(doc(lib, &d_unanalyzed).review_state, ReviewState::Inbox);
+
+    let after_sidebar = catalog::sidebar(lib).unwrap();
+    assert_eq!(after_sidebar.inbox_count, 3);
+    assert_eq!(after_sidebar.inbox_ready_suggestions, 0);
+
+    // Single Undo reverts BOTH documents and restores their pending suggestions.
+    undo(lib, res.undo_id.as_ref().unwrap()).unwrap();
+    assert_eq!(doc(lib, &d_ready_1).review_state, ReviewState::Inbox);
+    assert_eq!(doc(lib, &d_ready_1).title, "IMG_001");
+    assert_eq!(doc(lib, &d_ready_2).review_state, ReviewState::Inbox);
+    assert!(doc(lib, &d_ready_2).folder_id.is_none());
+    assert_eq!(catalog::sidebar(lib).unwrap().inbox_ready_suggestions, 2);
+}

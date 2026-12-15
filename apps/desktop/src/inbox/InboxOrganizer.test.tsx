@@ -31,9 +31,9 @@ describe('InboxOrganizer', () => {
     const client = createMockClient();
     const { onClose } = renderOrganizer(client);
 
-    expect(await screen.findByText('AI suggestions are currently off')).toBeTruthy();
+    expect(await screen.findByText('AI suggestions are off')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open AI settings' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled(); // stays open behind Settings
     expect(useApp.getState().settings).toBe('ai');
   });
 
@@ -49,7 +49,7 @@ describe('InboxOrganizer', () => {
     expect(list.children.length).toBeGreaterThan(0);
 
     // Switch name language to Turkish and verify settings + re-analysis.
-    const langSelect = screen.getByRole('combobox', { name: 'Name language' });
+    const langSelect = screen.getByRole('combobox', { name: 'Title language' });
     fireEvent.change(langSelect, { target: { value: 'tr' } });
     await waitFor(async () => {
       expect((await client.getSettings()).ai.titleLanguage).toBe('tr');
@@ -64,7 +64,7 @@ describe('InboxOrganizer', () => {
 
     // Open inline editor for the first row and tweak its suggested title.
     fireEvent.click(editButtons[0]);
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: /Suggested name for/ });
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: /^Title for/ });
     fireEvent.change(input, { target: { value: '2026 Yılı Özel Evrak Özeti' } });
 
     // Apply all selected items — organizer auto-closes once no selectable items remain.
@@ -88,7 +88,7 @@ describe('InboxOrganizer', () => {
       scopeLabel: 'Home',
     });
 
-    expect(await screen.findByRole('heading', { name: 'Reorganize “Home” with AI' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Organize “Home”' })).toBeTruthy();
     const list = await screen.findByRole('list', { name: 'Home suggestions' });
     expect(list.children.length).toBeGreaterThan(0);
 
@@ -154,7 +154,7 @@ describe('InboxOrganizer', () => {
     expect(screen.getByText('Creates 2 tags on apply')).toBeTruthy();
 
     // Filter by #warranty narrows the list cleanly.
-    const filterInput = screen.getByRole('searchbox', { name: 'Filter files or tags' });
+    const filterInput = screen.getByRole('searchbox', { name: 'Filter documents or tags' });
     fireEvent.change(filterInput, { target: { value: '#warranty' } });
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
 
@@ -201,7 +201,7 @@ describe('Settings title language preference', () => {
       </ClientProvider>,
     );
 
-    const select = await screen.findByRole<HTMLSelectElement>('combobox', { name: /Suggested name language/ });
+    const select = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Titles' });
     fireEvent.change(select, { target: { value: 'tr' } });
 
     await waitFor(async () => {

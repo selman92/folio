@@ -34,21 +34,21 @@ describe('HomeView', () => {
     const pickSpy = vi.spyOn(client, 'pickImportPaths').mockResolvedValue([]);
 
     expect(await screen.findByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)$/ })).toBeTruthy();
-    expect(await screen.findByText(/10 documents · .* local · All originals preserved/)).toBeTruthy();
+    expect(await screen.findByText(/^10 documents · .* local$/)).toBeTruthy();
 
     expect(screen.getByRole('button', { name: 'Scan' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Scan receipt' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Phone capture' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'From phone' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add files' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Customize' })).toBeTruthy();
 
     // Horizon Strip cells
     const overview = screen.getByRole('region', { name: 'Library overview' });
-    expect(within(overview).getByText('Waiting in Inbox')).toBeTruthy();
-    expect(within(overview).getByText('Added This Month')).toBeTruthy();
-    expect(within(overview).getByText('Storage & Index')).toBeTruthy();
+    expect(within(overview).getByText('In Inbox')).toBeTruthy();
+    expect(within(overview).getByText('Added this month')).toBeTruthy();
+    expect(within(overview).getByText('Storage')).toBeTruthy();
     expect(within(overview).getByText('100% indexed')).toBeTruthy();
-    expect(within(overview).getByText('Vault & Intakes')).toBeTruthy();
+    expect(within(overview).getByText('Backup & sources')).toBeTruthy();
 
     // Quick-capture Add menu & Scan buttons invoke picker / flow
     fireEvent.click(screen.getByRole('button', { name: 'Add files' }));
@@ -75,7 +75,7 @@ describe('HomeView', () => {
     expect(container.querySelector('.home-root')).toBeTruthy();
   });
 
-  it('opens InboxOrganizer from Horizon Strip when inboxCount > 0, and switches to Needs Review on attention pill click', async () => {
+  it('opens InboxOrganizer from Horizon Strip when inboxCount > 0, and switches to Needs review on attention pill click', async () => {
     const mock = createMockClient();
     const baseSummary = await mock.getHomeSummary();
     const lockedDoc = { ...baseSummary.needsReviewItems[0], flags: ['needsPassword'] as const };
@@ -98,7 +98,7 @@ describe('HomeView', () => {
     const attentionPill = await within(overview).findByRole('button', { name: '1 locked' });
     fireEvent.click(attentionPill);
 
-    const reviewTab = screen.getByRole('tab', { name: /Needs Review/ });
+    const reviewTab = screen.getByRole('tab', { name: /Needs review/ });
     expect(reviewTab.getAttribute('aria-selected')).toBe('true');
     const desk = await screen.findByRole('list', { name: 'Document desk items' });
     expect(within(desk).getByRole('button', { name: 'Unlock' })).toBeTruthy();
@@ -110,7 +110,7 @@ describe('HomeView', () => {
     expect(useApp.getState().organizing).toEqual({ scope: { kind: 'inbox' }, label: undefined });
   });
 
-  it('navigates to Inbox when inboxCount === 0 on Organize with AI click', async () => {
+  it('hides Organize with AI when the Inbox is empty', async () => {
     const mock = createMockClient();
     const baseSummary = await mock.getHomeSummary();
     const client: DocumentClient = {
@@ -121,13 +121,10 @@ describe('HomeView', () => {
     setup(client);
     const overview = await screen.findByRole('region', { name: 'Library overview' });
     await waitFor(() => expect(within(overview).getByText('0')).toBeTruthy());
-    fireEvent.click(within(overview).getByRole('button', { name: 'Organize with AI →' }));
-
-    expect(useApp.getState().view).toBe('library');
-    expect(useApp.getState().scope).toEqual({ kind: 'inbox' });
+    expect(within(overview).queryByRole('button', { name: 'Organize with AI →' })).toBeNull();
   });
 
-  it('switches Document Desk tabs, toggles Added / Doc date on Recent, stars, and opens documents in Reader', async () => {
+  it('switches Document Desk tabs, toggles Added / Date on Recent, stars, and opens documents in Reader', async () => {
     const { client } = setup();
     const listSpy = vi.spyOn(client, 'listDocuments');
     const updateSpy = vi.spyOn(client, 'updateDocument');
@@ -137,7 +134,7 @@ describe('HomeView', () => {
 
     // Recent defaults to recentlyAdded ('Added')
     const addedBtn = screen.getByRole('button', { name: 'Added' });
-    const docDateBtn = screen.getByRole('button', { name: 'Doc date' });
+    const docDateBtn = screen.getByRole('button', { name: 'Date' });
     expect(addedBtn.getAttribute('aria-pressed')).toBe('true');
     expect(docDateBtn.getAttribute('aria-pressed')).toBe('false');
 
@@ -166,9 +163,12 @@ describe('HomeView', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Starred' }));
     expect(screen.queryByRole('group', { name: 'Recent sort order' })).toBeNull();
     expect(await screen.findByRole('button', { name: /^Apartment lease/ })).toBeTruthy();
+    // Folder and category both named "Travel" show once
+    expect(screen.getAllByText(/^Travel · /).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Travel · Travel/)).toBeNull();
 
-    // Open Library navigates to the current tab scope
-    fireEvent.click(screen.getByRole('button', { name: 'Open Library →' }));
+    // View all navigates to the current tab scope
+    fireEvent.click(screen.getByRole('button', { name: 'View all →' }));
     expect(useApp.getState().view).toBe('library');
     expect(useApp.getState().scope).toEqual({ kind: 'starred' });
   });
@@ -204,53 +204,61 @@ describe('HomeView', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Starred' }));
     expect(await screen.findByText('No starred documents yet')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Needs Review' }));
-    expect(await screen.findByText('Inbox and attention queue are clear')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Needs review' }));
+    expect(await screen.findByText('Nothing needs review')).toBeTruthy();
   });
 
-  it('toggles Upcoming & Reminders collapse state', async () => {
+  it('toggles Reminders collapse state', async () => {
     setup();
-    const toggle = await screen.findByRole('button', { name: /Upcoming & Reminders/ });
+    const toggle = await screen.findByRole('button', { name: /Reminders/ });
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByText('No deadlines or renewal cutoffs tracked yet')).toBeTruthy();
+    expect(screen.getByText('No reminders yet')).toBeTruthy();
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByText('No deadlines or renewal cutoffs tracked yet')).toBeNull();
+    expect(screen.queryByText('No reminders yet')).toBeNull();
   });
 
-  it('renders Library Pulse Mix (with click-to-filter) and Activity 12-month chart with Added / Doc date toggle', async () => {
-    setup();
-    const pulse = await screen.findByRole('region', { name: 'Library pulse' });
+  it('renders Overview by category (with click-to-filter) and Activity 12-month chart with Added / Date toggle', async () => {
+    const { client } = setup();
+    const pulse = await screen.findByRole('region', { name: 'Overview' });
 
-    // Mix tab: click a category segment -> Filter Library -> openLibraryWithFilters
-    const contractSeg = await within(pulse).findByRole('button', { name: /^Contract: 1 document/ });
+    // Slices use the category's own colour, the same one the sidebar shows
+    const { categories } = await client.getSidebar();
+    const contractColor = categories.find((c) => c.id === 'c_contract')?.color;
+    expect(contractColor).toBeTruthy();
+
+    // By category tab: click a category segment -> Filter Library -> openLibraryWithFilters
+    const contractSeg = await within(pulse).findByRole('button', { name: /^Contract: 1 document$/ });
+    const probe = document.createElement('i');
+    probe.style.background = contractColor!;
+    expect(contractSeg.style.background).toBe(probe.style.background);
     fireEvent.click(contractSeg);
-    expect(within(pulse).getByText(/1 doc/)).toBeTruthy();
+    expect(within(pulse).getByText(/1 document/)).toBeTruthy();
 
     fireEvent.click(within(pulse).getByRole('button', { name: 'Filter Library →' }));
     expect(useApp.getState().view).toBe('library');
     expect(useApp.getState().filters).toEqual({ ...emptyFilters(), categoryIds: ['c_contract'] });
 
-    // Activity tab: 12-month chart and Added / Doc date metric toggle
+    // Activity tab: 12-month chart and Added / Date metric toggle
     fireEvent.click(within(pulse).getByRole('tab', { name: 'Activity' }));
     expect(within(pulse).getByRole('img', { name: '12-month filing activity' })).toBeTruthy();
 
     const monthBars = within(pulse).getAllByRole('button', { name: /\d+ documents?$/ });
     expect(monthBars).toHaveLength(12);
     fireEvent.click(monthBars[11]);
-    expect(within(pulse).getByText(/:\s*\d+ docs/)).toBeTruthy();
+    expect(within(pulse).getByText(/:\s*\d+ documents?$/)).toBeTruthy();
 
     const metricGroup = within(pulse).getByRole('group', { name: 'Activity metric' });
-    const docDateMetric = within(metricGroup).getByRole('button', { name: 'Doc date' });
+    const docDateMetric = within(metricGroup).getByRole('button', { name: 'Date' });
     fireEvent.click(docDateMetric);
     expect(docDateMetric.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('navigates from Household & Quick Jump and opens exact Settings sections from Vault & Live Intakes', async () => {
+  it('navigates from People & folders and opens exact Settings sections from Backup & sources', async () => {
     setup();
 
-    const household = await screen.findByRole('region', { name: 'Household and quick jump' });
+    const household = await screen.findByRole('region', { name: 'People and folders' });
     fireEvent.click(await within(household).findByRole('button', { name: /^Ada Kaya/ }));
     expect(useApp.getState().view).toBe('library');
     expect(useApp.getState().scope).toEqual({ kind: 'person', id: 'p_ada' });
@@ -263,33 +271,33 @@ describe('HomeView', () => {
     fireEvent.click(within(household).getByRole('button', { name: /^Tax 2026/ }));
     expect(useApp.getState().scope).toEqual({ kind: 'savedView', id: 'v_tax_2026' });
 
-    const vault = screen.getByRole('region', { name: 'Vault and live intakes' });
-    fireEvent.click(within(vault).getByRole('button', { name: /Encrypted Backup/ }));
+    const vault = screen.getByRole('region', { name: 'Backup and sources' });
+    fireEvent.click(within(vault).getByRole('button', { name: /^Backup/ }));
     expect(useApp.getState().settings).toBe('backup');
 
-    fireEvent.click(within(vault).getByRole('button', { name: /Gmail Intake/ }));
+    fireEvent.click(within(vault).getByRole('button', { name: /^Email/ }));
     expect(useApp.getState().settings).toBe('mail');
 
-    fireEvent.click(within(vault).getByRole('button', { name: /Telegram Bot/ }));
+    fireEvent.click(within(vault).getByRole('button', { name: /^Telegram/ }));
     expect(useApp.getState().settings).toBe('telegram');
 
-    fireEvent.click(within(vault).getByRole('button', { name: /Watch Folder/ }));
+    fireEvent.click(within(vault).getByRole('button', { name: /^Watch folder/ }));
     expect(useApp.getState().settings).toBe('import');
   });
 
   it('persists Customize widget visibility in localStorage and closes popover on Escape / outside click', async () => {
     const first = setup();
-    await screen.findByRole('region', { name: 'Library pulse' });
+    await screen.findByRole('region', { name: 'Overview' });
 
     const customizeBtn = screen.getByRole('button', { name: 'Customize' });
     fireEvent.click(customizeBtn);
     const popover = screen.getByRole('dialog', { name: 'Customize home widgets' });
 
-    fireEvent.click(within(popover).getByLabelText('Library Pulse'));
-    fireEvent.click(within(popover).getByLabelText('Vault & Live Intakes'));
+    fireEvent.click(within(popover).getByLabelText('Overview'));
+    fireEvent.click(within(popover).getByLabelText('Backup & sources'));
 
-    expect(screen.queryByRole('region', { name: 'Library pulse' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Vault and live intakes' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Overview' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Backup and sources' })).toBeNull();
     expect(JSON.parse(localStorage.getItem('folio.homeWidgets') ?? '{}')).toEqual({
       pulse: false,
       upcoming: true,
@@ -310,8 +318,8 @@ describe('HomeView', () => {
     // Persisted across remount
     first.unmount();
     setup();
-    await screen.findByRole('region', { name: 'Household and quick jump' });
-    expect(screen.queryByRole('region', { name: 'Library pulse' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Vault and live intakes' })).toBeNull();
+    await screen.findByRole('region', { name: 'People and folders' });
+    expect(screen.queryByRole('region', { name: 'Overview' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Backup and sources' })).toBeNull();
   });
 });

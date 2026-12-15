@@ -67,7 +67,7 @@ describe('Quick Import routing (Option A)', () => {
 
     act(() => fireDrop({ type: 'drop', paths: ['C:\\Desk\\Scan_0005.pdf'] }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole('dialog', { name: 'Add to your library' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Add to library' })).toBeNull();
     expect(batch.mock.calls[0][0]).toMatchObject({
       paths: ['C:\\Desk\\Scan_0005.pdf'],
       keepSubfolders: false,
@@ -92,7 +92,7 @@ describe('Quick Import routing (Option A)', () => {
 
     act(() => fireDrop({ type: 'drop', paths: ['C:\\Desk\\bill.pdf'] }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole('dialog', { name: 'Add to your library' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Add to library' })).toBeNull();
     expect(batch.mock.calls[0][0]).toMatchObject({ targetFolderId: 'f_finance' });
     expect(await screen.findByText('Filed in folder')).toBeTruthy();
   });
@@ -111,27 +111,27 @@ describe('Quick Import routing (Option A)', () => {
 
     // Folder drop escalates to dialog
     act(() => fireDrop({ type: 'drop', paths: ['C:\\Tax2026'] }));
-    expect(await screen.findByRole('dialog', { name: 'Add to your library' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Add to library' })).toBeTruthy();
     expect(useQuickImport.getState().items).toHaveLength(0);
     act(() => useImport.setState({ flow: null }));
 
     // >10 loose files escalates directly to dialog
     const many = Array.from({ length: 11 }, (_, i) => `C:\\Desk\\f${i}.pdf`);
     act(() => fireDrop({ type: 'drop', paths: many }));
-    expect(await screen.findByRole('dialog', { name: 'Add to your library' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Add to library' })).toBeTruthy();
     act(() => useImport.setState({ flow: null }));
 
     // Shift held forces dialog even for 1 loose file
     act(() => fireEvent.keyDown(window, { key: 'Shift', shiftKey: true }));
     act(() => fireDrop({ type: 'drop', paths: ['C:\\Desk\\single.pdf'] }));
-    expect(await screen.findByRole('dialog', { name: 'Add to your library' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Add to library' })).toBeTruthy();
   });
 
   it('opens PreviewDialog when dropping in Library scope', async () => {
     act(() => useApp.setState({ scope: { kind: 'library' } }));
     const { fireDrop } = setup();
     act(() => fireDrop({ type: 'drop', paths: ['C:\\Desk\\one.pdf'] }));
-    expect(await screen.findByRole('dialog', { name: 'Add to your library' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Add to library' })).toBeTruthy();
   });
 
   it('clears the selected document preview when switching to Inbox', () => {
@@ -213,7 +213,8 @@ describe('Live DocumentStage pipeline & auto-collapse', () => {
     act(() => vi.advanceTimersByTime(400));
     expect(useQuickImport.getState().items).toHaveLength(0);
     expect(screen.getByText('1 new file ready in Inbox')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Organize with AI/ })).toBeTruthy();
+    // The mock's AI provider is Off, so the handoff offers to turn an agent on instead of organizing.
+    expect(screen.getByRole('button', { name: /Turn on an AI agent in Settings/ })).toBeTruthy();
 
     // Silence unused warning
     expect(client).toBeTruthy();

@@ -49,7 +49,7 @@ interface OptionMenuProps {
  */
 export function OptionMenu({
   children, label, options, value, onChange, multiple = false, searchable = false,
-  placeholder = 'Filter…', onCreate, footer, menu = false,
+  onCreate, placeholder = onCreate ? 'Find or create…' : 'Find…', footer, menu = false,
 }: OptionMenuProps) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');

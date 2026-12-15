@@ -1,5 +1,8 @@
 /* Settings dialog: section tabs on the left, one scrolling panel on the right. */
 
+/* One height for every section, so switching tabs never resizes the dialog; the body scrolls. */
+.dialog.set-dialog { height: min(680px, 90vh); }
+
 .set-layout {
   display: grid;
   grid-template-columns: 172px minmax(0, 1fr);
@@ -21,6 +24,8 @@
 
 .set-strong { display: block; font-weight: 550; color: var(--ink); }
 .set-hint { display: block; font-size: 0.75rem; line-height: 1.45; color: var(--ink-3); }
+/* display:block would drop a summary's disclosure marker. */
+summary.set-strong, summary.set-hint { display: list-item; }
 .set-label { font-size: 0.75rem; font-weight: 550; color: var(--ink-2); }
 .set-label-block { display: flex; flex-direction: column; gap: 5px; }
 .set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -33,7 +38,7 @@
 .set-seg { align-self: flex-start; display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; }
 .set-seg label { position: relative; padding: 4px 12px; border-radius: 6px; font-size: 0.7813rem; color: var(--ink-2); cursor: pointer; }
 .set-seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.set-seg label:has(:checked) { background: var(--bg-card); color: var(--ink); font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
+.set-seg label:has(:checked) { background: var(--pill-bg); color: var(--ink); font-weight: 550; box-shadow: var(--pill-bevel); }
 .set-seg label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Card radios for choices that need a sentence each. */
@@ -281,7 +286,7 @@ p.set-error { font-size: 0.7813rem; }
   place-items: center;
   border: 1.5px solid var(--line-field);
   background: var(--bg-card);
-  color: #fff;
+  color: var(--accent-on);
   transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 .bk-step.is-active { color: var(--ink); font-weight: 600; }
@@ -295,6 +300,7 @@ p.set-error { font-size: 0.7813rem; }
 .bk-step.is-done .bk-step-dot {
   border-color: var(--status-ok);
   background: var(--status-ok);
+  color: var(--status-ok-on);
 }
 .bk-step.is-done::after { background: color-mix(in srgb, var(--status-ok) 45%, var(--line)); }
 

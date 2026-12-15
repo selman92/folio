@@ -6,6 +6,8 @@
   --w-inspector: 284px;
   height: 100%;
   display: grid;
+  /* The reader keeps at least 420px: App.tsx collapses the inspector, then falls back to the overlay
+     (NARROW_SPLIT), at the widths these columns add up to. Keep them in step. */
   grid-template-columns: var(--w-sidebar) var(--w-list) minmax(0, 1fr) var(--w-inspector);
   /* The topbar wraps to a second row in very narrow windows (200% zoom). */
   grid-template-rows: minmax(54px, auto) minmax(0, 1fr);
@@ -95,8 +97,14 @@
 .app-modal .app-inspector { width: var(--w-inspector); flex: none; }
 
 /* Toasts: the same dark chip in both themes. */
-/* Sits above the inspector's bottom actions, so it never covers Export or Trash. */
-.app-toast-host { position: fixed; right: 22px; bottom: 76px; z-index: 60; max-width: calc(100vw - 32px); }
+/* Bottom-left of the main column, clear of the inspector and above the batch bar. */
+.app-toast-host {
+  position: fixed;
+  left: calc(var(--w-sidebar) + 16px);
+  bottom: 76px;
+  z-index: 60;
+  max-width: calc(100vw - var(--w-sidebar) - 32px);
+}
 .app-toast {
   display: flex;
   align-items: center;

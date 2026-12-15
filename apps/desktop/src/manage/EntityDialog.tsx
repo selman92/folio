@@ -188,9 +188,9 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
       afterRemoval(kind, entity.id, into, entity.parentId ?? null);
       const n = r.documentIds.length;
       let message = into
-        ? `Merged “${entity.name}” into “${nameOf(into)}”. ${docs(n)} changed.`
-        : `Deleted ${noun} “${entity.name}”.${kind === 'savedView' ? '' : ` ${docs(n)} changed.`}`;
-      if (expected !== undefined && n !== expected) message += ` The preview counted ${expected}: the library changed in between.`;
+        ? `Merged “${entity.name}” into “${nameOf(into)}”. ${docs(n)} changed`
+        : `Deleted ${noun} “${entity.name}”${kind === 'savedView' ? '' : `. ${docs(n)} changed`}`;
+      if (expected !== undefined && n !== expected) message += ` (the preview counted ${expected}; the library changed in between)`;
       const s = useApp.getState();
       s.showToast(message, r.undoId ?? undefined);
       s.setManage(null);
@@ -220,7 +220,7 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
     try {
       const saved = await save(client, kind, entity.id, draft, name);
       setDraft(draftOf(saved));
-      setNote({ ok: saved.name !== entity.name ? `Renamed to “${saved.name}”.` : 'Saved.' });
+      setNote({ ok: saved.name !== entity.name ? `Renamed to “${saved.name}”` : 'Saved' });
     } catch (err) {
       setNote({ error: errorText(err) });
     } finally {
@@ -245,12 +245,6 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
   const editBody = (
     <form id={formId} className="mng-form" onSubmit={submit} noValidate>
       {meta && <p className="mng-meta">{meta}</p>}
-      {kind === 'person' && (
-        <p className="mng-callout">
-          <Icon name="shield" size={15} />
-          <span>A person is a reference in your catalog, not an account. Linking them to documents never invites them or gives anyone access.</span>
-        </p>
-      )}
       {kind === 'savedView' && entity.broken && <BrokenNote missing={missing} />}
       <label className="mng-field">
         <span>Name</span>
@@ -274,7 +268,7 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
       )}
       {kind === 'category' && (
         <label className="mng-field">
-          <span>Colour</span>
+          <span>Color</span>
           <span className="mng-inline">
             <input type="color" className="mng-color" value={draft.color ?? '#8f8d86'} onChange={(e) => edit({ color: e.target.value })} />
             <CategoryPill name={draft.name || entity.name} color={draft.color} />
@@ -288,7 +282,7 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
             <input
               className="mng-input"
               value={draft.note}
-              placeholder="Tells people with the same name apart, e.g. “Ada’s aunt, Izmir”"
+              placeholder="e.g. Ada’s aunt"
               onChange={(e) => edit({ note: e.target.value })}
             />
           </label>
@@ -360,7 +354,7 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
     }
     const parent = entity.parentId ? `“${folderPath(entity.parentId, data.folders)}”` : 'the top level';
     return {
-      folder: `${n} in ${a}${subfolders ? ' and its subfolders' : ''} ${s('moves', 'move')} to ${parent}. No document is deleted.`,
+      folder: `${n}${subfolders ? `, including those in subfolders,` : ''} will move to ${parent}.`,
       category: `${n} ${s('loses', 'lose')} the category ${a} and ${s('keeps', 'keep')} everything else.`,
       tag: `${a} is removed from ${n}, which ${s('keeps', 'keep')} everything else.`,
       person: `${n} ${s('is', 'are')} unlinked from ${a}. No document is deleted.`,
@@ -378,19 +372,15 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
             <p className="subtle">Counting affected documents…</p>
           ) : (
             <>
-              <p className="mng-big">
-                <strong>{preview!.receipt!.documentIds.length}</strong>
-                {preview!.receipt!.documentIds.length === 1 ? 'document changes' : 'documents change'}
-              </p>
               <p>{consequence(preview!.receipt!.documentIds.length)}</p>
               {views.length > 0 && (
                 <p>
                   {into
                     ? `Saved ${views.length === 1 ? 'view' : 'views'} ${viewNames} will use “${nameOf(into)}” instead.`
-                    : `Saved ${views.length === 1 ? 'view' : 'views'} ${viewNames} will be marked broken and show nothing, never more.`}
+                    : `Saved ${views.length === 1 ? 'view' : 'views'} ${viewNames} will stop working until you edit ${views.length === 1 ? 'it' : 'them'}.`}
                 </p>
               )}
-              <p className="subtle">You can undo this from the notice that follows.</p>
+              <p className="subtle">You can undo this.</p>
             </>
           )}
         </div>
@@ -424,7 +414,7 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
         {kind !== 'savedView' && <Button onClick={() => startMerge()} disabled={!targets.length}>Merge into…</Button>}
         <Button className="mng-danger" onClick={startDelete}>Delete…</Button>
         <span className="mng-spacer" />
-        <Button onClick={close}>Close</Button>
+        <Button onClick={close}>Cancel</Button>
         <Button variant="primary" type="submit" form={formId} disabled={!dirty || busy || missing.length > 0}>Save</Button>
       </>
     ) : (
@@ -432,13 +422,13 @@ function Manage({ kind, entity, data, initialStep }: { kind: CatalogKind; entity
         <Button onClick={back} disabled={busy}>Back</Button>
         <span className="mng-spacer" />
         <Button className="mng-danger" onClick={() => void confirm()} disabled={!ready || busy}>
-          {into ? `Merge into “${nameOf(into)}”` : `Delete ${noun}`}
+          {into ? `Merge into “${nameOf(into)}”` : step.action === 'merge' ? 'Merge' : `Delete ${noun}`}
         </Button>
       </>
     );
 
   return (
-    <Dialog title={`${noun[0].toUpperCase()}${noun.slice(1)} “${entity.name}”`} onClose={close} footer={footer}>
+    <Dialog title={`Edit ${kind === 'savedView' ? 'view' : noun}`} onClose={close} footer={footer}>
       {stepBody}
       <div className="mng-note">
         {note?.ok && <p className="mng-ok" role="status"><Icon name="check" size={14} />{note.ok}</p>}
@@ -465,7 +455,7 @@ function BrokenNote({ missing }: { missing: Facet[] }) {
     <p className="mng-callout mng-warn" role="note">
       <Icon name="alert" size={15} />
       <span>
-        This view is broken: {what} it uses no longer {missing.length > 1 ? 'exist' : 'exists'}. It shows no documents rather than more.
+        This view is broken: {what} it uses no longer {missing.length > 1 ? 'exist' : 'exists'}, so it shows no documents.
         {missing.length ? ' Remove the missing filter below and save, or delete the view.' : ' Save it again to check it, or delete it.'}
       </span>
     </p>

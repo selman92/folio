@@ -50,7 +50,7 @@ describe('Add files', () => {
     expect(button('Add 1 document')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('checkbox', { name: /Keep subfolders/ }));
-    fireEvent.click(screen.getByRole('radio', { name: /Keep separate record/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /Keep both/ }));
     fireEvent.click(button('Add 2 documents'));
     await waitFor(() => expect(useImport.getState().flow).toBeNull());
 
@@ -58,7 +58,7 @@ describe('Add files', () => {
     expect(first).toMatchObject({ paths: ['C:\\Scans'], keepSubfolders: true, onDuplicate: 'keepSeparate', targetFolderId: 'f_home' });
     expect(first.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(useImport.getState().batchId).toBeTruthy();
-    expect(useApp.getState().toast?.message).toMatch(/^Added 1 document\./);
+    expect(useApp.getState().toast?.message).toMatch(/^Added 1 document( ·|$)/);
 
     act(() => requestImport('files'));
     fireEvent.click(await screen.findByRole('button', { name: 'Add 1 document' }));
@@ -145,12 +145,12 @@ describe('Progress row', () => {
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Processing paused'));
 
     fireEvent.click(button('Show details'));
-    expect(screen.getByText(/Cancel stops only files not yet imported/)).toBeTruthy();
+    expect(screen.getByText(/Cancel stops only the files not yet imported/)).toBeTruthy();
     fireEvent.click(button('Cancel remaining'));
     expect(cancel).toHaveBeenCalledWith('b_1');
 
     expect(await screen.findByText('Text recognition failed on page 2')).toBeTruthy();
-    fireEvent.click(button('Retry SCAN_0094'));
+    fireEvent.click(button('Try SCAN_0094 again'));
     expect(retry).toHaveBeenCalledWith({ documentIds: ['d_scan0094'] });
     fireEvent.click(button('Open SCAN_0094'));
     expect(useApp.getState()).toMatchObject({ selectedId: 'd_scan0094', page: 2 });
@@ -215,7 +215,7 @@ describe('Password', () => {
     fireEvent.click(button('Unlock'));
     await waitFor(() => expect(useImport.getState().flow).toBeNull());
     const message = useApp.getState().toast?.message ?? '';
-    expect(message).toBe('Unlocked "Apartment lease"');
+    expect(message).toBe('Unlocked “Apartment lease”');
 
     const said = logs.flatMap((l) => l.mock.calls.flat().map(String)).join(' ');
     for (const secret of ['hunter2', 'folio']) {

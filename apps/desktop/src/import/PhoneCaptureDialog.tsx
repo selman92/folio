@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useClient, type PhoneCaptureSession } from '../client';
 import { Button, Dialog } from '../ui';
 import { closeFlow, errorText } from './actions';
@@ -47,7 +47,7 @@ export function PhoneCaptureDialog() {
   }, [client, session]);
 
   return (
-    <Dialog title="Capture from phone" onClose={closeFlow} footer={<Button variant="primary" onClick={closeFlow}>Done</Button>}>
+    <Dialog title="From phone" onClose={closeFlow} footer={<Button variant="primary" onClick={closeFlow}>Done</Button>}>
       {error ? (
         <p className="imp-error" role="alert">{error}</p>
       ) : (
@@ -61,13 +61,16 @@ export function PhoneCaptureDialog() {
           </div>
           <div className="grow">
             <ol className="imp-phone-steps">
-              <li>Connect the phone to the same Wi-Fi as this computer.</li>
-              <li>Point the phone camera at the code and open the link.</li>
-              <li>The phone will warn that the connection is not private. That is expected for a direct link to this computer; choose to continue.</li>
+              <li>Join the same Wi-Fi as this computer.</li>
+              <li>Scan the code with the phone camera and open the link.</li>
+              <li>If your phone warns the connection isn’t private, continue.</li>
             </ol>
             {session && (
               <>
-                <p className="imp-phone-url mono">{session.url}</p>
+                {/* Line breaks go after a slash first, so the token wraps whole when it fits. */}
+                <p className="imp-phone-url mono">
+                  {session.url.split('/').map((part, i) => <Fragment key={i}>{i > 0 && <>/<wbr /></>}{part}</Fragment>)}
+                </p>
                 <p className="imp-phone-count" role="status" aria-live="polite">
                   {received} {received === 1 ? 'document' : 'documents'} received
                 </p>
@@ -76,7 +79,7 @@ export function PhoneCaptureDialog() {
           </div>
         </div>
       )}
-      <p className="imp-hint">Windows may ask once to allow Folio on private networks; allow it, or the phone cannot connect.</p>
+      <p className="imp-hint">If asked, allow Folio on private networks.</p>
     </Dialog>
   );
 }

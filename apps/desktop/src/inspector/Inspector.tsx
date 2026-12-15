@@ -7,7 +7,7 @@ import {
 } from '../client';
 import { exportDocuments, focusList, trashOrRestore } from '../library/actions';
 import { PurgeButton } from '../library/BatchBar';
-import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, formatBytes } from '../ui';
+import { Avatar, Button, CategoryPill, Chip, Icon, IconButton, OptionMenu, formatBytes, formatDocDate } from '../ui';
 import { categoryOptions, folderOptions, folderPath, personOptions, tagOptions } from './names';
 import { NotesSection } from './NotesSection';
 import { Review } from './Review';
@@ -23,13 +23,28 @@ const NONE = '__none';
 /** Metadata for the selected document; an Inbox item with a suggestion shows the review panel instead. */
 export function Inspector() {
   const selectedId = useApp((s) => s.selectedId);
+  const selected = useApp((s) => s.selection.length);
   const { data: doc } = useDocument(selectedId);
   const inbox = doc?.reviewState === 'inbox';
   const suggestion = useSuggestion(inbox ? doc.id : null);
+  if (selected > 1) return <MultiSelected count={selected} />;
   if (!doc) return null;
   if (inbox && suggestion.isPending) return <div className="insp"><InspectorHead doc={doc} /></div>;
   if (inbox && suggestion.data) return <Review key={suggestion.data.id} doc={doc} suggestion={suggestion.data} head={<InspectorHead doc={doc} />} />;
   return <DocumentInspector doc={doc} />;
+}
+
+/** A multi-selection: the batch bar acts on it, so the inspector only says how many. */
+function MultiSelected({ count }: { count: number }) {
+  const toggleInspector = useApp((s) => s.toggleInspector);
+  return (
+    <div className="insp">
+      <div className="insp-head">
+        <h2 className="insp-title grow">{count} documents selected</h2>
+        <IconButton icon="close" label="Hide inspector" onClick={toggleInspector} />
+      </div>
+    </div>
+  );
 }
 
 function InspectorHead({ doc, editable }: { doc: DocumentRecord; editable?: (title: string) => void }) {
@@ -80,15 +95,15 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
   const category = doc.categoryId ? catalog.categories.get(doc.categoryId) : undefined;
 
   const setFolder = (folderId: string | null, name: string) =>
-    folderId !== doc.folderId && save([{ op: 'setFolder', folderId }], folderId ? `Moved to ${name}` : 'Removed from its folder');
+    folderId !== doc.folderId && save([{ op: 'setFolder', folderId }], folderId ? `Moved to ${name}` : 'Moved to Unfiled');
   const setCategory = (categoryId: string | null, name: string) =>
     categoryId !== doc.categoryId && save([{ op: 'setCategory', categoryId }], categoryId ? `Category set to ${name}` : 'Category cleared');
-  const addTag = (id: string, name: string) => save([{ op: 'addTags', tagIds: [id] }], `Added tag "${name}"`);
+  const addTag = (id: string, name: string) => save([{ op: 'addTags', tagIds: [id] }], `Added tag “${name}”`);
 
   const trash = async () => {
     try {
       const receipt = await client.trashDocuments({ documentIds: [doc.id], mutationId: mutationId() });
-      useApp.getState().showToast(`Moved "${doc.title}" to Trash`, receipt.undoId ?? undefined);
+      useApp.getState().showToast(`Moved “${doc.title}” to Trash`, receipt.undoId ?? undefined);
       useApp.getState().open(null);
       focusList();
     } catch (e) {
@@ -98,14 +113,14 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
 
   return (
     <div className="insp">
-      <InspectorHead doc={doc} editable={(title) => save([{ op: 'setTitle', title }], `Renamed to "${title}"`)} />
+      <InspectorHead doc={doc} editable={(title) => save([{ op: 'setTitle', title }], `Renamed to “${title}”`)} />
 
       {doc.reviewState === 'inbox' && (
         <div className="insp-inbox">
-          <span className="grow">In the Inbox, with no suggested filing.</span>
+          <span className="grow">No suggested filing</span>
           {aiOff ? (
             <button type="button" className="insp-ai-link" onClick={() => useApp.getState().openSettings('ai')}>
-              Suggestions are off. Settings → AI suggestions
+              Turn on an AI agent in Settings
             </button>
           ) : (
             <>
@@ -125,9 +140,9 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <Button
             variant="accent"
             icon="check"
-            onClick={() => save([{ op: 'setReviewState', reviewState: 'reviewed' }], `Marked "${doc.title}" reviewed`)}
+            onClick={() => save([{ op: 'setReviewState', reviewState: 'reviewed' }], `Marked “${doc.title}” reviewed`)}
           >
-            Mark as reviewed
+            Mark reviewed
           </Button>
         </div>
       )}
@@ -139,7 +154,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <OptionMenu
             label="Folders"
             searchable
-            placeholder="Find or create a folder…"
+            placeholder="Find or create…"
             options={[{ id: NONE, label: 'Unfiled' }, ...folderOptions(catalog)]}
             value={[doc.folderId ?? NONE]}
             onChange={([id]) => setFolder(id === NONE ? null : id, catalog.folders.get(id)?.name ?? '')}
@@ -154,14 +169,14 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <OptionMenu
             label="Categories"
             searchable
-            placeholder="Find or create a category…"
-            options={[{ id: NONE, label: 'None' }, ...categoryOptions(catalog)]}
+            placeholder="Find or create…"
+            options={[{ id: NONE, label: 'Uncategorized' }, ...categoryOptions(catalog)]}
             value={[doc.categoryId ?? NONE]}
             onChange={([id]) => setCategory(id === NONE ? null : id, catalog.categories.get(id)?.name ?? '')}
             onCreate={(name) => client.saveCategory({ name }).then((c) => setCategory(c.id, c.name), fail)}
           >
-            <button type="button" className="insp-v insp-pick" aria-label={`Category: ${category?.name ?? 'None'}`}>
-              {category ? <CategoryPill name={category.name} color={category.color} /> : <span className="subtle">None</span>}
+            <button type="button" className="insp-v insp-pick" aria-label={`Category: ${category?.name ?? 'Uncategorized'}`}>
+              {category ? <CategoryPill name={category.name} color={category.color} /> : <span className="subtle">Uncategorized</span>}
             </button>
           </OptionMenu>
 
@@ -188,8 +203,8 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <OptionMenu
             label="People"
             searchable
-            placeholder="Find or add a person…"
-            options={personOptions(catalog)}
+            placeholder="Find or create…"
+            options={personOptions(catalog).filter((p) => !doc.people.some((l) => l.personId === p.id))}
             value={[]}
             onChange={([id]) => save([{ op: 'addPeople', people: [{ personId: id, role: null }] }], `Linked ${catalog.people.get(id)?.name ?? 'person'}`)}
             onCreate={(name) =>
@@ -199,7 +214,6 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
             <Chip variant="add">Add person</Chip>
           </OptionMenu>
         </div>
-        <p className="insp-hint">Linking records who a document concerns. It never shares it or grants access.</p>
       </section>
 
       <section className="insp-group" aria-label="Tags">
@@ -208,7 +222,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           {doc.tagIds.map((id) => {
             const name = catalog.tags.get(id)?.name ?? '…';
             return (
-              <Chip key={id} removeLabel={`Remove tag ${name}`} onRemove={() => save([{ op: 'removeTags', tagIds: [id] }], `Removed tag "${name}"`)}>
+              <Chip key={id} removeLabel={`Remove tag ${name}`} onRemove={() => save([{ op: 'removeTags', tagIds: [id] }], `Removed tag “${name}”`)}>
                 {name}
               </Chip>
             );
@@ -216,7 +230,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
           <OptionMenu
             label="Tags"
             searchable
-            placeholder="Find or create a tag…"
+            placeholder="Find or create…"
             options={tagOptions(catalog).filter((t) => !doc.tagIds.includes(t.id))}
             value={[]}
             onChange={([id]) => addTag(id, catalog.tags.get(id)?.name ?? '')}
@@ -234,8 +248,8 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
       {/* Keyed: a draft or open editor belongs to one document. */}
       <NotesSection key={doc.id} documentId={doc.id} noteCount={doc.noteCount} readOnly={doc.trashedAt !== null} />
 
-      <section className="insp-group insp-storage" aria-label="Storage and integrity">
-        <h3 className="insp-label">Storage &amp; integrity</h3>
+      <section className="insp-group insp-storage" aria-label="File">
+        <h3 className="insp-label">File</h3>
         <p className="insp-integrity">
           <Icon name="shield" size={14} />
           <span>{integrity(doc.flags, doc.pageCount)}</span>
@@ -254,7 +268,7 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
         {doc.trashedAt === null ? (
           <div className="insp-actions">
             <Button icon="download" className="grow" onClick={() => void exportDocuments(client, [doc.id])}>Export</Button>
-            <Button icon="trash" aria-label="Move to trash" title="Move to trash" onClick={() => void trash()} />
+            <Button icon="trash" aria-label="Move to Trash" title="Move to Trash" onClick={() => void trash()} />
           </div>
         ) : (
           <div className="insp-actions">
@@ -268,14 +282,13 @@ function DocumentInspector({ doc }: { doc: DocumentRecord }) {
 }
 
 function integrity(flags: DocumentFlag[], pageCount: number): string {
-  const original = flags.includes('originalMissing') ? 'Original missing' : 'Original preserved';
-  const text = flags.includes('needsPassword') ? 'Locked, not indexed'
-    : flags.includes('indexing') ? 'Text still indexing'
-    : flags.includes('poorScan') ? 'Text partly readable'
-    : flags.includes('ocrUnavailable') ? 'Text not read: OCR unavailable'
-    : pageCount === 0 ? 'No text to index'
-    : 'Text indexed';
-  return `${original} · ${text}`;
+  const text = flags.includes('needsPassword') ? 'Locked, not searchable'
+    : flags.includes('indexing') ? 'Still indexing'
+    : flags.includes('poorScan') ? 'Partly searchable'
+    : flags.includes('ocrUnavailable') ? 'Not searchable: OCR unavailable'
+    : pageCount === 0 ? 'No text'
+    : 'Searchable';
+  return flags.includes('originalMissing') ? `Original missing · ${text}` : text;
 }
 
 /** The display title as an editable heading. Enter or leaving saves, Escape reverts. */
@@ -310,27 +323,58 @@ function TitleField({ title, onSave }: { title: string; onSave: (title: string) 
 }
 
 // ponytail: always a full day; month/year precision shows as the 1st until the date model gets its own control.
+/** The date as text ("Dec 12, 2026" / "Add date"); a click opens the native picker, or shows the field where there is none. */
 function DateField({ id, doc, save }: { id: string; doc: DocumentRecord; save: (c: DocumentChange[], m: string) => void }) {
   const current = doc.date?.value ?? '';
+  const input = useRef<HTMLInputElement>(null);
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    if (typing) input.current?.focus();
+  }, [typing]);
   const commit = (value: string) => {
     if (value === current) return;
     save([{ op: 'setDate', date: value ? { value, precision: 'day', source: 'user' } : null }], value ? `Dated ${value}` : 'Date removed');
   };
+  const open = () => {
+    try {
+      input.current!.showPicker();
+    } catch {
+      setTyping(true); // no showPicker (older webview) or it refused: type the date instead
+    }
+  };
+  const shown = doc.date ? formatDocDate(doc.date, 'long') : null;
   return (
-    <input
-      id={id}
-      type="date"
-      className="insp-v insp-date mono"
-      defaultValue={current}
-      onBlur={(e) => commit(e.currentTarget.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          e.currentTarget.value = current;
-        }
-      }}
-    />
+    <span className="insp-date-field">
+      {!typing && (
+        <button type="button" id={id} className="insp-v insp-pick" aria-label={`Date: ${shown ?? 'none'}`} onClick={open}>
+          {shown ?? <span className="subtle">Add date</span>}
+        </button>
+      )}
+      <input
+        ref={input}
+        id={typing ? id : undefined}
+        type="date"
+        className={typing ? 'insp-v insp-date mono' : 'insp-date-native'}
+        tabIndex={typing ? undefined : -1}
+        aria-hidden={typing ? undefined : true}
+        aria-label="Date"
+        defaultValue={current}
+        onChange={(e) => !typing && commit(e.currentTarget.value)}
+        onBlur={(e) => {
+          if (!typing) return;
+          setTyping(false);
+          commit(e.currentTarget.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            e.currentTarget.value = current;
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    </span>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 
 /** Content width of an element, kept current with a ResizeObserver. */
 function useWidth(ref: RefObject<HTMLElement | null>): number {
@@ -40,6 +40,8 @@ interface Props {
   onItemKeyDown?: (e: KeyboardEvent, index: number) => void;
   /** After arrow keys moved focus (Shift+arrow extends a selection here). */
   onFocusMove?: (to: number, from: number, e: KeyboardEvent) => void;
+  /** Right-click on an item. */
+  onItemContextMenu?: (e: MouseEvent, index: number) => void;
 }
 
 /**
@@ -48,7 +50,7 @@ interface Props {
  */
 export function VirtualItems({
   count, minItemWidth, rowHeight: rowHeightProp, rowGap = 0, columnGap = 0, label, className = '', header, initialIndex = 0,
-  hasMore = false, loadMore, renderItem, onItemKeyDown, onFocusMove,
+  hasMore = false, loadMore, renderItem, onItemKeyDown, onFocusMove, onItemContextMenu,
 }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -131,6 +133,14 @@ export function VirtualItems({
       ref={scroller}
       className={`lib-scroll ${className}`}
       onKeyDown={onKeyDown}
+      onContextMenu={(e) => {
+        const el = (e.target as HTMLElement).closest<HTMLElement>('[data-index]');
+        if (!el || !onItemContextMenu) return;
+        e.preventDefault();
+        // The right-clicked item takes focus, so the menu hands it back there when it closes.
+        el.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true });
+        onItemContextMenu(e, Number(el.dataset.index));
+      }}
       onFocus={(e) => {
         const i = (e.target as HTMLElement).closest<HTMLElement>('[data-index]')?.dataset.index;
         if (i !== undefined) setActive(Number(i));

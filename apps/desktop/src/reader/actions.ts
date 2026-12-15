@@ -20,9 +20,9 @@ export async function openOriginal(doc: DocumentRecord) {
 async function retry(doc: DocumentRecord, doing: string) {
   try {
     const n = await hostClient().retryFailed({ documentIds: [doc.id] });
-    toast(n ? `${doing} for "${doc.title}"` : `Nothing is waiting to be retried for "${doc.title}"`);
+    toast(n ? `${doing} for “${doc.title}”` : `Nothing to try again for “${doc.title}”`);
   } catch (e) {
-    toast(errorText(`Could not retry "${doc.title}"`, e));
+    toast(errorText(`Could not try again for “${doc.title}”`, e));
   }
 }
 
@@ -34,16 +34,16 @@ export const retryText = (doc: DocumentRecord) => retry(doc, 'Reading the text a
 export async function indexFirst(doc: DocumentRecord) {
   try {
     await hostClient().prioritize({ revisionId: doc.revisionId, page: useApp.getState().page });
-    toast(`Indexing "${doc.title}" first`);
+    toast(`Indexing “${doc.title}” first`);
   } catch (e) {
-    toast(errorText(`Could not move "${doc.title}" ahead`, e));
+    toast(errorText(`Could not move “${doc.title}” ahead`, e));
   }
 }
 
 // ponytail: replacing and relinking both re-import beside the old record; the contract has no
 // "new revision of" or "relink original" operation yet (requested from the orchestrator).
 export function replaceScan(doc: DocumentRecord) {
-  void pickAndPreview('files', doc.folderId, `Choose a clearer copy of "${doc.title}". It is added as a new document beside the old one, which stays until you move it to Trash.`);
+  void pickAndPreview('files', doc.folderId, `Choose a clearer copy of “${doc.title}”. It’s added as a new document; the old one stays until you move it to Trash.`);
 }
 
 export function locateOriginal(doc: DocumentRecord) {

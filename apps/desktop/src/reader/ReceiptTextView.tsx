@@ -130,7 +130,7 @@ export function ReceiptItemsView({
           </Button>
           {onParseWithAi && (
             <Button className="rd-ledger-btn" disabled={parsingAi} onClick={onParseWithAi}>
-              {parsingAi ? 'Parsing…' : parser?.startsWith('cli:') ? 'Re-parse with AI' : 'Parse with AI'}
+              {parsingAi ? 'Reading…' : parser?.startsWith('cli:') ? 'Read again' : 'Read with AI'}
             </Button>
           )}
           {doc.hasSourceScan && (
@@ -246,7 +246,7 @@ export function ExtractedTextView({
         <div className="rd-ledger-actions">
           {canParseReceipt && onParseReceipt && (
             <Button className="rd-ledger-btn" disabled={parsingReceipt} onClick={onParseReceipt}>
-              {parsingReceipt ? 'Parsing…' : 'Parse receipt'}
+              {parsingReceipt ? 'Reading…' : 'Read as receipt'}
             </Button>
           )}
           <Button className="rd-ledger-btn" onClick={() => void copyText(text, 'Copied page text')}>

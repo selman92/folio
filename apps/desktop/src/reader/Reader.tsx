@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useApp } from '../app/state';
 import {
   isFolioError, queryKeys, useCatalog, useClient, useDocument, useDocumentReceipt, usePage,
@@ -25,7 +25,7 @@ type Action = [label: string, run: (doc: DocumentRecord) => void];
 export const RECOVERY: Record<DocumentFlag, { title: string; body: string; actions: Action[] }> = {
   needsPassword: {
     title: 'Waiting for password',
-    body: 'This PDF is locked. Enter its password once to preview and search it. Until then it stays findable by title, tags and people.',
+    body: 'Enter the password to preview and search this PDF.',
     actions: [['Enter password', actions.enterPassword]],
   },
   indexing: {
@@ -35,7 +35,7 @@ export const RECOVERY: Record<DocumentFlag, { title: string; body: string; actio
   },
   previewUnavailable: {
     title: 'Preview unavailable',
-    body: 'Folio could not draw this page. The original file is untouched.',
+    body: 'Can’t show this page.',
     actions: [['Try again', actions.retryPreview], ['Open original', actions.openOriginal]],
   },
   poorScan: {
@@ -45,12 +45,12 @@ export const RECOVERY: Record<DocumentFlag, { title: string; body: string; actio
   },
   originalMissing: {
     title: 'Original missing',
-    body: 'The stored file cannot be found. Title, filing and extracted text are still here.',
+    body: 'The stored file can’t be found. Its filing and text are still here.',
     actions: [['Locate original', actions.locateOriginal]],
   },
   ocrUnavailable: {
     title: 'OCR unavailable',
-    body: 'This scan needs text recognition, but no OCR engine is installed. It stays findable by title, tags and people.',
+    body: 'No OCR engine is installed, so the text of this scan can’t be read.',
     actions: [['Try again', actions.retryText]],
   },
 };
@@ -88,14 +88,14 @@ function termOffsets(text: string, term: string): [number, number][] {
 }
 
 function receiptParserLabel(parser: string | null | undefined): string {
-  if (parser === 'cli:claude') return 'Parsed by Claude Code';
-  if (parser === 'cli:codex') return 'Parsed by Codex';
-  if (parser === 'cli:agy') return 'Parsed by Antigravity';
-  if (parser === 'cli:gemini') return 'Parsed by Gemini CLI';
-  if (parser === 'cli:opencode') return 'Parsed by OpenCode';
-  if (parser === 'cli:copilot') return 'Parsed by GitHub Copilot';
-  if (parser?.startsWith('cli:')) return 'Parsed by AI';
-  return 'Parsed locally';
+  if (parser === 'cli:claude') return 'Read by Claude Code';
+  if (parser === 'cli:codex') return 'Read by Codex';
+  if (parser === 'cli:agy') return 'Read by Antigravity';
+  if (parser === 'cli:gemini') return 'Read by Gemini CLI';
+  if (parser === 'cli:opencode') return 'Read by OpenCode';
+  if (parser === 'cli:copilot') return 'Read by GitHub Copilot';
+  if (parser?.startsWith('cli:')) return 'Read by AI';
+  return 'Basic rules';
 }
 
 export function Reader() {
@@ -210,14 +210,14 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
           .getState()
           .showToast(
             parsed.parser.startsWith('cli:')
-              ? `Parsed ${parsed.items.length} items with AI`
-              : parsed.aiError || `Parsed ${parsed.items.length} items locally`,
+              ? `Read ${parsed.items.length} items with AI`
+              : parsed.aiError || `Read ${parsed.items.length} items with basic rules`,
           );
       } else {
         useApp.getState().showToast('No receipt items found on this document');
       }
     } catch (e) {
-      const msg = isFolioError(e) ? e.message : e instanceof Error ? e.message : 'Could not parse receipt';
+      const msg = isFolioError(e) ? e.message : e instanceof Error ? e.message : 'Could not read the receipt';
       useApp.getState().showToast(msg);
     } finally {
       setParsingReceipt(false);
@@ -247,6 +247,12 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
     }
     setZoom(nextZoom(from, dir));
   };
+
+  // Another document opens in the Image view, not the Text or Receipt view left from an earlier visit.
+  // Layout effect: no frame of the old mode.
+  useLayoutEffect(() => {
+    if ((useReader.getState().views[rev]?.mode ?? 'image') !== 'image') remember(rev, { mode: 'image' });
+  }, [doc.id]); // only when the document changes
 
   // Reopen a revision where it was left, unless a search hit chose the page.
   useEffect(() => {
@@ -408,7 +414,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
             disabled={parsingReceipt}
             onClick={() => void parseAsReceipt()}
           >
-            {parsingReceipt ? 'Parsing…' : 'Parse receipt'}
+            {parsingReceipt ? 'Reading…' : 'Read as receipt'}
           </Button>
         )}
         {doc.reviewState === 'inbox' && <span className="rd-badge">Needs review</span>}
@@ -419,7 +425,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
           active={doc.starred}
           filled={doc.starred}
           onClick={() =>
-            void update(doc, [{ op: 'setStarred', starred: !doc.starred }], doc.starred ? `Removed star from "${doc.title}"` : `Starred "${doc.title}"`)
+            void update(doc, [{ op: 'setStarred', starred: !doc.starred }], doc.starred ? `Removed star from “${doc.title}”` : `Starred “${doc.title}”`)
           }
         />
         <IconButton icon="panel" label="Inspector" active={inspectorOpen} onClick={toggleInspector} />
@@ -446,10 +452,10 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
                   onClick={() => void parseAsReceipt()}
                 >
                   {parsingReceipt
-                    ? 'Parsing…'
+                    ? 'Reading…'
                     : savedReceipt?.parser.startsWith('cli:')
-                      ? 'Re-parse with AI'
-                      : 'Clean up with AI'}
+                      ? 'Read again'
+                      : 'Read with AI'}
                 </Button>
               </div>
               <div
@@ -514,7 +520,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
             <div className="rd-recover rd-recover-card" role="group" aria-label="No preview for this format">
               <div className="grow">
                 <h3 className="rd-recover-title">No preview for this format</h3>
-                <p className="rd-recover-body">Folio keeps this {doc.format} file as it is and finds it by its name and filing. Open the original to view it.</p>
+                <p className="rd-recover-body">Open the original to view this {doc.format} file.</p>
               </div>
               <div className="rd-recover-actions">
                 <Button variant="primary" onClick={() => void actions.openOriginal(doc)}>Open original</Button>

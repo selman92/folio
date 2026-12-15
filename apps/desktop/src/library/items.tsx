@@ -81,14 +81,14 @@ const people = (doc: DocumentRecord, catalog: Catalog) =>
   doc.people.map((p) => ({ id: p.personId, name: catalog.people.get(p.personId)?.name ?? 'Unknown', role: p.role }));
 
 const folderLabel = (doc: DocumentRecord, catalog: Catalog) =>
-  (doc.folderId && catalog.folders.get(doc.folderId)?.name) || (doc.reviewState === 'inbox' ? 'Inbox' : 'Unfiled');
+  (doc.folderId && catalog.folders.get(doc.folderId)?.name) || 'Unfiled';
 
 function Category({ doc, catalog }: { doc: DocumentRecord; catalog: Catalog }) {
   const c = doc.categoryId ? catalog.categories.get(doc.categoryId) : undefined;
   return c ? <CategoryPill name={c.name} color={c.color} /> : null;
 }
 
-const Review = () => <span className="lib-review">Review</span>;
+const Review = () => <span className="lib-review">Needs review</span>;
 /** Where the excerpt comes from: a page number, or a note on the document. */
 const Page = ({ hit }: { hit?: SearchHit }) =>
   hit?.page ? <span className="lib-page mono">p. {hit.page}</span>
@@ -230,9 +230,9 @@ export function TableRow(p: ItemProps) {
               <span className="lib-tname trunc">
                 <Highlight text={doc.title} offsets={hit?.titleMatchOffsets ?? []} />
               </span>
-              {doc.reviewState === 'inbox' && <Review />}
             </span>
             <span className="lib-tsub">
+              {doc.reviewState === 'inbox' && <Review />}
               <Page hit={hit} />
               <span className="trunc">
                 {hit ? <Highlight text={hit.excerpt} offsets={hit.matchOffsets} /> : <span className="mono">{doc.originalFilename}</span>}
@@ -241,7 +241,7 @@ export function TableRow(p: ItemProps) {
             </span>
           </span>
         </span>
-        <span className="lib-tcol-cat">{doc.categoryId ? <Category doc={doc} catalog={catalog} /> : <span className="subtle">—</span>}</span>
+        <span className="lib-tcol-cat">{doc.categoryId ? <Category doc={doc} catalog={catalog} /> : <span className="subtle">Uncategorized</span>}</span>
         <span className="lib-tcol-folder muted trunc">{folderLabel(doc, catalog)}</span>
         <span className="lib-tcol-people">{avatars.length ? <AvatarStack people={avatars} /> : <span className="subtle">—</span>}</span>
         <span className="mono muted lib-tdate">{formatDocDate(doc.date, 'long')}</span>

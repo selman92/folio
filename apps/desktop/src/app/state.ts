@@ -18,8 +18,13 @@ export function defaultSortForScope(scope: Scope): SortOrder {
 
 const scopeKey = (s: Scope) => ('id' in s ? `${s.kind}:${s.id}` : s.kind);
 
-/** At this width the split view hides its reader and opens documents as an overlay instead. */
-export const NARROW_SPLIT = '(max-width: 820px)';
+/**
+ * At this width the split view hides its reader and opens documents as an overlay instead: below it,
+ * sidebar + list (228 + 295, App.css) would leave the reader under 420px even with the inspector closed.
+ */
+export const NARROW_SPLIT = '(max-width: 942px)';
+/** At this width the sidebar becomes a drawer behind the topbar's menu button (App.css, shell.css). */
+export const NARROW_NAV = '(max-width: 820px)';
 
 /** Whether a media query matches, kept current as the window resizes. */
 export function useMedia(query: string): boolean {

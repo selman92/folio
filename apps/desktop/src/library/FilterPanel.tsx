@@ -24,7 +24,7 @@ interface Facet {
   key: FacetKey;
   excludeKey: ExcludeFacetKey;
   title: string;
-  /** Plural for "Show all 8 folders…". */
+  /** Plural for "Show all 8 folders". */
   noun: string;
   matchAll?: 'matchAllTags' | 'matchAllPeople';
   options: FacetOption[];
@@ -37,7 +37,7 @@ interface StatusOption {
   lead: ReactNode;
 }
 
-/** Rows a facet shows (plus any included/excluded ones) before "Show all…", while not searching. */
+/** Rows a facet shows (plus any included/excluded ones) before "Show all", while not searching. */
 const CAP = 5;
 
 function scopeKey(scope: Scope): string {
@@ -279,7 +279,7 @@ export function FilterPanel({ catalog, drawer }: { catalog: Catalog; drawer: boo
         </div>
         <div className="lib-fp-foot">
           <button type="button" className="lib-link" disabled={!active} onClick={() => setFilters(emptyFilters())}>
-            Clear all
+            Clear filters
           </button>
           {active > 0 && <SaveView />}
           <button type="button" className="lib-link lib-fp-manage" onClick={openCatalogList}>
@@ -406,7 +406,7 @@ function FacetSection({ facet, needle, filters, onChange }: { facet: Facet; need
           </div>
           {!needle && matches.length > CAP && (
             <button type="button" className="lib-link lib-fp-more" onClick={() => setAll(!all)}>
-              {all ? 'Show less' : `Show all ${matches.length} ${facet.noun}…`}
+              {all ? 'Show less' : `Show all ${matches.length} ${facet.noun}`}
             </button>
           )}
           {facet.matchAll && picked.length >= 2 && (

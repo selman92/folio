@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { useApp } from '../app/state';
 import { isFolioError, type DocumentClient, type DocumentRecord } from '../client';
+import { MOD_KEY } from '../ui/Kbd';
 import { QUICK_IMPORT_LIMIT, runQuickImport } from './quickImport';
 
 /** The one import or recovery dialog open at a time; `ImportHost` renders it. */
@@ -112,10 +113,12 @@ export async function importClipboardImages(files: Blob[], folderId: string | nu
   }
 }
 
+const PASTE_HINT = `Press ${MOD_KEY}${MOD_KEY === '⌘' ? '' : '+'}V to paste an image`;
+
 /** Reads image(s) from the system clipboard via Async Clipboard API and imports them into Inbox. */
 export async function pasteFromClipboard(folderId: string | null = null): Promise<void> {
   if (!navigator.clipboard?.read) {
-    toast('Press Ctrl+V to paste an image');
+    toast(PASTE_HINT);
     return;
   }
   try {
@@ -136,7 +139,7 @@ export async function pasteFromClipboard(folderId: string | null = null): Promis
     }
     await importClipboardImages(blobs, folderId);
   } catch {
-    toast('Press Ctrl+V to paste an image');
+    toast(PASTE_HINT);
   }
 }
 
@@ -167,7 +170,7 @@ export function previewDropped(paths: string[], options?: { forceDialog?: boolea
 
 /**
  * The one entry point for Scan and Add files (topbar menu, first-run panel): `files` and `folder`
- * open their native picker, then the preview; `phone` opens Capture from phone.
+ * open their native picker, then the preview; `phone` opens From phone.
  */
 export function requestImport(kind: 'files' | 'folder' | 'scan' | 'receipt' | 'phone'): void {
   if (kind === 'files' || kind === 'folder') return void pickAndPreview(kind);

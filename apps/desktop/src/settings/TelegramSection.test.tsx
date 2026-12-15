@@ -96,8 +96,8 @@ describe('Telegram settings', () => {
     expect(await screen.findByText('Needs reconnecting: @my_folio_bot')).toBeTruthy();
     expect(button('Reconnect bot…').disabled).toBe(true);
 
-    fireEvent.change(screen.getByLabelText(/Structured receipt parsing/), { target: { value: 'always' } });
-    fireEvent.change(screen.getByLabelText(/Translate receipt items/), { target: { value: 'en' } });
+    fireEvent.change(screen.getByLabelText(/^Receipts$/), { target: { value: 'always' } });
+    fireEvent.change(screen.getByLabelText(/Translate items to/), { target: { value: 'en' } });
     fireEvent.click(screen.getByRole('checkbox', { name: /Send confirmation replies/ }));
     fireEvent.click(button('Save options'));
 

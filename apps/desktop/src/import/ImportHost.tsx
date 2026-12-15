@@ -71,16 +71,12 @@ export function ImportHost() {
             <Icon name={quickInFolder ? 'upload' : 'plus'} size={22} />
             <p className="imp-drop-text">
               {quickInFolder
-                ? `Quick-import ${count === 1 ? '1 file' : `${count} files`} into ${folderName ?? 'folder'}`
+                ? `Add ${count === 1 ? '1 file' : `${count} files`} to ${folderName ? `“${folderName}”` : 'this folder'}`
                 : shiftHeld
-                  ? 'Drop to open batch import options'
-                  : 'Drop to add to your library'}
+                  ? 'Drop to review before adding'
+                  : 'Drop to add to library'}
             </p>
-            <p className="imp-drop-sub">
-              {quickInFolder
-                ? 'Imports immediately without a dialog. Drop a folder or hold Shift for batch options.'
-                : 'Files and folders are copied. Your originals stay where they are.'}
-            </p>
+            {quickInFolder && <p className="imp-drop-sub">Hold Shift to review first</p>}
           </div>
         </div>
       )}
@@ -97,7 +93,7 @@ const STAGE: Record<JobStage, [doing: string, failed: string]> = {
   suggest: ['Preparing suggestions', 'Could not prepare suggestions'],
 };
 
-const needs = (n: number) => `${n} ${n === 1 ? 'item needs' : 'items need'} attention`;
+const needs = (n: number) => `${n} ${n === 1 ? 'document needs' : 'documents need'} attention`;
 
 /**
  * One row docked over the sidebar's status footer, so it never covers documents. It appears only
@@ -143,12 +139,12 @@ function Progress() {
   const cancel = () =>
     run('Could not cancel', async () => {
       await client.cancelImport(batchId!);
-      toast('Cancelled the files not yet imported. Documents already added stay in your library.');
+      toast('Canceled the remaining files');
     });
   const retry = (ids?: string[]) =>
-    run('Could not retry', async () => {
+    run('Could not try again', async () => {
       const n = await client.retryFailed({ documentIds: ids });
-      toast(n ? `Trying ${n === 1 ? 'it' : `${n} items`} again` : 'Nothing was waiting to be retried');
+      toast(n ? `Trying ${n === 1 ? '1 document' : `${n} documents`} again` : 'Nothing to try again');
       void failures.refetch();
     });
 
@@ -182,7 +178,7 @@ function Progress() {
             <div className="imp-panel" id="imp-panel">
               {noSpace && (
                 <div className="imp-panel-block">
-                  <p>The library drive is almost full, so imports are paused. Free up space there; Folio resumes when there is room.</p>
+                  <p>The library drive is almost full. Imports resume when there is room.</p>
                   <Button icon="folder" onClick={() => void run('Could not open the folder', () => client.revealLibraryFolder())}>
                     Show library folder
                   </Button>
@@ -190,7 +186,7 @@ function Progress() {
               )}
               {working && batchId && (
                 <div className="imp-panel-block">
-                  <p>Cancel stops only files not yet imported. Documents already added stay, and their text keeps being read.</p>
+                  <p>Cancel stops only the files not yet imported. Documents already added stay.</p>
                   <Button onClick={() => void cancel()}>Cancel remaining</Button>
                 </div>
               )}
@@ -198,7 +194,7 @@ function Progress() {
                 <div className="imp-panel-block">
                   <div className="flex">
                     <p className="imp-panel-title grow">{needs(failed)}</p>
-                    {failed > 1 && <Button icon="refresh" onClick={() => void retry()}>Retry all</Button>}
+                    {failed > 1 && <Button icon="refresh" onClick={() => void retry()}>Try all again</Button>}
                   </div>
                   {failures.isPending && <p className="subtle">Loading…</p>}
                   {failures.isError && <p className="imp-error">{errorText('Could not load the list', failures.error)}</p>}
@@ -263,7 +259,7 @@ function Failure({ failure: f, onRetry }: { failure: JobFailure; onRetry: () => 
           {f.attempts > 1 && ` · ${f.attempts} attempts`}
         </p>
       </div>
-      <Button onClick={onRetry} aria-label={`Retry ${f.title}`}>Retry</Button>
+      <Button onClick={onRetry} aria-label={`Try ${f.title} again`}>Try again</Button>
       <Button onClick={() => useApp.getState().open(f.documentId, f.page ?? 1)} aria-label={`Open ${f.title}`}>Open</Button>
     </li>
   );
@@ -278,7 +274,7 @@ function useAnnouncement(phase: string, failed: number): string {
     last.current = phase;
     if (phase === from && phase !== 'failed') return;
     const say: Record<string, string> = {
-      working: from === 'paused' ? 'Processing resumed' : 'Importing in the background. The library stays usable.',
+      working: from === 'paused' ? 'Processing resumed' : 'Importing in the background',
       paused: 'Processing paused',
       space: 'Out of space. Imports paused.',
       failed: from === 'working' || from === 'paused' ? `Processing finished. ${needs(failed)}.` : `${needs(failed)}.`,

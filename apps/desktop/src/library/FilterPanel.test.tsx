@@ -116,7 +116,7 @@ describe('FilterPanel', () => {
     }
     renderLibrary({ client });
     const panel = await openPanel();
-    await waitFor(() => expect(within(panel).getByRole('button', { name: 'Show all 9 folders…' })).toBeTruthy());
+    await waitFor(() => expect(within(panel).getByRole('button', { name: 'Show all 9 folders' })).toBeTruthy());
 
     // Higher-count folders (Home: 3, Finance: 2, Travel: 2) sort ahead of 1-doc Archive folders despite A < F/H.
     const topFolders = boxes(panel, 'Folders').map((b) => b.closest('label')!.textContent);
@@ -124,10 +124,10 @@ describe('FilterPanel', () => {
     expect(topFolders.slice(0, 3)).toEqual(['Home3', 'Finance2', 'Travel2']);
 
     // Seed data has 7 populated categories and 8 populated tags on Library (0-count ones are hidden).
-    expect(within(panel).getByRole('button', { name: 'Show all 7 categories…' })).toBeTruthy();
-    expect(within(panel).getByRole('button', { name: 'Show all 8 tags…' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Show all 7 categories' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Show all 8 tags' })).toBeTruthy();
 
-    fireEvent.click(within(panel).getByRole('button', { name: 'Show all 9 folders…' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Show all 9 folders' }));
     expect(boxes(panel, 'Folders')).toHaveLength(9);
     const last = boxes(panel, 'Folders')[8];
     fireEvent.click(last);
@@ -275,10 +275,10 @@ describe('FilterPanel', () => {
     expect(useApp.getState().filters).toMatchObject({ dateFrom: null, dateTo: null });
   });
 
-  it('Clear all in the panel resets every filter and is disabled when nothing is active', async () => {
+  it('Clear filters in the panel resets every filter and is disabled when nothing is active', async () => {
     renderLibrary();
     const panel = await openPanel();
-    const clear = within(panel).getByRole('button', { name: 'Clear all' });
+    const clear = within(panel).getByRole('button', { name: 'Clear filters' });
     expect(clear).toHaveProperty('disabled', true);
     expect(within(panel).queryByRole('button', { name: 'Save as view' })).toBeNull();
 
@@ -288,7 +288,7 @@ describe('FilterPanel', () => {
     expect(within(panel).getByRole('button', { name: 'Save as view' })).toBeTruthy();
     expect(within(panel).getByRole('button', { name: 'Manage tags and categories…' })).toBeTruthy();
 
-    fireEvent.click(within(panel).getByRole('button', { name: 'Clear all' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Clear filters' }));
     expect(useApp.getState().filters).toEqual(emptyFilters());
     expect(toggle().getAttribute('aria-label')).toBe('Filters');
   });

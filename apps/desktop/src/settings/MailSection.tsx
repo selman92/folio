@@ -52,13 +52,13 @@ export function pastText(r: PastOutcome, cap: number | null, error: string | nul
   const counts = mailCounts(r);
   switch (r.stopped) {
     case 'cap':
-      return `${counts}. ${cap !== null ? `Reached ${fmt(cap)} limit` : 'Limit reached'} — run again for older mail.`;
+      return `${counts}. ${cap !== null ? `Reached the limit of ${fmt(cap)}` : 'Limit reached'}. Run again for older mail.`;
     case 'bound':
-      return `${counts}. Scanned ${fmt(r.messages)} emails — run again for older mail.`;
+      return `${counts}. Scanned ${fmt(r.messages)} emails. Run again for older mail.`;
     case 'interrupted':
       return `${counts}. Stopped early: ${error ?? 'mail server did not respond'}. Run again to resume.`;
     case 'stopped':
-      return `${counts}. Stopped — run again to resume.`;
+      return `${counts}. Stopped. Run again to resume.`;
     default:
       return r.messages === 0 && r.earlier > 0
         ? `Up to date (${fmt(r.earlier)} emails already checked).`
@@ -255,7 +255,7 @@ function ConnectForm({ status, busy, note, connect }: {
         <span className="set-label">App password</span>
         <input className="set-input mono" type="password" value={password} autoComplete="off" spellCheck={false} onChange={(e) => setPassword(e.target.value)} />
         <span className="set-hint">
-          For Gmail, create one at <span className="mono mail-url">{APP_PASSWORDS}</span> (requires 2-Step Verification). Stored in OS keychain.
+          For Gmail, create one at <span className="mono mail-url">{APP_PASSWORDS}</span> (requires 2-Step Verification). Stored securely on this computer.
         </span>
       </label>
       <PastFields value={past} onChange={setPast} atConnect />
@@ -268,7 +268,7 @@ function ConnectForm({ status, busy, note, connect }: {
       {confirming && (
         <ConfirmDialog
           title="Connect mailbox?"
-          body="Folio will read PDF attachments into your Inbox over an encrypted read-only connection. Your app password is stored in the OS keychain."
+          body="Folio will read PDF attachments into your Inbox over an encrypted read-only connection. Your app password is stored securely on this computer."
           detail={`${address.trim()} · ${needServer ? server.trim() : (knownMailServer(domain!) ?? '')}`}
           confirmLabel={reconnect ? 'Reconnect' : 'Connect'}
           icon="mail"
@@ -280,7 +280,7 @@ function ConnectForm({ status, busy, note, connect }: {
         />
       )}
       <details className="mail-advanced" open={reconnect && status.method === 'google' ? true : undefined}>
-        <summary className="set-strong">Advanced: Google OAuth (read-only)</summary>
+        <summary className="set-strong">Advanced: sign in with Google</summary>
         <GoogleForm status={status} busy={busy} note={note} past={pastReq} connect={connect} />
       </details>
     </div>
@@ -335,7 +335,7 @@ function GoogleForm({ status, busy, note, past, connect }: {
       <label className="set-label-block">
         <span className="set-label">Client secret</span>
         <input className="set-input mono" type="password" value={secret} autoComplete="off" spellCheck={false} onChange={(e) => setSecret(e.target.value)} />
-        <span className="set-hint">Stored in OS keychain.</span>
+        <span className="set-hint">Stored securely on this computer.</span>
       </label>
       <div className="set-row">
         <Button disabled={!idOk || past === undefined || busy !== null} onClick={() => setConfirming(true)}>
@@ -346,7 +346,7 @@ function GoogleForm({ status, busy, note, past, connect }: {
       {confirming && (
         <ConfirmDialog
           title="Connect Gmail?"
-          body="Folio will open Google’s sign-in page in your browser for read-only Gmail attachment import. Credentials are stored in the OS keychain."
+          body="Folio will open Google’s sign-in page in your browser for read-only Gmail attachment import. Credentials are stored securely on this computer."
           confirmLabel="Continue in browser"
           icon="mail"
           onConfirm={() => {
@@ -471,23 +471,23 @@ function Filters({ status, saved }: { status: MailStatus; saved: (s: MailStatus)
   return (
     <section className="set-group" aria-labelledby="set-h-mail-filters">
       <h3 id="set-h-mail-filters">What to import</h3>
-      <p>PDF attachments only; skips inline images, drafts, spam, and sent mail.</p>
+      <p>PDF attachments. Skips drafts, spam and sent mail.</p>
       <div className="set-row">
         <Checkbox checked={images} onChange={(e) => setImages(e.target.checked)}>
           <span className="set-strong">Also import photos and scans (JPEG, PNG, TIFF)</span>
-          <span className="set-hint">At least 20 KB.</span>
+          <span className="set-hint">Skips images under 20 KB.</span>
         </Checkbox>
       </div>
       <label className="set-label-block">
         <span className="set-label">Only from these senders</span>
         <textarea className="set-input mail-senders mono" rows={3} value={senders} spellCheck={false} onChange={(e) => setSenders(e.target.value)} placeholder={'billing@example.com\nexample-bank.com'} />
-        <span className="set-hint">One address or domain per line (leave empty for any).</span>
+        <span className="set-hint">One address or domain per line. Leave empty for all senders.</span>
       </label>
       <label className="set-label-block">
         <span className="set-label">Only mail in this folder or Gmail label</span>
         <input className="set-input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Paperwork" />
         <span className="set-hint">
-          {status.method === 'google' ? 'Leave empty for all mail.' : 'Leave empty for Inbox.'}
+          {status.method === 'google' ? 'Leave empty for all mail.' : 'Leave empty for your mail inbox.'}
         </span>
       </label>
       <div className="set-row">

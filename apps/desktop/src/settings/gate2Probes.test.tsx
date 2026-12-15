@@ -45,13 +45,13 @@ describe('Gate 2 Frontend & Taxonomy Boundary Probes', () => {
           <HomeView />
         </ClientProvider>,
       );
-      expect(await screen.findByRole('region', { name: 'Library pulse' })).toBeTruthy();
-      expect(screen.getByRole('region', { name: 'Household and quick jump' })).toBeTruthy();
-      expect(screen.getByRole('region', { name: 'Upcoming and reminders' })).toBeTruthy();
+      expect(await screen.findByRole('region', { name: 'Overview' })).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'People and folders' })).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'Reminders' })).toBeTruthy();
       if (raw.includes('"vault":false')) {
-        expect(screen.queryByRole('region', { name: 'Vault and live intakes' })).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Backup and sources' })).toBeNull();
       } else {
-        expect(screen.getByRole('region', { name: 'Vault and live intakes' })).toBeTruthy();
+        expect(screen.getByRole('region', { name: 'Backup and sources' })).toBeTruthy();
       }
       unmount();
     }
@@ -79,17 +79,15 @@ describe('Gate 2 Frontend & Taxonomy Boundary Probes', () => {
     const overview = await screen.findByRole('region', { name: 'Library overview' });
     const pill = await within(overview).findByRole('button', { name: '1 locked' });
     fireEvent.click(pill);
-    expect(screen.getByRole('tab', { name: /Needs Review/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /Needs review/ }).getAttribute('aria-selected')).toBe('true');
     expect(await screen.findByRole('button', { name: 'Unlock' })).toBeTruthy();
 
-    // Organize with AI navigates to Inbox when inboxCount === 0
-    fireEvent.click(within(overview).getByRole('button', { name: 'Organize with AI →' }));
-    expect(useApp.getState().view).toBe('library');
-    expect(useApp.getState().scope).toEqual({ kind: 'inbox' });
+    // Organize with AI is hidden when inboxCount === 0
+    expect(within(overview).queryByRole('button', { name: 'Organize with AI →' })).toBeNull();
 
     // Uncategorized slice click -> Filter Library opens Library
     act(() => useApp.getState().setView('home'));
-    const pulse = await screen.findByRole('region', { name: 'Library pulse' });
+    const pulse = await screen.findByRole('region', { name: 'Overview' });
     fireEvent.click(within(pulse).getByRole('button', { name: /^Uncategorized: 10 documents/ }));
     fireEvent.click(within(pulse).getByRole('button', { name: 'Filter Library →' }));
     expect(useApp.getState().view).toBe('library');

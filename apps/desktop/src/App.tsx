@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import './App.css';
-import { NARROW_SPLIT, applyTheme, useApp, useMedia } from './app/state';
+import { NARROW_NAV, NARROW_SPLIT, applyTheme, useApp, useMedia } from './app/state';
 import { isFolioError, useClient } from './client';
 import { HomeView } from './home/HomeView';
 import { ImportHost } from './import/ImportHost';
@@ -16,6 +16,8 @@ import { installFocusRescue, isTyping, modalOpen, trapTab } from './ui';
 
 /** Below this width the inspector collapses on its own (I still reopens it). */
 const NARROW_INSPECTOR = '(max-width: 1080px)';
+/** Split needs sidebar + list + a 420px reader + inspector (228 + 348 + 420 + 284, App.css). */
+const NARROW_INSPECTOR_SPLIT = '(max-width: 1279px)';
 /** Matches --dur-panel: how long the inspector stays mounted while it animates closed. */
 const PANEL_MS = 220;
 
@@ -34,10 +36,10 @@ export function App() {
   const inspector = usePresence(useApp((s) => s.inspectorOpen));
   const readerOpen = useApp((s) => s.readerOpen);
   const narrowSplit = useMedia(NARROW_SPLIT);
-  const drawer = useDrawer(narrowSplit);
+  const drawer = useDrawer(useMedia(NARROW_NAV));
   useThemeSync();
   useFrameShortcuts();
-  useAutoInspector();
+  useAutoInspector(view === 'library' && !organizing && layout === 'split');
   useEffect(() => installFocusRescue(), []);
   // Hide the split reader/inspector when nothing is selected (e.g. empty Inbox or empty folder)
   // or while AI Organize mode needs the full canvas width.
@@ -174,7 +176,7 @@ function ToastHost() {
     try {
       const { skipped } = await client.undo(undoId);
       const n = skipped.length;
-      showToast(n ? `Change undone. ${n} ${n === 1 ? 'field was' : 'fields were'} edited since and left as they are.` : 'Change undone');
+      showToast(n ? `Undone. Kept ${n} later ${n === 1 ? 'edit' : 'edits'}` : 'Undone');
     } catch (e) {
       showToast(isFolioError(e) ? `Could not undo: ${e.message}` : 'Could not undo');
     }
@@ -214,9 +216,12 @@ function ToastHost() {
   );
 }
 
-/** Collapses the inspector when the window gets narrow and restores it when it widens again. */
-function useAutoInspector() {
-  const narrow = useMedia(NARROW_INSPECTOR);
+/**
+ * Collapses the inspector when the window gets narrow and restores it when it widens again. Split
+ * collapses it sooner, so the reader keeps its 420px.
+ */
+function useAutoInspector(split: boolean) {
+  const narrow = useMedia(split ? NARROW_INSPECTOR_SPLIT : NARROW_INSPECTOR);
   const autoClosed = useRef(false);
   useEffect(() => {
     const s = useApp.getState();
@@ -279,7 +284,7 @@ function useFrameShortcuts() {
       if (modalOpen() || e.defaultPrevented) return;
       if (e.key === 'Escape') {
         const narrow = !!window.matchMedia?.(NARROW_SPLIT).matches;
-        if (s.navOpen && narrow) s.setNavOpen(false);
+        if (s.navOpen && window.matchMedia?.(NARROW_NAV).matches) s.setNavOpen(false);
         else if (s.readerOpen && (s.view === 'home' || s.organizing !== null || s.layout !== 'split' || narrow)) s.closeReader();
         else if (s.filtersOpen && s.view === 'library' && !s.organizing) s.setFiltersOpen(false);
         else if (s.organizing) s.closeOrganizer();

@@ -29,20 +29,20 @@ export function mailFraction(p: MailProgress): number | null {
 /** The words for a run: a title, and the counts (or, once ended, the outcome). */
 export function mailWords(p: MailProgress): { title: string; detail: string } {
   if (p.running) {
-    if (!p.past) return { title: 'Importing from new mail', detail: `${docs(p.imported)} · ${n(p.messages)} of ${n(p.total ?? p.messages)} emails` };
+    if (!p.past) return { title: 'Importing new email', detail: `${docs(p.imported)} · ${n(p.messages)} of ${n(p.total ?? p.messages)} emails` };
     const detail = p.total === null ? 'Looking through the mailbox…' : `${n(p.imported)} of ${docs(p.cap ?? 0)} · ${n(p.messages)} of ${n(p.total)} emails`;
-    return { title: 'Importing from mail', detail };
+    return { title: 'Importing from email', detail };
   }
   if (!p.past) {
     const counts = mailCounts(p);
     return p.error
-      ? { title: 'Mail check stopped early', detail: `${counts}. ${p.error}. Will retry later.` }
-      : { title: p.failed ? 'Imported with errors' : 'Imported from new mail', detail: counts };
+      ? { title: 'Email check stopped early', detail: `${counts}. ${p.error}. Will try again later.` }
+      : { title: p.failed ? 'Imported with errors' : 'Imported new email', detail: counts };
   }
   const title =
-    p.stopped === 'interrupted' ? 'Mail import stopped early'
-      : p.stopped === 'stopped' ? 'Mail import stopped'
-        : p.failed ? 'Imported with errors' : 'Imported from mail';
+    p.stopped === 'interrupted' ? 'Email import stopped early'
+      : p.stopped === 'stopped' ? 'Email import stopped'
+        : p.failed ? 'Imported with errors' : 'Imported from email';
   return { title, detail: pastText(p, p.cap, p.error) };
 }
 
@@ -85,7 +85,7 @@ export function MailRow({ progress: p, dismiss }: { progress: MailProgress; dism
     setStopping(p.startedAt);
     client.stopMailImport().catch((e) => {
       setStopping(null);
-      toast(errorText('Could not stop the mail import', e));
+      toast(errorText('Could not stop the email import', e));
     });
   };
   return (
@@ -97,7 +97,7 @@ export function MailRow({ progress: p, dismiss }: { progress: MailProgress; dism
           <span className="imp-row-sub">{detail}</span>
         </button>
         {p.running && p.past && (
-          <Button className="imp-mail-stop" disabled={isStopping} onClick={stop} aria-label="Stop importing from mail">
+          <Button className="imp-mail-stop" disabled={isStopping} onClick={stop} aria-label="Stop importing from email">
             Stop
           </Button>
         )}
@@ -106,7 +106,7 @@ export function MailRow({ progress: p, dismiss }: { progress: MailProgress; dism
       {p.running && (
         <progress
           className="imp-bar"
-          aria-label="Mail import progress"
+          aria-label="Email import progress"
           max={fraction === null ? undefined : 100}
           value={fraction === null ? undefined : Math.round(fraction * 100)}
         />

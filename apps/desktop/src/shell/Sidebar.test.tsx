@@ -84,10 +84,10 @@ describe('Folder context menu', () => {
     expect(screen.getByRole('menu', { name: 'Home folder actions' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'New subfolder' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Add files here…' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Reorganize with AI' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Organize with AI' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /Export folder…/ })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Move or manage…' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Edit…' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Merge into…' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Delete folder…' })).toBeTruthy();
 
@@ -123,7 +123,7 @@ describe('Folder context menu', () => {
     expect(await screen.findByRole('button', { name: 'Delete folder' })).toBeTruthy();
   });
 
-  it('opens the AI organizer for an existing folder via Reorganize with AI', async () => {
+  it('opens the AI organizer for an existing folder via Organize with AI', async () => {
     const client = createMockClient();
     const cur = await client.getSettings();
     await client.updateSettings({ ...cur, ai: { ...cur.ai, provider: 'rules' } });
@@ -131,7 +131,7 @@ describe('Folder context menu', () => {
 
     const homeBtn = await findFolderButton('Home');
     fireEvent.contextMenu(homeBtn, { clientX: 80, clientY: 120 });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Reorganize with AI' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Organize with AI' }));
 
     expect(useApp.getState().view).toBe('library');
     expect(useApp.getState().organizing).toEqual({ scope: { kind: 'folder', id: 'f_home' }, label: 'Home' });

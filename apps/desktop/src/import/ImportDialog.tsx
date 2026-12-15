@@ -21,9 +21,9 @@ const SKIP_REASONS: Record<SkipReason, [string, string]> = {
 };
 
 const POLICIES: { id: DuplicatePolicy; label: string; text: string }[] = [
-  { id: 'skip', label: 'Show existing', text: 'Leave them out; the copy in your library stays as it is.' },
+  { id: 'skip', label: 'Skip them', text: 'Keep only the copy already in your library.' },
   { id: 'addSource', label: 'Add as another source', text: 'Record where this copy came from on the existing document.' },
-  { id: 'keepSeparate', label: 'Keep separate record', text: 'A new document that shares the stored bytes.' },
+  { id: 'keepSeparate', label: 'Keep both', text: 'Add a new document that shares the stored file.' },
 ];
 
 /** "Home / Apartment" for nested folders. */
@@ -71,10 +71,10 @@ export function PreviewDialog({ flow }: { flow: Extract<Flow, { step: 'preview' 
       });
       useImport.setState({ flow: null, batchId: r.batchId });
       const n = r.documentIds.length;
-      const parts = [n ? `Added ${plural(n, 'document')}. Text and previews follow in the background.` : 'Nothing new to add.'];
-      if (r.duplicates.length && policy === 'skip') parts.push(`${plural(r.duplicates.length, 'file')} already in your library left as ${r.duplicates.length === 1 ? 'it is' : 'they are'}.`);
-      if (r.skipped.length) parts.push(`${r.skipped.length} skipped.`);
-      toast(parts.join(' '));
+      const parts = [n ? `Added ${plural(n, 'document')}` : 'Nothing new to add'];
+      if (r.duplicates.length && policy === 'skip') parts.push(`${r.duplicates.length} already in your library`);
+      if (r.skipped.length) parts.push(`${r.skipped.length} skipped`);
+      toast(parts.join(' · '));
       if (!n && policy === 'skip' && r.duplicates[0]) useApp.getState().open(r.duplicates[0].existingDocumentId);
     } catch (e) {
       setError(isFolioError(e) ? e : { class: 'internal', message: 'the import did not start' });
@@ -82,11 +82,11 @@ export function PreviewDialog({ flow }: { flow: Extract<Flow, { step: 'preview' 
     }
   };
 
-  const folderOptions = [{ id: '', label: 'No folder', icon: 'inbox' as const }, ...folders.map((f) => ({ id: f.id, label: folderPath(folders, f.id), icon: 'folder' as const }))];
+  const folderOptions = [{ id: '', label: 'Unfiled', icon: 'inbox' as const }, ...folders.map((f) => ({ id: f.id, label: folderPath(folders, f.id), icon: 'folder' as const }))];
 
   return (
     <Dialog
-      title="Add to your library"
+      title="Add to library"
       onClose={closeFlow}
       footer={
         <>
@@ -113,9 +113,9 @@ export function PreviewDialog({ flow }: { flow: Extract<Flow, { step: 'preview' 
       {p && (
         <>
           <dl className="imp-stats">
-            <div><dt>To add</dt><dd className="mono">{p.candidates.length}</dd></div>
-            <div data-zero={!p.duplicates.length || undefined}><dt>Duplicates</dt><dd className="mono">{p.duplicates.length}</dd></div>
-            <div data-zero={!p.skipped.length || undefined}><dt>Skipped</dt><dd className="mono">{p.skipped.length}</dd></div>
+            <div><dt>To add</dt><dd>{p.candidates.length}</dd></div>
+            <div data-zero={!p.duplicates.length || undefined}><dt>Duplicates</dt><dd>{p.duplicates.length}</dd></div>
+            <div data-zero={!p.skipped.length || undefined}><dt>Skipped</dt><dd>{p.skipped.length}</dd></div>
           </dl>
           {outOfSpace ? (
             <div className="imp-alert" role="alert">
@@ -140,9 +140,9 @@ export function PreviewDialog({ flow }: { flow: Extract<Flow, { step: 'preview' 
           {p.skipped.length > 0 && <Skipped preview={p} />}
           <div className="imp-options">
             <div className="imp-option">
-              <span id="imp-folder-label">Put in</span>
+              <span id="imp-folder-label">Folder</span>
               <OptionMenu label="Folder" options={folderOptions} value={[folderId ?? '']} onChange={([id]) => setFolderId(id || null)}>
-                <Button icon={folderId ? 'folder' : 'inbox'} aria-describedby="imp-folder-label">{folderId ? folderPath(folders, folderId) : 'No folder'}</Button>
+                <Button icon={folderId ? 'folder' : 'inbox'} aria-describedby="imp-folder-label">{folderId ? folderPath(folders, folderId) : 'Unfiled'}</Button>
               </OptionMenu>
             </div>
             {showKeep && (

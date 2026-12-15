@@ -57,6 +57,11 @@
   --shadow-float: 0 4px 16px rgba(24,24,22,.10), 0 1px 3px rgba(24,24,22,.06);
   --badge-bg: #EBE8E0;
   --status-ok: #2D6A4F;
+  /* Text and glyphs on --status-ok: 6.4:1. */
+  --status-ok-on: #FFFFFF;
+  /* Errors only, never info. 6.6:1 on --bg-card, 5.6:1 on --bg-hover. */
+  --danger: #B42318;
+  --danger-soft: #FCEBEA;
   --rad: 10px;
   color-scheme: light;
 }
@@ -66,10 +71,11 @@
   --bg: #0C0E12;
   --bg-rail: #12151A;
   --rail-grad: linear-gradient(180deg, #14171D 0%, #101217 100%);
-  --bg-well: #15181E;
+  /* Wells sit below --bg-card and input tracks above it, with --pill-bg above both (D1, D2). */
+  --bg-well: #0E1014;
   --bg-hover: #1A1E26;
   --bg-active: #1E222C;
-  --pill-bg: #1D212B;
+  --pill-bg: #252A34;
   --pill-border: rgba(255,255,255,.075);
   --pill-bevel: inset 0 1px 0 rgba(255,255,255,.055), 0 1px 3px rgba(0,0,0,.28);
   --folder-back: #48505F;
@@ -81,7 +87,7 @@
   --folder-active-bevel: #E1B97B;
   --folder-active-paper: #F2ECE0;
   --bg-card: #151920;
-  --bg-input: #161A21;
+  --bg-input: #1C2028;
   --ink: #F0F2F5;
   --ink-2: #98A0AE;
   /* 4.5:1 on every Slate surface it labels, --bg-active included (was #666D7A, 2.8–3.7:1). */
@@ -102,6 +108,11 @@
   --shadow-float: 0 10px 30px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08);
   --badge-bg: #22262C;
   --status-ok: #52B788;
+  /* White on light green is 2.2:1; obsidian ink is 7.8:1. */
+  --status-ok-on: #0C0E12;
+  /* Errors only, never info. 6.4:1 on --bg-card, 6.0:1 on --bg-hover. */
+  --danger: #F87171;
+  --danger-soft: rgba(248,113,113,.14);
   --rad: 11px;
   color-scheme: dark;
 }

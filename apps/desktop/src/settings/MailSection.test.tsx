@@ -62,7 +62,7 @@ describe('Mail settings', () => {
     expect(connect).toHaveBeenCalledWith({
       method: 'password', address: 'you@gmail.com', password: 'abcd efgh ijkl mnop', server: '', clientId: '', clientSecret: '', backfillDays: 0,
     });
-    expect(await screen.findByText(/2 imported\. Reached 2 limit/, {}, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText(/2 imported\. Reached the limit of 2/, {}, { timeout: 4000 })).toBeTruthy();
     expect(past).toHaveBeenCalledTimes(1);
     expect(past).toHaveBeenCalledWith({ days: 30, cap: 2 });
     expect(update).not.toHaveBeenCalled();
@@ -133,7 +133,7 @@ describe('Mail settings', () => {
     const client = createMockClient();
     const connect = vi.spyOn(client, 'connectMail');
     setup(client);
-    const summary = await screen.findByText('Advanced: Google OAuth (read-only)');
+    const summary = await screen.findByText('Advanced: sign in with Google');
     const details = summary.closest('details')!;
     expect(details.open).toBe(false);
     fireEvent.click(summary);
@@ -187,7 +187,7 @@ describe('Mail settings', () => {
     expect(button('Reconnect').disabled).toBe(false);
     expect(button('Disconnect')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
-    expect(screen.getByText('Advanced: Google OAuth (read-only)').closest('details')!.open).toBe(false);
+    expect(screen.getByText('Advanced: sign in with Google').closest('details')!.open).toBe(false);
   });
 
   it('shows needs-reconnecting for Google with the stored client, Advanced open', async () => {
@@ -199,7 +199,7 @@ describe('Mail settings', () => {
     client.getMailStatus = async () => stale;
     setup(client);
     expect(await screen.findByText('Needs reconnecting: you@example.com')).toBeTruthy();
-    expect(screen.getByText('Advanced: Google OAuth (read-only)').closest('details')!.open).toBe(true);
+    expect(screen.getByText('Advanced: sign in with Google').closest('details')!.open).toBe(true);
     expect(field(/Client ID/).value).toBe(CLIENT_ID);
     expect(button('Reconnect Gmail…').disabled).toBe(false);
   });
@@ -222,7 +222,7 @@ describe('Mail settings', () => {
     expect(screen.getByText(/keeps going if you close Settings/)).toBeTruthy();
     fireEvent.click(busy);
     // The mock takes about a second for this (progress events as it goes).
-    expect(await screen.findByText(/^3 imported\. Reached 3 limit — run again/, {}, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText(/^3 imported\. Reached the limit of 3\. Run again/, {}, { timeout: 4000 })).toBeTruthy();
     expect(past).toHaveBeenCalledTimes(1);
     expect(past).toHaveBeenCalledWith({ days: null, cap: 3 });
     // The status's counts follow.
@@ -248,7 +248,7 @@ describe('Mail settings', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(button('Stopping…').disabled).toBe(true);
     expect((await running).stopped).toBe('stopped');
-    expect(await screen.findByText(/Stopped — run again to resume\./)).toBeTruthy();
+    expect(await screen.findByText(/Stopped\. Run again to resume\./)).toBeTruthy();
     expect(button('Import from past mail').disabled).toBe(false);
   });
 
@@ -285,7 +285,7 @@ describe('Mail settings', () => {
     const expected = [
       '4 imported · 2 duplicates · 1 failed.',
       'Up to date (120 emails already checked).',
-      '1 imported. Scanned 2,000 emails — run again for older mail.',
+      '1 imported. Scanned 2,000 emails. Run again for older mail.',
       '2 imported. Stopped early: the mail server did not answer in time. Run again to resume.',
     ];
     for (const text of expected) {

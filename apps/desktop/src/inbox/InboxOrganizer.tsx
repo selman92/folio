@@ -282,8 +282,8 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       qc.setQueryData(queryKeys.settings, stored);
       setNotice(
         titleLanguage
-          ? `Name language set to ${titleLanguageLabel(titleLanguage)}. Re-analyzing ${isScoped ? `“${scopeName}”` : 'Inbox'}…`
-          : `Name language set to match each document. Re-analyzing ${isScoped ? `“${scopeName}”` : 'Inbox'}…`,
+          ? `Title language set to ${titleLanguageLabel(titleLanguage)}. Analyzing ${isScoped ? `“${scopeName}”` : 'the Inbox'} again…`
+          : `Title language set to match each document. Analyzing ${isScoped ? `“${scopeName}”` : 'the Inbox'} again…`,
       );
       if (stored.ai.provider !== 'off') {
         await loadScope(true);
@@ -425,7 +425,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       setRows((prev) => prev.map((r) => (r.doc.id === row.doc.id ? { ...r, state: 'applied', checked: false } : r)));
       setEditingId((cur) => (cur === row.doc.id ? null : cur));
       if (showToast) {
-        useApp.getState().showToast(`Organized "${trimmedTitle}"`, undoId);
+        useApp.getState().showToast(`Organized “${trimmedTitle}”`, undoId);
         void qc.invalidateQueries();
       }
       return true;
@@ -549,13 +549,13 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
     : ai.provider === 'cli'
       ? agentName(ai.cliPreset, ai.cliCommand)
       : ai.provider === 'rules'
-        ? 'Built-in rules (on device)'
+        ? 'Basic rules'
         : 'Off';
 
-  const catOptions = [{ id: NONE, label: 'None' }, ...categoryOptions(catalog)];
+  const catOptions = [{ id: NONE, label: 'Uncategorized' }, ...categoryOptions(catalog)];
   const fldOptions = [{ id: NONE, label: 'Unfiled' }, ...folderOptions(catalog)];
   const allTagOptions = tagOptions(catalog);
-  const headingTitle = isScoped ? `Reorganize “${scopeName}” with AI` : 'AI Inbox Organizer';
+  const headingTitle = isScoped ? `Organize “${scopeName}”` : 'Organize Inbox';
 
   return (
     <section className="org-view" aria-label={headingTitle}>
@@ -570,7 +570,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
               </>
             )}
             <span aria-hidden="true">·</span>
-            <span className="org-crumb-accent">AI Organize</span>
+            <span className="org-crumb-accent">Organize</span>
           </div>
           <h1 className="org-title">
             <span className="trunc">{headingTitle}</span>
@@ -601,9 +601,9 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
           )}
           {!aiOff && (
             <label className="org-lang">
-              <span>Name language</span>
+              <span>Title language</span>
               <select
-                aria-label="Name language"
+                aria-label="Title language"
                 value={ai.titleLanguage === 'auto' ? '' : ai.titleLanguage}
                 onChange={(e) => void changeLanguage(e.target.value)}
               >
@@ -620,20 +620,10 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       {aiOff ? (
         <div className="org-body-pad">
           <div className="org-empty">
-            <p className="org-empty-title">AI suggestions are currently off</p>
-            <p>
-              Turn on an installed AI agent (such as Claude Code or Codex) in Settings so Folio can read each{' '}
-              {isScoped ? `document in this ${scopeNoun}` : 'Inbox file'} and suggest a short name, category, folder, and tags
-              in your preferred language.
-            </p>
-            <Button
-              variant="accent"
-              icon="spark"
-              onClick={() => {
-                onClose();
-                useApp.getState().openSettings('ai');
-              }}
-            >
+            <p className="org-empty-title">AI suggestions are off</p>
+            <p>Turn on an AI agent in Settings.</p>
+            {/* The organizer stays open behind Settings and reloads once a provider is on. */}
+            <Button variant="accent" icon="spark" onClick={() => useApp.getState().openSettings('ai')}>
               Open AI settings
             </Button>
           </div>
@@ -655,21 +645,12 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                         : `${stats.ready} ready${stats.applied > 0 ? ` · ${stats.applied} organized` : ''}${stats.idle > 0 ? ` · ${stats.idle} unchanged` : ''}`}
                   </span>
                   {createsSummary && <span className="org-creates-pill">{createsSummary}</span>}
-                  {rulesOnly && (
-                    <span className="org-bar-sub">Basic pattern rules only — switch to an AI agent to read PDF meaning.</span>
-                  )}
                 </div>
 
                 <div className="org-bar-actions">
                   {rulesOnly && (
-                    <Button
-                      icon="spark"
-                      onClick={() => {
-                        onClose();
-                        useApp.getState().openSettings('ai');
-                      }}
-                    >
-                      Switch to AI agent
+                    <Button icon="spark" onClick={() => useApp.getState().openSettings('ai')}>
+                      Turn on an AI agent in Settings
                     </Button>
                   )}
                   <Button disabled={loading || applyingAll} onClick={() => void loadScope(true)}>
@@ -736,8 +717,8 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                   <input
                     className="org-search"
                     type="search"
-                    aria-label="Filter files or tags"
-                    placeholder="Filter files or #tags…"
+                    aria-label="Filter documents or tags"
+                    placeholder="Filter documents or #tags…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                   />
@@ -783,7 +764,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
 
                 {visibleRows.length === 0 ? (
                   <div className="org-no-matches">
-                    <span>No files match this filter.</span>
+                    <span>No documents match this filter.</span>
                     <Button
                       onClick={() => {
                         setFilterMode('all');
@@ -1032,7 +1013,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                                     <span className="org-new-pill">new</span>
                                   </span>
                                 ) : (
-                                  <span className="subtle">—</span>
+                                  <span className="subtle">Uncategorized</span>
                                 )}
                               </button>
                             </div>
@@ -1079,7 +1060,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                                     type="button"
                                     className="org-act-apply"
                                     aria-label="Apply"
-                                    title="Apply this file"
+                                    title="Apply this document"
                                     disabled={applyingAll}
                                     onClick={() => void applyRow(row)}
                                   >
@@ -1089,7 +1070,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                                     type="button"
                                     className="org-act-skip"
                                     aria-label="Skip"
-                                    title="Skip this file"
+                                    title="Skip this document"
                                     disabled={applyingAll}
                                     onClick={() => void skipRow(row)}
                                   >
@@ -1112,13 +1093,13 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                             >
                               <div className="org-editor-fields">
                                 <label className="org-editor-field">
-                                  <span>Suggested name</span>
+                                  <span>Title</span>
                                   <input
                                     className="org-name-input"
                                     type="text"
-                                    aria-label={`Suggested name for ${row.doc.title}`}
+                                    aria-label={`Title for ${row.doc.title}`}
                                     value={row.title}
-                                    placeholder="Document name"
+                                    placeholder="Title"
                                     onChange={(e) =>
                                       updateRow(row.doc.id, {
                                         title: e.target.value,
@@ -1134,7 +1115,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                                   <OptionMenu
                                     label={`Category for ${row.doc.title}`}
                                     searchable
-                                    placeholder="Choose or create category…"
+                                    placeholder="Find or create…"
                                     options={catOptions}
                                     value={[row.categoryId ?? NONE]}
                                     onChange={([id]) =>
@@ -1154,7 +1135,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                                     <button
                                       type="button"
                                       className="org-cat-pick"
-                                      aria-label={`Suggested category for ${row.doc.title}: ${cat?.name ?? row.newCategory ?? 'None'}`}
+                                      aria-label={`Suggested category for ${row.doc.title}: ${cat?.name ?? row.newCategory ?? 'Uncategorized'}`}
                                     >
                                       {cat ? (
                                         <CategoryPill name={cat.name} color={cat.color} />
@@ -1176,7 +1157,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                                   <OptionMenu
                                     label={`Folder for ${row.doc.title}`}
                                     searchable
-                                    placeholder="Choose or create folder…"
+                                    placeholder="Find or create…"
                                     options={fldOptions}
                                     value={[row.folderId ?? NONE]}
                                     onChange={([id]) =>
@@ -1251,7 +1232,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                                 <OptionMenu
                                   label={`Add tag for ${row.doc.title}`}
                                   searchable
-                                  placeholder="Find or create tag…"
+                                  placeholder="Find or create…"
                                   options={allTagOptions.filter((t) => !row.tagIds.includes(t.id))}
                                   value={[]}
                                   onChange={([id]) =>

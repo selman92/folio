@@ -176,7 +176,7 @@ export function buildReceiptSvg(r: ParsedReceipt): { svg: string; width: number;
   };
   subRow('Subtotal', r.subtotal);
   subRow('Discount', r.discount);
-  subRow('Tax / KDV', r.tax);
+  subRow('Tax', r.tax);
   if (r.subtotal?.trim() || r.discount?.trim() || r.tax?.trim()) y += 6;
 
   // Grand total

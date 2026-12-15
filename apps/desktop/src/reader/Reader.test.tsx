@@ -286,12 +286,12 @@ describe('Reader', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Receipt' }));
     const receiptImg = await screen.findByAltText('Receipt view of Studio invoice');
     expect(receiptImg.getAttribute('src')).toContain('data:image/svg+xml');
-    expect(screen.getByText('Parsed locally')).toBeTruthy();
+    expect(screen.getByText('Basic rules')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clean up with AI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Read with AI' }));
     await waitFor(() => expect(parseSpy).toHaveBeenCalledWith('d_invoice'));
-    expect(await screen.findByText('Parsed by Claude Code')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Re-parse with AI' })).toBeTruthy();
+    expect(await screen.findByText('Read by Claude Code')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Read again' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Items' }));
     expect(await screen.findByText('Pınar Süt 1L')).toBeTruthy();
@@ -315,7 +315,7 @@ describe('Reader', () => {
 
     await screen.findByAltText('Page 1 of Studio invoice');
     expect(screen.queryByRole('tab', { name: 'Receipt' })).toBeNull();
-    const parseBtn = await screen.findByRole('button', { name: 'Parse receipt' });
+    const parseBtn = await screen.findByRole('button', { name: 'Read as receipt' });
     fireEvent.click(parseBtn);
 
     expect(await screen.findByAltText('Receipt view of Studio invoice')).toBeTruthy();

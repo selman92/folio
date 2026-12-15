@@ -2,12 +2,15 @@ import { useApp } from '../app/state';
 import { isFolioError, mutationId, type ChangeReceipt, type DocumentChange, type DocumentClient, type DocumentRecord } from '../client';
 import { viewFilters } from './filters';
 
-export const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+export const files = (n: number) => `${n} document${n === 1 ? '' : 's'}`;
+
+/** The ids in the order the library shows them, so a trashed document hands selection to its neighbour. */
+export const viewOrder: { ids: string[] } = { ids: [] };
 
 const toast = (message: string, undoId?: string | null) => useApp.getState().showToast(message, undoId ?? undefined);
-const failed = (e: unknown) => toast(isFolioError(e) ? `Could not change files: ${e.message}` : 'Could not change files');
+const failed = (e: unknown) => toast(isFolioError(e) ? `Could not change documents: ${e.message}` : 'Could not change documents');
 
-/** Runs a multi-document change and reports "N files …" with one Undo. */
+/** Runs a multi-document change and reports "N documents …" with one Undo. */
 async function receipt(run: Promise<ChangeReceipt>, describe: (n: string) => string): Promise<ChangeReceipt | null> {
   try {
     const r = await run;
@@ -23,9 +26,10 @@ export function bulkChange(client: DocumentClient, ids: string[], changes: Docum
   return receipt(client.bulkUpdate({ documentIds: ids, changes, mutationId: mutationId() }), describe);
 }
 
-/** Trash (or restore, inside the trash) and drop the reader off a document that left the view. */
+/** Trash (or restore, inside the trash); the reader moves on to the neighbour of a document that left the view. */
 export async function trashOrRestore(client: DocumentClient, ids: string[], restore: boolean) {
   const req = { documentIds: ids, mutationId: mutationId() };
+  const order = viewOrder.ids; // before the change refetches the view
   const r = await receipt(
     restore ? client.restoreDocuments(req) : client.trashDocuments(req),
     (n) => (restore ? `${n} restored` : `${n} moved to Trash`),
@@ -33,7 +37,13 @@ export async function trashOrRestore(client: DocumentClient, ids: string[], rest
   if (!r) return;
   const s = useApp.getState();
   s.setSelection(s.selection.filter((id) => !ids.includes(id)));
-  if (s.selectedId && ids.includes(s.selectedId)) s.open(null);
+  if (s.selectedId && ids.includes(s.selectedId)) {
+    // The next document that stays (or the previous one at the end), not the view's first.
+    const at = order.indexOf(s.selectedId);
+    const next = at < 0 ? undefined : (order.slice(at + 1).find((id) => !ids.includes(id)) ?? order.slice(0, at).reverse().find((id) => !ids.includes(id)));
+    if (next) useApp.setState({ selectedId: next, page: 1 });
+    else s.open(null);
+  }
   focusList();
 }
 
@@ -80,7 +90,7 @@ export async function toggleStar(client: DocumentClient, doc: DocumentRecord) {
       changes: [{ op: 'setStarred', starred }],
       mutationId: mutationId(),
     });
-    if (r.status === 'conflict') toast(`“${doc.title}” changed elsewhere. Try again.`);
+    if (r.status === 'conflict') toast(`“${doc.title}” changed elsewhere. Try again`);
     else toast(starred ? `Starred “${doc.title}”` : `Removed star from “${doc.title}”`, r.undoId);
   } catch (e) {
     failed(e);
@@ -101,16 +111,16 @@ export async function saveCurrentView(client: DocumentClient, name: string) {
 
 /**
  * Applies all ready recommended AI suggestions in Inbox in one undoable batch,
- * leaving unprocessed/unanalyzed files and People links untouched.
+ * leaving unprocessed/unanalyzed documents and People links untouched.
  */
 export async function applyAllInboxSuggestions(client: DocumentClient): Promise<ChangeReceipt | null> {
   try {
     const r = await client.applyInboxSuggestions({ mutationId: mutationId() });
     if (r.affected === 0) {
-      toast('No ready AI suggestions to apply');
+      toast('No suggestions to apply');
       return r;
     }
-    toast(`Applied AI suggestions to ${files(r.affected)}`, r.undoId);
+    toast(`Applied suggestions to ${files(r.affected)}`, r.undoId);
     const s = useApp.getState();
     const applied = new Set(r.documentIds);
     if (s.selection.length) s.setSelection(s.selection.filter((id) => !applied.has(id)));

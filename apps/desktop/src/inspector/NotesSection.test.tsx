@@ -448,7 +448,7 @@ describe('Inspector notes', () => {
     await loaded();
     const labels = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
     const at = labels.indexOf('Tags');
-    expect(labels.slice(at, at + 3)).toEqual(['Tags', 'Notes', 'Storage and integrity']);
+    expect(labels.slice(at, at + 3)).toEqual(['Tags', 'Notes', 'File']);
     expect(count()).toBe('2');
     expect(composer()).toBeTruthy();
   });

@@ -12,7 +12,7 @@ const TOKEN_RE = /^\d{6,15}:[A-Za-z0-9_-]{20,128}$/;
 
 const RECEIPT_MODES: { value: TelegramReceiptMode; label: string }[] = [
   { value: 'auto', label: 'Auto-detect receipts (recommended)' },
-  { value: 'always', label: 'Parse all photos as receipts' },
+  { value: 'always', label: 'Read all photos as receipts' },
   { value: 'command', label: 'Only when captioned /receipt' },
 ];
 
@@ -51,8 +51,8 @@ export function TelegramSection() {
   return (
     <>
       <section className="set-group" aria-labelledby="set-h-telegram">
-        <h3 id="set-h-telegram">Telegram bot</h3>
-        <p>Send PDFs, photos, or receipts to your bot to import into Inbox (messages expire on Telegram after ~24h if closed).</p>
+        <h3 id="set-h-telegram">Telegram</h3>
+        <p>Send PDFs, photos or receipts to your bot to import them into Inbox. Telegram keeps files about 24 hours, so open Folio daily.</p>
         {tg.isPending ? (
           <p className="subtle">Checking…</p>
         ) : tg.isError ? (
@@ -179,7 +179,7 @@ function ConnectForm({
           aria-invalid={trimmed !== '' && !ok}
           onChange={(e) => setToken(e.target.value)}
         />
-        <span className="set-hint">Stored in OS keychain.</span>
+        <span className="set-hint">Stored securely on this computer.</span>
       </label>
       <div className="set-row">
         <Button variant="primary" disabled={!ok || busy} onClick={() => setConfirming(true)}>
@@ -190,7 +190,7 @@ function ConnectForm({
       {confirming && (
         <ConfirmDialog
           title="Connect Telegram bot?"
-          body="Folio will poll Telegram for files sent to your paired bot and import them into Inbox. Your bot token is stored in the OS keychain."
+          body="Folio will poll Telegram for files sent to your paired bot and import them into Inbox. Your bot token is stored securely on this computer."
           confirmLabel="Connect bot"
           icon="send"
           onConfirm={() => {
@@ -267,7 +267,7 @@ function OptionsSection({ status, saved }: { status: TelegramStatus; saved: (s: 
     <section className="set-group" aria-labelledby="set-h-tg-options">
       <h3 id="set-h-tg-options">How files are processed</h3>
       <label className="set-label-block">
-        <span className="set-label">Structured receipt parsing</span>
+        <span className="set-label">Receipts</span>
         <select className="set-input" value={receiptMode} onChange={(e) => setReceiptMode(e.target.value as TelegramReceiptMode)}>
           {RECEIPT_MODES.map((m) => (
             <option key={m.value} value={m.value}>
@@ -277,9 +277,9 @@ function OptionsSection({ status, saved }: { status: TelegramStatus; saved: (s: 
         </select>
       </label>
       <label className="set-label-block">
-        <span className="set-label">Translate receipt items</span>
+        <span className="set-label">Translate items to</span>
         <select className="set-input" value={translateTo} onChange={(e) => setTranslateTo(e.target.value)}>
-          <option value="">Off (keep original language)</option>
+          <option value="">Don’t translate</option>
           {TITLE_LANGUAGES.filter((l) => l.code).map((l) => (
             <option key={l.code} value={l.code}>
               {l.label}
@@ -294,9 +294,9 @@ function OptionsSection({ status, saved }: { status: TelegramStatus; saved: (s: 
         </Checkbox>
       </div>
       <details className="mail-setup">
-        <summary className="set-hint">Caption commands (/receipt, /doc, albums)</summary>
+        <summary className="set-hint">Captions and albums</summary>
         <ul className="tg-tips">
-          <li>Caption with <span className="mono">/receipt</span> to parse line items, or <span className="mono">/doc</span> to skip.</li>
+          <li>Caption with <span className="mono">/receipt</span> to read it as a receipt, or <span className="mono">/doc</span> to skip.</li>
           <li>Other captions are saved as a searchable note on the document.</li>
           <li>Send multiple photos as an album to combine into one document.</li>
         </ul>

@@ -64,7 +64,13 @@
   box-shadow: var(--pill-bevel);
 }
 .rd-parse-btn.btn {
-  flex: none;
+  /* Shrinks first (with an ellipsis) so the star and inspector toggle never clip; block for text-overflow. */
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   height: 26px;
   padding: 0 9px;
   font-size: 0.7188rem;
@@ -273,7 +279,7 @@
   font-size: 0.7188rem;
   text-align: center;
   background: var(--bg-input);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 6px;
 }
 
@@ -372,10 +378,11 @@
   padding: 0 6px 0 9px;
   color: var(--ink-3);
   background: var(--bg-input);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 8px;
 }
 .rd-ledger-search:focus-within { border-color: var(--accent); }
+.rd-ledger-search:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rd-ledger-search input {
   flex: 1;
   min-width: 0;
@@ -537,6 +544,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+@container rd (max-width: 520px) {
+  .rd-orig, .rd-badge { display: none; }
 }
 
 @container rd (max-width: 440px) {

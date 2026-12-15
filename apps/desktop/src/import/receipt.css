@@ -32,10 +32,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 52vh;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
@@ -104,18 +102,6 @@
   color: var(--ink-2);
 }
 
-.rcpt-step-note {
-  height: 16px;
-  margin: 0 0 7px 22px;
-  overflow: hidden;
-  font-size: 0.72rem;
-  line-height: 16px;
-  color: var(--ink-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  animation: fade-in 320ms var(--ease);
-}
-
 /* The latest recognised lines, printed onto a strip of receipt paper. */
 .rcpt-step-paper {
   display: flex;
@@ -151,9 +137,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 64vh;
-  overflow-y: auto;
-  padding-right: 4px;
 }
 
 .rcpt-banner {
@@ -164,9 +147,9 @@
   gap: 8px;
   padding: 8px 11px;
   font-size: 0.75rem;
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--ink-2);
+  background: var(--bg-well);
+  border: 1px solid var(--line);
   border-radius: 8px;
 }
 
@@ -204,10 +187,10 @@
 }
 
 .rcpt-input:focus {
-  outline: none;
   border-color: var(--accent);
   background: var(--bg-card);
 }
+.rcpt-input:focus:not(:focus-visible) { outline: none; }
 
 .rcpt-items-head {
   display: flex;
@@ -248,7 +231,14 @@
   padding: 0 8px;
 }
 
-/* Translation sits under the product name, spanning name and quantity. */
+/* Column headings over the item rows. */
+.rcpt-item-cols {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+.rcpt-item-cols span:nth-child(3) { text-align: right; }
+
+/* Translation sits under the item name, spanning name and quantity. */
 .rcpt-item-row .rcpt-translation {
   grid-column: 1 / 3;
   height: 26px;
@@ -316,8 +306,9 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-height: 64vh;
-  overflow-y: auto;
+  /* The dialog body is the one scroller; the preview stays in view beside a long form. */
+  position: sticky;
+  top: 0;
   padding: 16px 14px;
   background: var(--bg-well);
   border: 1px solid var(--line);

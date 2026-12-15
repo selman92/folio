@@ -14,7 +14,7 @@
   min-height: 0;
 }
 /* The header and view column; the Filters panel docks beside it. */
-.lib-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.lib-col { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; container: lib-col / inline-size; }
 [data-theme="slate"] .lib {
   --lib-cover: radial-gradient(circle at 50% 20%, #23272F, #171A1F 85%);
   --lib-cover-shadow: 0 6px 18px rgba(0,0,0,.45);
@@ -25,8 +25,10 @@
 
 /* Head: title and count, tools, constraint chips. */
 .lib-head { flex: none; padding: 14px 16px 10px; }
-.lib-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.lib-title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 1rem; font-weight: 600; letter-spacing: -0.025em; }
+/* Tools wrap to their own row instead of squeezing the title out (Recent in Split). */
+.lib-head-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+/* One title size in every layout; only the padding changes. */
+.lib-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.03em; }
 .lib-title-dot {
   width: 9px;
   height: 9px;
@@ -40,14 +42,12 @@
 .lib-list .lib-head { padding: 26px var(--lib-pad) 18px; }
 .lib-gallery .lib-head-row,
 .lib-list .lib-head-row { gap: 12px; }
-.lib-gallery .lib-title,
-.lib-list .lib-title { gap: 10px; font-size: 1.5rem; letter-spacing: -0.03em; }
-.lib-gallery .lib-title-dot,
-.lib-list .lib-title-dot { width: 11px; height: 11px; }
 
-.lib-tools { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.lib-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .lib-tool.btn { height: 28px; padding: 0 9px; font-size: 0.75rem; color: var(--ink-2); }
 .lib-tool.btn:hover { color: var(--ink); }
+.lib-sort-tool.btn { gap: 4px; }
+.lib-sort-tool svg { color: var(--ink-3); }
 .lib-tool.is-active { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .lib-tool[aria-expanded="true"] { background: var(--bg-hover); }
 .lib-recent-seg {
@@ -71,12 +71,12 @@
 }
 .lib-recent-btn:hover { color: var(--ink); background: transparent; }
 .lib-recent-btn[aria-pressed="true"] {
-  background: var(--bg-card);
+  background: var(--pill-bg);
   color: var(--ink);
   font-weight: 550;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .1);
+  box-shadow: var(--pill-bevel);
 }
-.lib-recent-btn[aria-pressed="true"]:hover { background: var(--bg-card); }
+.lib-recent-btn[aria-pressed="true"]:hover { background: var(--pill-bg); }
 .lib-tool.lib-apply-ai-tool {
   color: var(--accent-on);
   background: var(--accent);
@@ -87,15 +87,6 @@
   color: var(--accent-on);
   background: color-mix(in srgb, var(--accent) 88%, var(--ink));
   border-color: color-mix(in srgb, var(--accent) 88%, var(--ink));
-}
-.lib-apply-ai-count {
-  padding: 2px 5px;
-  border-radius: 4px;
-  font-size: 0.6563rem;
-  line-height: 1;
-  font-weight: 600;
-  color: var(--accent-on);
-  background: color-mix(in srgb, var(--accent-on) 20%, transparent);
 }
 .lib-tool.lib-ai-tool {
   color: var(--accent-ink);
@@ -127,6 +118,9 @@
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .lib-ai-bar.lib-apply-ai-bar {
+  align-self: flex-start;
+  width: auto;
+  max-width: 100%;
   color: var(--accent-on);
   background: var(--accent);
   border-color: var(--accent);
@@ -314,7 +308,7 @@
   height: 100%;
   padding: 10px;
   justify-content: flex-start;
-  align-items: flex-start;
+  align-items: center;
   gap: 11px;
   border-radius: 9px;
   text-align: left;
@@ -322,14 +316,16 @@
 }
 .lib-row.is-current .lib-row-open { background: var(--bg-active); }
 .lib-row.is-selected .lib-row-open { background: var(--lib-selected); }
-.lib-row-thumb { width: 38px; height: 50px; margin-top: 1px; }
-.lib-row-select { left: 1px; top: 2px; }
+.lib-row-thumb { width: 38px; height: 50px; }
+/* Over the thumbnail's corner with a 4px inset (the 24px target pads the 16px box by 4px). */
+.lib-row-select { left: 10px; top: calc(50% - 25px); }
 .lib-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .lib-row-top { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .lib-row-title { font-size: 0.8438rem; font-weight: 560; letter-spacing: -0.015em; color: var(--ink); }
 .lib-row-star { color: var(--accent); }
 .lib-row-meta { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; overflow: hidden; white-space: nowrap; font-size: 0.7188rem; color: var(--ink-3); }
 .lib-row-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 20px; }
+.lib-row-foot:empty { display: none; }
 .lib-snippet {
   display: -webkit-box;
   margin-top: 5px;
@@ -429,7 +425,7 @@
 .lib-hit.is-current .lib-hit-open { background: var(--bg-active); }
 .lib-hit.is-selected .lib-hit-open { background: var(--lib-selected); border-color: var(--accent); }
 .lib-hit-thumb { width: 42px; height: 56px; }
-.lib-hit-select { left: 3px; top: 3px; }
+.lib-hit-select { left: 15px; top: 11px; }
 .lib-hit-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .lib-hit-top { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 4px; }
 .lib-hit .lib-page { padding: 2px 7px; border-radius: 5px; font-size: 0.6875rem; background: var(--accent-soft); }
@@ -493,7 +489,7 @@
 
 /* Batch bar. */
 .lib-batch {
-  position: fixed;
+  position: absolute;
   left: 50%;
   bottom: 20px;
   translate: -50% 0;
@@ -504,7 +500,7 @@
   flex-wrap: wrap;
   justify-content: center;
   width: max-content;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100% - 24px);
   padding: 6px 10px;
   font-size: 0.7813rem;
   background: var(--bg-card);
@@ -516,10 +512,9 @@
 .lib-batch-count { padding: 0 8px; font-weight: 600; white-space: nowrap; }
 .lib-batch-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--line); }
 .lib-batch-btn.btn { height: 28px; padding: 0 10px; }
-/* The bar floats over the window's bottom edge: in Split, keep the list's last row and the
-   reader's page controls clear of it (the wide layouts already leave room below). */
-:root:has(.lib-batch) .lib-scroll-split { padding-bottom: 72px; }
-:root:has(.lib-batch) .rd-dock { bottom: 74px; }
+/* The bar floats over the bottom of the library column: in Split, where it wraps to two or three
+   rows, keep the list's last row clear of it (the wide layouts already leave room below). */
+.lib-col:has(.lib-batch) .lib-scroll-split { padding-bottom: 128px; }
 
 /* Empty states. */
 .lib-empty {
@@ -549,17 +544,19 @@
 }
 .lib-drop svg:first-child { margin-bottom: 6px; }
 
-@media (max-width: 1080px) {
-  .lib-tgrid { grid-template-columns: minmax(200px, 2fr) 105px 96px 110px 56px; }
+/* The table drops columns by the library column's width, which the docked Filters panel narrows. */
+@container lib-col (max-width: 940px) {
+  .lib-tgrid { grid-template-columns: minmax(150px, 2fr) 105px 96px 110px 56px; }
   .lib-tcol-folder { display: none; }
-  /* Tools wrap to their own row instead of squeezing the title. */
-  .lib-gallery .lib-head-row, .lib-list .lib-head-row { flex-wrap: wrap; }
 }
-/* 200% zoom: the table keeps the document and date columns only. */
-@media (max-width: 600px) {
+@container lib-col (max-width: 720px) {
+  .lib-tgrid { grid-template-columns: minmax(0, 1fr) 105px 110px 56px; }
+  .lib-tcol-people { display: none; }
+}
+/* 200% zoom and narrow columns: the document and date columns only. */
+@container lib-col (max-width: 520px) {
   .lib-tgrid { grid-template-columns: minmax(0, 1fr) 96px 40px; padding-left: 42px; gap: 8px; }
-  .lib-tcol-cat, .lib-tcol-people { display: none; }
-  .lib-gallery .lib-title, .lib-list .lib-title { font-size: 1.25rem; }
+  .lib-tcol-cat { display: none; }
 }
 
 /* Filters side panel (Design studies/Folio-Library-Filtering-Mockups.html, option C): docked beside
@@ -590,10 +587,11 @@
 .lib-fp-title { display: flex; align-items: center; gap: 7px; font-size: 0.8125rem; font-weight: 600; letter-spacing: -0.01em; }
 .lib-fp-close.btn-icon { width: 26px; height: 26px; color: var(--ink-3); }
 .lib-fp-close.btn-icon:hover { color: var(--ink); }
-.lib-fp-search-wrap { position: relative; display: flex; align-items: center; }
+/* Lines up with the facet rows below, clear of the panel edge and the body's scrollbar. */
+.lib-fp-search-wrap { position: relative; display: flex; align-items: center; margin: 0 10px 0 -4px; }
 .lib-fp-search-icon { position: absolute; left: 9px; display: inline-flex; color: var(--ink-3); pointer-events: none; }
 .lib-fp-search { width: 100%; height: 30px; padding: 0 10px 0 28px; font-size: 0.75rem; color: var(--ink); background: var(--bg-input); border: 1px solid var(--line); border-radius: 7px; }
-.lib-fp-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; display: flex; flex-direction: column; gap: 14px; padding: 12px 10px 16px; }
+.lib-fp-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 14px; padding: 12px 10px 16px; }
 .lib-fp-sec { display: flex; flex-direction: column; }
 .lib-fp-sec-head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; padding: 0 2px; }
 .lib-fp-sec-toggle {
@@ -687,4 +685,4 @@
 /* Custom date range in the Filters panel: stacked label+input rows so date pickers never clip at 272px. */
 .lib-range { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 0.6875rem; font-weight: 550; color: var(--ink-3); }
 .lib-range-label { white-space: nowrap; }
-.lib-range input { width: 100%; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--line-field); border-radius: 6px; background: var(--bg-input); color: var(--ink); font: inherit; font-weight: 450; font-size: 0.75rem; color-scheme: light dark; }
+.lib-range input { width: 100%; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--line-field); border-radius: 6px; background: var(--bg-input); color: var(--ink); font: inherit; font-weight: 450; font-size: 0.75rem; }

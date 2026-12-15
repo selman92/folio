@@ -49,10 +49,10 @@ function saveTranslateTo(code: string): void {
 }
 
 function parserLabel(parser: string): string {
-  if (parser === 'cli:claude') return 'Parsed by Claude Code';
-  if (parser === 'cli:codex') return 'Parsed by Codex';
-  if (parser.startsWith('cli:')) return 'Parsed by AI agent';
-  return 'Parsed locally (enable Claude Code or Codex in Settings for smarter receipt cleanup)';
+  if (parser === 'cli:claude') return 'Read by Claude Code';
+  if (parser === 'cli:codex') return 'Read by Codex';
+  if (parser.startsWith('cli:')) return 'Read by an AI agent';
+  return 'Read with basic rules';
 }
 
 /** OCR script models, as the core names them. */
@@ -91,13 +91,6 @@ function ParseProgress({ paths, steps, translateTo }: { paths: string[]; steps: 
   }, [structuring]);
   const elapsed = structuring ? Math.max(0, now - step.at) : 0;
   const lang = translateTo ? englishName(languageLabel(translateTo)) : '';
-  const notes = [
-    'Finding products and prices…',
-    ...(paths.length > 1 ? ['Merging the overlapping photos…'] : []),
-    ...(lang ? [`Translating products to ${lang}…`] : []),
-    'Reading the store, date and payment…',
-    'Checking that the items add up to the total…',
-  ];
 
   const all = Object.values(steps).sort((a, b) => a.at - b.at);
   const latest = all[all.length - 1];
@@ -149,12 +142,11 @@ function ParseProgress({ paths, steps, translateTo }: { paths: string[]; steps: 
               {structuring
                 ? `${agentName(step.parser)} is structuring ${linesWord(step.lines)}${lang ? ` and translating to ${lang}` : ''}…`
                 : step
-                  ? `Structuring ${linesWord(step.lines)} locally…`
-                  : 'Find products and prices'}
+                  ? `Structuring ${linesWord(step.lines)} with basic rules…`
+                  : 'Find items and prices'}
             </span>
             {structuring && <span className="rcpt-step-clock">{clock(elapsed)}</span>}
           </div>
-          <p key={Math.floor(elapsed / 4000)} className="rcpt-step-note">{structuring ? notes[Math.floor(elapsed / 4000) % notes.length] : '\u00a0'}</p>
         </li>
       </ol>
     </div>
@@ -228,7 +220,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
       .catch((e) => {
         if (cancelled) return;
         setParsing(false);
-        setError(errorText('Could not parse this receipt', e));
+        setError(errorText('Could not read this receipt', e));
       });
     return () => {
       cancelled = true;
@@ -250,7 +242,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
   const removeItem = (index: number) =>
     setDraft((d) => (d ? { ...d, items: d.items.filter((_, i) => i !== index) } : d));
 
-  // Every change to the photo list re-parses (edits are discarded, as with Re-parse).
+  // Every change to the photo list reads again (edits are discarded, as with Read again).
   const busy = parsing || saving;
   const movePhoto = (i: number, by: -1 | 1) =>
     setPaths((ps) => {
@@ -327,10 +319,10 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
         </select>
       </label>
       <label className="rcpt-field">
-        Translate products to
+        Translate items to
         <select
           className="rcpt-input"
-          aria-label="Translate products to"
+          aria-label="Translate items to"
           value={translateTo}
           disabled={busy}
           onChange={(e) => changeTranslateTo(e.target.value)}
@@ -374,7 +366,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
   };
 
   const cat = categoryId ? catalog.categories.get(categoryId) : undefined;
-  const catOptions = [{ id: NONE, label: 'None' }, ...categoryOptions(catalog)];
+  const catOptions = [{ id: NONE, label: 'Uncategorized' }, ...categoryOptions(catalog)];
 
   return (
     <Dialog
@@ -387,7 +379,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
             {error && <p className="imp-error grow" role="alert">{error}</p>}
             {!parsing && draft && (
               <Button disabled={saving} onClick={() => setAttempt((a) => a + 1)}>
-                Re-parse
+                Read again
               </Button>
             )}
             <Button onClick={closeFlow}>Cancel</Button>
@@ -402,7 +394,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
               disabled={parsing || saving || !draft}
               onClick={() => void save()}
             >
-              {saving ? 'Saving…' : 'Confirm & save receipt'}
+              {saving ? 'Saving…' : 'Save receipt'}
             </Button>
           </>
         }
@@ -411,19 +403,19 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
           <div className="rcpt-loading">
             <span className="rcpt-loading-head">
               <Icon name="spark" size={16} />
-              {steps[0] ? 'Making sense of the receipt…' : `Reading ${paths.length > 1 ? `${paths.length} photos` : 'receipt'}…`}
+              {steps[0] ? 'Structuring the receipt' : `Reading ${paths.length > 1 ? `${paths.length} photos` : 'the receipt'}`}
             </span>
             <ParseProgress paths={paths} steps={steps} translateTo={translateTo} />
           </div>
         ) : !draft ? (
           <div className="rcpt-loading">
             <p>
-              Folio couldn’t read a receipt from {paths.length > 1 ? 'these photos' : 'this file'}. You can change the
-              photos, try again, or import {paths.length > 1 ? 'them' : 'it'} as a regular scan instead.
+              Folio couldn’t read a receipt from {paths.length > 1 ? 'these photos' : 'this file'}. Change the photos
+              and read again, or import {paths.length > 1 ? 'them' : 'it'} as a regular scan.
             </p>
             {photos}
             {languages}
-            <Button onClick={() => setAttempt((a) => a + 1)}>Try again</Button>
+            <Button onClick={() => setAttempt((a) => a + 1)}>Read again</Button>
           </div>
         ) : (
           <div className="rcpt-split">
@@ -431,9 +423,9 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
               <div className="rcpt-banner">
                 <span>
                   {draft.aiError
-                    ? `The AI agent was not used: ${draft.aiError}. Parsed locally instead; press Re-parse to try the AI again.`
+                    ? `The AI agent was not used: ${draft.aiError}. Read with basic rules instead.`
                     : parserLabel(draft.parser)}
-                  {translateTo && draft.parser === 'rules' && !draft.aiError && '. Translating products also needs Claude Code or Codex.'}
+                  {translateTo && draft.parser === 'rules' && !draft.aiError && '. Translating items needs an AI agent.'}
                 </span>
                 {draft.parser === 'rules' && (
                   <button
@@ -444,17 +436,17 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
                       useApp.getState().openSettings('ai');
                     }}
                   >
-                    AI settings →
+                    Turn on an AI agent in Settings
                   </button>
                 )}
               </div>
 
               <div className="rcpt-grid">
                 <label className="rcpt-field">
-                  Document name
+                  Title
                   <input
                     className="rcpt-input"
-                    aria-label="Document name"
+                    aria-label="Title"
                     value={draft.title}
                     onChange={(e) => update({ title: e.target.value })}
                   />
@@ -465,33 +457,33 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
                   <OptionMenu
                     label="Receipt category"
                     searchable
-                    placeholder="Choose or create category…"
+                    placeholder="Find or create…"
                     options={catOptions}
                     value={[categoryId ?? NONE]}
                     onChange={([id]) => setCategoryId(id === NONE ? null : id)}
                     onCreate={(name) => void client.saveCategory({ name }).then((c) => setCategoryId(c.id))}
                   >
-                    <button type="button" className="rcpt-input flex" aria-label={`Category: ${cat?.name ?? 'None'}`}>
-                      {cat ? <CategoryPill name={cat.name} color={cat.color} /> : <span className="subtle">None</span>}
+                    <button type="button" className="rcpt-input flex" aria-label={`Category: ${cat?.name ?? 'Uncategorized'}`}>
+                      {cat ? <CategoryPill name={cat.name} color={cat.color} /> : <span className="subtle">Uncategorized</span>}
                     </button>
                   </OptionMenu>
                 </div>
 
                 <label className="rcpt-field">
-                  Store / Merchant
+                  Store
                   <input
                     className="rcpt-input"
-                    aria-label="Store or merchant"
+                    aria-label="Store"
                     value={draft.merchant}
                     onChange={(e) => update({ merchant: e.target.value })}
                   />
                 </label>
 
                 <label className="rcpt-field">
-                  Branch / Location
+                  Location
                   <input
                     className="rcpt-input"
-                    aria-label="Branch or location"
+                    aria-label="Location"
                     value={draft.subtitle ?? ''}
                     placeholder="Optional"
                     onChange={(e) => update({ subtitle: e.target.value || undefined })}
@@ -536,42 +528,49 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
               {languages}
 
               <div className="rcpt-items-head">
-                <span className="rcpt-items-title">Products ({draft.items.length})</span>
+                <span className="rcpt-items-title">Items ({draft.items.length})</span>
                 <div className="rcpt-items-tools">
-                  <Button onClick={() => update({ total: sumItemPrices(draft.items) })}>Sum items</Button>
-                  <Button icon="plus" onClick={addItem}>Add product</Button>
+                  <Button onClick={() => update({ total: sumItemPrices(draft.items) })}>Total from items</Button>
+                  <Button icon="plus" onClick={addItem}>Add item</Button>
                 </div>
               </div>
 
               <div className="rcpt-items" role="list" aria-label="Receipt items">
+                {draft.items.length > 0 && (
+                  <div className="rcpt-item-row rcpt-item-cols" aria-hidden="true">
+                    <span>Item</span>
+                    <span>Qty</span>
+                    <span>Price</span>
+                  </div>
+                )}
                 {draft.items.map((item, i) => (
                   <div key={i} className="rcpt-item-row" role="listitem">
                     <input
                       className="rcpt-input"
-                      aria-label={`Product ${i + 1} name`}
-                      placeholder="Product name"
+                      aria-label={`Item ${i + 1} name`}
+                      placeholder="Item name"
                       value={item.name}
                       onChange={(e) => updateItem(i, { name: e.target.value })}
                     />
                     <input
                       className="rcpt-input mono"
-                      aria-label={`Product ${i + 1} quantity`}
+                      aria-label={`Item ${i + 1} quantity`}
                       placeholder="Qty"
                       value={item.quantity ?? ''}
                       onChange={(e) => updateItem(i, { quantity: e.target.value || undefined })}
                     />
                     <input
                       className="rcpt-input rcpt-price"
-                      aria-label={`Product ${i + 1} price`}
+                      aria-label={`Item ${i + 1} price`}
                       placeholder="0.00"
                       value={item.price}
                       onChange={(e) => updateItem(i, { price: e.target.value })}
                     />
-                    <IconButton icon="close" size={13} label={`Remove product ${i + 1}`} onClick={() => removeItem(i)} />
+                    <IconButton icon="close" size={13} label={`Remove item ${i + 1}`} onClick={() => removeItem(i)} />
                     {draft.translatedTo && (
                       <input
                         className="rcpt-input rcpt-translation"
-                        aria-label={`Product ${i + 1} translation`}
+                        aria-label={`Item ${i + 1} translation`}
                         placeholder="Translation"
                         value={item.translation ?? ''}
                         onChange={(e) => updateItem(i, { translation: e.target.value || undefined })}
@@ -583,7 +582,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
 
               <div className="rcpt-grid-3 rcpt-totals">
                 <label className="rcpt-field">
-                  Tax / KDV
+                  Tax
                   <input
                     className="rcpt-input rcpt-price"
                     aria-label="Tax"
@@ -616,10 +615,7 @@ export function ReceiptScanDialog({ flow }: { flow: Extract<Flow, { step: 'recei
               <p className="rcpt-source-note">
                 <Icon name="shield" size={13} />
                 <span>
-                  Only this generated receipt is shown in Folio.{' '}
-                  {paths.length > 1
-                    ? `Your ${paths.length} original photos are kept privately, combined into one PDF, as its source reference.`
-                    : 'Your original photo is kept privately as its source reference.'}
+                  {paths.length > 1 ? `Your ${paths.length} original photos are kept with the receipt.` : 'Your original photo is kept with the receipt.'}
                 </span>
               </p>
             </div>

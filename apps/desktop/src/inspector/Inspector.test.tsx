@@ -34,7 +34,7 @@ describe('Inbox review', () => {
     const client = setup('d_img4821');
     const review = vi.spyOn(client, 'reviewSuggestion');
     await screen.findByText('Suggested filing');
-    expect(checkbox(/^Rename to/).checked).toBe(true);
+    expect(checkbox(/^Title/).checked).toBe(true);
     expect(checkbox(/^Person/).checked).toBe(false);
     expect(screen.getByText('Confirm name on receipt before linking')).toBeTruthy();
 
@@ -43,7 +43,7 @@ describe('Inbox review', () => {
     expect(review).toHaveBeenCalledWith(expect.objectContaining({
       suggestionId: 's_img4821', expectedVersion: 1, acceptedKeys: ['title', 'category', 'folder', 'tags'], edits: [], markReviewed: true,
     }));
-    expect(useApp.getState().toast).toMatchObject({ message: 'Filed "Oak desk receipt" from Inbox', undoId: expect.any(String) });
+    expect(useApp.getState().toast).toMatchObject({ message: 'Filed “Oak desk receipt” from Inbox', undoId: expect.any(String) });
     await waitFor(() => expect(useReader.getState().evidence?.documentId).toBe('d_scan0094'));
   });
 
@@ -51,8 +51,8 @@ describe('Inbox review', () => {
     setup('d_img4821', (c) => {
       c.getSuggestion = async () => null;
     });
-    await screen.findByText('In the Inbox, with no suggested filing.');
-    fireEvent.click(await screen.findByRole('button', { name: /Settings → AI suggestions/ }));
+    await screen.findByText('No suggested filing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on an AI agent in Settings' }));
     expect(useApp.getState().settings).toBe('ai');
 
     cleanup();
@@ -64,9 +64,9 @@ describe('Inbox review', () => {
         return { ...s, ai: { ...s.ai, provider: 'rules' } };
       };
     });
-    await screen.findByText('In the Inbox, with no suggested filing.');
+    await screen.findByText('No suggested filing');
     await new Promise((r) => setTimeout(r, 30)); // settings have loaded by now
-    expect(screen.queryByRole('button', { name: /Settings → AI suggestions/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Turn on an AI agent in Settings' })).toBeNull();
   });
 
   it('never preselects a person even when the proposal asks to', async () => {
@@ -86,7 +86,7 @@ describe('Inbox review', () => {
     const client = setup('d_img4821');
     const review = vi.spyOn(client, 'reviewSuggestion');
     await screen.findByText('Suggested filing');
-    fireEvent.click(screen.getByRole('button', { name: 'Change Rename to' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Change Title' }));
     const input = screen.getByRole('textbox', { name: 'New title' });
     fireEvent.change(input, { target: { value: 'Desk receipt' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -104,11 +104,11 @@ describe('Inbox review', () => {
     const client = setup('d_img4821');
     const review = vi.spyOn(client, 'reviewSuggestion');
     await screen.findByText('Suggested filing');
-    fireEvent.click(screen.getByRole('button', { name: 'Keep in library as-is' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
     await waitFor(() => expect(useApp.getState().selectedId).toBe('d_scan0094'));
     expect(review.mock.calls[0][0]).toMatchObject({ acceptedKeys: [], edits: [], markReviewed: true });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Skip for now' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
     await waitFor(() => expect(useApp.getState().selectedId).toBeNull()); // back where it started
     expect(review.mock.calls[1][0]).toMatchObject({ suggestionId: 's_scan0094', acceptedKeys: [], markReviewed: false });
     expect((await client.getDocument('d_scan0094')).reviewState).toBe('inbox');
@@ -224,11 +224,19 @@ describe('Inbox review', () => {
 });
 
 describe('Inspector edits', () => {
+  it('shows a count instead of the open document while several are selected', async () => {
+    setup('d_lease');
+    await screen.findByRole('button', { name: 'Remove tag Rent' });
+    act(() => useApp.setState({ selection: ['d_lease', 'd_img4821'] }));
+    expect(screen.getByRole('heading', { name: '2 documents selected' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Remove tag Rent' })).toBeNull();
+  });
+
   it('saves against the shown version and toasts with Undo', async () => {
     const client = setup('d_lease');
     const update = vi.spyOn(client, 'updateDocument');
     fireEvent.click(await screen.findByRole('button', { name: 'Remove tag Rent' }));
-    await waitFor(() => expect(useApp.getState().toast?.message).toBe('Removed tag "Rent"'));
+    await waitFor(() => expect(useApp.getState().toast?.message).toBe('Removed tag “Rent”'));
     expect(update).toHaveBeenCalledWith({
       documentId: 'd_lease', expectedVersion: 1, changes: [{ op: 'removeTags', tagIds: ['t_rent'] }], mutationId: expect.any(String),
     });
@@ -258,7 +266,7 @@ describe('Inspector edits', () => {
     const client = setup('d_lease');
     const update = vi.spyOn(client, 'updateDocument');
     fireEvent.click(await screen.findByRole('button', { name: 'Add person' }));
-    fireEvent.change(screen.getByPlaceholderText('Find or add a person…'), { target: { value: 'Deniz Arslan' } });
+    fireEvent.change(screen.getByPlaceholderText('Find or create…'), { target: { value: 'Deniz Arslan' } });
     fireEvent.click(screen.getByText('Create “Deniz Arslan”'));
     await waitFor(() => expect(useApp.getState().toast?.message).toBe('Linked Deniz Arslan'));
     const created = (await client.getSidebar()).people.find((p) => p.name === 'Deniz Arslan')!;
@@ -273,8 +281,8 @@ describe('Inspector edits', () => {
     const purge = vi.spyOn(client, 'purgeDocuments');
     fireEvent.click(await screen.findByRole('button', { name: 'Delete permanently' }));
     expect(purge).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Move to trash' })).toBeNull();
-    const dialog = screen.getByRole('dialog', { name: 'Delete 1 file permanently?' });
+    expect(screen.queryByRole('button', { name: 'Move to Trash' })).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'Delete 1 document permanently?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
     await waitFor(() => expect(purge).toHaveBeenCalledWith({ documentIds: ['d_lease'], mutationId: expect.any(String) }));
     await waitFor(() => expect(useApp.getState().selectedId).toBeNull());
@@ -283,7 +291,7 @@ describe('Inspector edits', () => {
   it('shows Mark as reviewed for an Inbox item without a suggestion', async () => {
     const client = setup('d_img4821', (c) => (c.getSuggestion = async () => null));
     const update = vi.spyOn(client, 'updateDocument');
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark as reviewed' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark reviewed' }));
     await waitFor(() => expect(update.mock.calls[0]?.[0].changes).toEqual([{ op: 'setReviewState', reviewState: 'reviewed' }]));
   });
 });
@@ -430,7 +438,7 @@ describe('AI suggestion progress', () => {
       initialSuggestion: { ...rulesSuggestion, provider: 'rules' },
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-analyze with AI' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest with AI' }));
     await waitFor(() => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: /Queued/ }).disabled).toBe(true);
       expect(screen.getByText('Queued for Claude Code…')).toBeTruthy();

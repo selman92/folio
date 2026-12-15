@@ -209,7 +209,7 @@ export function Sidebar() {
       },
       {
         id: 'reorganize-ai',
-        label: 'Reorganize with AI',
+        label: 'Organize with AI',
         icon: 'spark',
         disabled: folder.documentCount === 0,
         onSelect: () => openOrganizer({ kind: 'folder', id: folder.id }, folder.name),
@@ -231,7 +231,7 @@ export function Sidebar() {
       { kind: 'separator', id: 'sep-1' },
       {
         id: 'manage',
-        label: 'Move or manage…',
+        label: 'Edit…',
         icon: 'folder',
         onSelect: () => setManage({ kind: 'folder', id: folder.id }),
       },
@@ -271,7 +271,7 @@ export function Sidebar() {
     const items: ContextMenuItem[] = [
       {
         id: 'reorganize-ai',
-        label: 'Reorganize with AI',
+        label: 'Organize with AI',
         icon: 'spark',
         disabled: category.documentCount === 0,
         onSelect: () => openOrganizer({ kind: 'category', id: category.id }, category.name),
@@ -293,7 +293,7 @@ export function Sidebar() {
       { kind: 'separator', id: 'sep-1' },
       {
         id: 'manage',
-        label: 'Edit or recolour…',
+        label: 'Edit…',
         icon: 'tag',
         onSelect: () => setManage({ kind: 'category', id: category.id }),
       },
@@ -336,7 +336,7 @@ export function Sidebar() {
   );
 
   /**
-   * A folder, person or saved view row, with "Manage…" (rename, merge, delete) beside it:
+   * A person or saved view row, with "Edit…" (rename, merge, delete) beside it:
    * Right arrow from the row reaches it, Left comes back; the context-menu key opens it directly.
    */
   const managed = (kind: CatalogKind, target: Scope & { id: string }, label: string, lead: ReactNode, badge?: number) => (
@@ -351,7 +351,7 @@ export function Sidebar() {
       }}
     >
       {nav(target, label, lead, badge, false)}
-      <IconButton icon="more" label={`Manage ${label}…`} size={14} tabIndex={-1} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
+      <IconButton icon="more" label={`Edit ${label}…`} size={14} tabIndex={-1} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
     </div>
   );
 
@@ -611,7 +611,7 @@ export function Sidebar() {
         )}
 
         <div className="shell-divider" aria-hidden="true" />
-        <Section title="Saved views" addLabel="Save current filters as a view" addDisabled={!viewable} onAdd={() => setNaming('view')} />
+        <Section title="Saved views" addLabel="Save view" addDisabled={!viewable} onAdd={() => setNaming('view')} />
         {naming === 'view' && <NewView onDone={() => setNaming(null)} />}
         {data?.savedViews.map((v) => managed('savedView', { kind: 'savedView', id: v.id }, v.name, <Icon name="view" size={15} />))}
       </div>
@@ -780,8 +780,8 @@ function LibraryStatus() {
   const s = data?.status;
   let tone = 'ok';
   let text = 'Indexed';
-  if (s?.lowDiskSpace) [tone, text] = ['warn', 'Low disk space'];
-  else if (s?.failedJobs) [tone, text] = ['warn', `${s.failedJobs} need attention`];
+  if (s?.lowDiskSpace) [tone, text] = ['warn', 'Out of space'];
+  else if (s?.failedJobs) [tone, text] = ['warn', `${s.failedJobs} ${s.failedJobs === 1 ? 'needs' : 'need'} attention`];
   else if (s?.pendingJobs) {
     tone = 'busy';
     text = job && job.done < job.total ? `Indexing ${job.done}/${job.total}` : `Indexing · ${s.pendingJobs}`;

@@ -71,15 +71,6 @@ type DeskTab = 'recent' | 'starred' | 'review';
 type PulseTab = 'mix' | 'activity';
 type ActivityMetric = 'added' | 'docDate';
 
-const CHART_COLORS = [
-  'var(--home-chart-a)',
-  'var(--home-chart-b)',
-  'var(--home-chart-c)',
-  'var(--home-chart-d)',
-  'var(--home-chart-e)',
-  'var(--home-chart-f)',
-] as const;
-
 const FLAG_SHORT: Record<DocumentFlag, string> = {
   indexing: 'Indexing',
   needsPassword: 'Locked',
@@ -122,24 +113,20 @@ function sliceKey(c: HomeCategorySlice): string {
   return c.categoryId ?? '__uncategorized';
 }
 
-function sliceColor(c: HomeCategorySlice, index: number): string {
+// Same colour the sidebar and filters use for the category; Uncategorized stays grey.
+function sliceColor(c: HomeCategorySlice): string {
   if (c.categoryId === null) return 'var(--home-chart-f)';
-  return CHART_COLORS[index % (CHART_COLORS.length - 1)];
+  return c.color ?? 'var(--ink-3)';
 }
 
-function emblemAccent(doc: DocumentRecord, categoryName?: string): string {
-  if (doc.flags.includes('needsPassword') || doc.flags.includes('originalMissing')) return 'var(--home-chart-a)';
-  const key = (categoryName ?? '').toLowerCase();
-  if (key.includes('receipt') || key.includes('invoice')) return 'var(--home-chart-a)';
-  if (key.includes('policy') || key.includes('statement') || key.includes('medical')) return 'var(--home-chart-b)';
-  if (key.includes('contract') || key.includes('legal')) return 'var(--home-chart-c)';
-  if (key.includes('report') || key.includes('finance') || key.includes('tax')) return 'var(--home-chart-d)';
-  if (key.includes('travel')) return 'var(--home-chart-e)';
-  return 'var(--home-chart-f)';
-}
-
-function MiniPaperEmblem({ doc, categoryName }: { doc: DocumentRecord; categoryName?: string }) {
-  const stripe = emblemAccent(doc, categoryName);
+function MiniPaperEmblem({ doc, category }: { doc: DocumentRecord; category?: { name: string; color: string | null } }) {
+  const categoryName = category?.name;
+  const stripe =
+    doc.flags.includes('needsPassword') || doc.flags.includes('originalMissing')
+      ? 'var(--home-chart-a)'
+      : category
+        ? (category.color ?? 'var(--ink-3)')
+        : 'var(--home-chart-f)';
   const isReceipt = (categoryName ?? '').toLowerCase().includes('receipt');
   const isFinance =
     (categoryName ?? '').toLowerCase().includes('statement') || (categoryName ?? '').toLowerCase().includes('report');
@@ -148,11 +135,11 @@ function MiniPaperEmblem({ doc, categoryName }: { doc: DocumentRecord; categoryN
     <svg width="26" height="32" viewBox="0 0 26 32" className="home-emblem" aria-hidden="true">
       <path
         d="M2 3a2 2 0 0 1 2-2h13l7 7v21a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V3z"
-        fill="var(--bg-card)"
-        stroke="var(--line)"
+        fill="var(--home-emblem-fill)"
+        stroke="var(--home-emblem-line)"
         strokeWidth="1.2"
       />
-      <path d="M17 1v5a2 2 0 0 0 2 2h5" fill="var(--bg-well)" stroke="var(--line)" strokeWidth="1" />
+      <path d="M17 1v5a2 2 0 0 0 2 2h5" fill="var(--bg-well)" stroke="var(--home-emblem-line)" strokeWidth="1" />
       <rect x="6" y="7" width="9" height="3" rx="1" fill={stripe} />
       {isReceipt ? (
         <>
@@ -194,10 +181,10 @@ function summarizeVault(
   watch?: WatchFolderStatus | null,
 ): VaultSummary {
   if (mail?.state === 'needsReconnect') {
-    return { warn: true, headline: 'Action needed', detail: 'Mail needs reconnect', target: 'mail' };
+    return { warn: true, headline: 'Action needed', detail: 'Email: reconnect needed', target: 'mail' };
   }
   if (telegram?.state === 'needsReconnect') {
-    return { warn: true, headline: 'Action needed', detail: 'Telegram needs reconnect', target: 'telegram' };
+    return { warn: true, headline: 'Action needed', detail: 'Telegram: reconnect needed', target: 'telegram' };
   }
   if (watch && !watch.available) {
     return { warn: true, headline: 'Action needed', detail: 'Watch folder unavailable', target: 'import' };
@@ -211,14 +198,14 @@ function summarizeVault(
     };
   }
   const active: string[] = [];
-  if (backup?.lastVerifiedAt) active.push('Backup ok');
-  if (mail?.state === 'connected') active.push('Mail');
+  if (backup?.lastVerifiedAt) active.push('Backup OK');
+  if (mail?.state === 'connected') active.push('Email');
   if (telegram?.state === 'connected') active.push('Telegram');
-  if (watch?.available) active.push('Watch');
+  if (watch?.available) active.push('Watch folder');
   return {
     warn: false,
     headline: 'Healthy',
-    detail: active.length > 0 ? active.join(' · ') : 'Local vault ready',
+    detail: active.length > 0 ? active.join(' · ') : 'All good',
     target: 'backup',
   };
 }
@@ -341,6 +328,7 @@ export function HomeView() {
     ...activity.map((p) => (activityMetric === 'added' ? p.addedCount : p.docDateCount)),
   );
   const activeMonthPoint = activity.find((p) => p.month === selectedMonth);
+  const activeMonthCount = activityMetric === 'added' ? activeMonthPoint?.addedCount : activeMonthPoint?.docDateCount;
   const totalActivity = activity.reduce((sum, p) => sum + (activityMetric === 'added' ? p.addedCount : p.docDateCount), 0);
 
   const people = sidebar?.people ?? [];
@@ -361,7 +349,7 @@ export function HomeView() {
           <div className="home-head-copy">
             <h1 className="home-greeting">{greetingForHour()}</h1>
             <p className="home-subtitle mono">
-              {docCount} {docCount === 1 ? 'document' : 'documents'} · {formatBytes(totalBytes)} local · All originals preserved
+              {docCount} {docCount === 1 ? 'document' : 'documents'} · {formatBytes(totalBytes)} local
             </p>
           </div>
           <div className="home-actions">
@@ -372,7 +360,7 @@ export function HomeView() {
               Scan receipt
             </Button>
             <Button icon="phone" onClick={() => requestImport('phone')}>
-              Phone capture
+              From phone
             </Button>
             <AddMenu />
             <div className="home-customize-wrap" ref={customizeRef}>
@@ -386,9 +374,9 @@ export function HomeView() {
               </Button>
               {customizing && (
                 <div className="home-popover" role="dialog" aria-label="Customize home widgets">
-                  <div className="home-popover-title">Visible Home Widgets</div>
+                  <div className="home-popover-title">Show on Home</div>
                   <label className="home-popover-item">
-                    <span>Library Pulse</span>
+                    <span>Overview</span>
                     <input
                       type="checkbox"
                       checked={widgets.pulse}
@@ -396,7 +384,7 @@ export function HomeView() {
                     />
                   </label>
                   <label className="home-popover-item">
-                    <span>Upcoming &amp; Reminders</span>
+                    <span>Reminders</span>
                     <input
                       type="checkbox"
                       checked={widgets.upcoming}
@@ -404,7 +392,7 @@ export function HomeView() {
                     />
                   </label>
                   <label className="home-popover-item">
-                    <span>Household &amp; Quick Jump</span>
+                    <span>People &amp; folders</span>
                     <input
                       type="checkbox"
                       checked={widgets.household}
@@ -412,7 +400,7 @@ export function HomeView() {
                     />
                   </label>
                   <label className="home-popover-item">
-                    <span>Vault &amp; Live Intakes</span>
+                    <span>Backup &amp; sources</span>
                     <input
                       type="checkbox"
                       checked={widgets.vault}
@@ -429,7 +417,7 @@ export function HomeView() {
         <section className="home-card home-horizon" aria-label="Library overview">
           <div className="home-hcell">
             <div className="home-hcell-top">
-              <span className="home-hcell-label">Waiting in Inbox</span>
+              <span className="home-hcell-label">In Inbox</span>
               {(flaggedDocs > 0 || needsPassword > 0) && (
                 <button
                   type="button"
@@ -442,22 +430,17 @@ export function HomeView() {
             </div>
             <div className="home-hcell-bottom">
               <span className="home-hcell-value mono">{inboxCount}</span>
-              <button
-                type="button"
-                className="home-link-btn"
-                onClick={() => {
-                  if (inboxCount > 0) openOrganizer({ kind: 'inbox' });
-                  else setScope({ kind: 'inbox' });
-                }}
-              >
-                Organize with AI →
-              </button>
+              {inboxCount > 0 && (
+                <button type="button" className="home-link-btn" onClick={() => openOrganizer({ kind: 'inbox' })}>
+                  Organize with AI →
+                </button>
+              )}
             </div>
           </div>
 
           <div className="home-hcell">
             <div className="home-hcell-top">
-              <span className="home-hcell-label">Added This Month</span>
+              <span className="home-hcell-label">Added this month</span>
             </div>
             <div className="home-hcell-bottom">
               <span className="home-hcell-value mono">{addedThisMonth}</span>
@@ -467,7 +450,7 @@ export function HomeView() {
 
           <div className="home-hcell">
             <div className="home-hcell-top">
-              <span className="home-hcell-label">Storage &amp; Index</span>
+              <span className="home-hcell-label">Storage</span>
             </div>
             <div className="home-hcell-bottom">
               <span className="home-hcell-value is-sm mono">{formatBytes(totalBytes)}</span>
@@ -477,7 +460,7 @@ export function HomeView() {
 
           <div className="home-hcell">
             <div className="home-hcell-top">
-              <span className="home-hcell-label">Vault &amp; Intakes</span>
+              <span className="home-hcell-label">Backup &amp; sources</span>
             </div>
             <button
               type="button"
@@ -526,7 +509,7 @@ export function HomeView() {
                       className="home-seg-btn"
                       onClick={() => setDeskTab('review')}
                     >
-                      Needs Review
+                      Needs review
                       {needsReviewCount > 0 && <span className="home-seg-count mono">{needsReviewCount}</span>}
                     </button>
                   </div>
@@ -546,7 +529,7 @@ export function HomeView() {
                         aria-pressed={recentSort === 'newest'}
                         onClick={() => setRecentSort('newest')}
                       >
-                        Doc date
+                        Date
                       </button>
                     </div>
                   )}
@@ -557,7 +540,7 @@ export function HomeView() {
                     className="home-link-btn"
                     onClick={() => setScope(deskScopeTarget)}
                   >
-                    Open Library →
+                    View all →
                   </button>
                 </div>
               </div>
@@ -567,7 +550,7 @@ export function HomeView() {
                   <Logo size={26} />
                   <p className="home-empty-title">Start your library</p>
                   <p className="home-empty-text">
-                    Add files or scan your first paper. Folio keeps your originals untouched and indexes everything locally.
+                    Add files or scan your first paper.
                   </p>
                   <div className="home-onboarding-actions">
                     <AddMenu />
@@ -580,17 +563,10 @@ export function HomeView() {
                 <div className="home-empty">
                   <p className="home-empty-title">
                     {deskTab === 'recent'
-                      ? 'No recent documents in the last 30 days'
+                      ? 'No recent documents'
                       : deskTab === 'starred'
                         ? 'No starred documents yet'
-                        : 'Inbox and attention queue are clear'}
-                  </p>
-                  <p className="home-empty-text">
-                    {deskTab === 'recent'
-                      ? 'Documents you import or scan appear here for quick access.'
-                      : deskTab === 'starred'
-                        ? 'Star important contracts, policies, or receipts to keep them close.'
-                        : 'All incoming files and recovery checks are up to date.'}
+                        : 'Nothing needs review'}
                   </p>
                 </div>
               ) : (
@@ -602,6 +578,9 @@ export function HomeView() {
                         ? 'Inbox'
                         : 'Unfiled';
                     const category = doc.categoryId ? catalog.categories.get(doc.categoryId) : undefined;
+                    // A folder and category with the same name would read "Travel · Travel".
+                    const categoryLabel =
+                      category && category.name.toLowerCase() !== folderName?.toLowerCase() ? ` · ${category.name}` : '';
                     const primaryPerson = doc.people[0] ? catalog.people.get(doc.people[0].personId) : undefined;
                     const needsPwd = doc.flags.includes('needsPassword');
                     const dateLabel =
@@ -617,13 +596,13 @@ export function HomeView() {
                           data-doc-id={doc.id}
                           onClick={() => open(doc.id)}
                         >
-                          <MiniPaperEmblem doc={doc} categoryName={category?.name} />
+                          <MiniPaperEmblem doc={doc} category={category} />
                           <span className="home-doc-text">
                             <span className="home-doc-title trunc">{doc.title}</span>
                             <span className="home-doc-meta">
                               <span className="trunc">
                                 {folderName}
-                                {category ? ` · ${category.name}` : ''}
+                                {categoryLabel}
                                 {` · ${doc.format}`}
                               </span>
                               {doc.flags.slice(0, 1).map((f) => (
@@ -668,28 +647,20 @@ export function HomeView() {
             </section>
 
             {widgets.upcoming && (
-              <section className="home-card home-upcoming" aria-label="Upcoming and reminders">
+              <section className="home-card home-upcoming" aria-label="Reminders">
                 <button
                   type="button"
                   className="home-upcoming-toggle"
                   aria-expanded={upcomingOpen}
                   onClick={() => setUpcomingOpen((v) => !v)}
                 >
-                  <span className="home-upcoming-head">
-                    <h2 className="home-card-title">Upcoming &amp; Reminders</h2>
-                    <span className="home-badge">Future-ready</span>
-                  </span>
+                  <h2 className="home-card-title">Reminders</h2>
                   <Icon name={upcomingOpen ? 'up' : 'down'} size={14} />
                 </button>
                 {upcomingOpen && (
                   <div className="home-upcoming-body">
                     <Icon name="calendar" size={16} />
-                    <div>
-                      <div className="home-upcoming-copy-title">No deadlines or renewal cutoffs tracked yet</div>
-                      <p className="home-upcoming-copy-sub">
-                        Lease notice periods, insurance renewals, passport validity checks, and warranty cutoffs will surface here as clause reminders arrive.
-                      </p>
-                    </div>
+                    <div className="home-upcoming-copy-title">No reminders yet</div>
                   </div>
                 )}
               </section>
@@ -699,10 +670,10 @@ export function HomeView() {
           {/* Right Column */}
           <div className="home-col">
             {widgets.pulse && (
-              <section className="home-card home-pulse" aria-label="Library pulse">
+              <section className="home-card home-pulse" aria-label="Overview">
                 <div className="home-card-head">
-                  <h2 className="home-card-title">Library Pulse</h2>
-                  <div className="home-seg" role="tablist" aria-label="Library pulse view">
+                  <h2 className="home-card-title">Overview</h2>
+                  <div className="home-seg" role="tablist" aria-label="Overview view">
                     <button
                       type="button"
                       role="tab"
@@ -710,7 +681,7 @@ export function HomeView() {
                       className="home-seg-btn"
                       onClick={() => setPulseTab('mix')}
                     >
-                      Mix
+                      By category
                     </button>
                     <button
                       type="button"
@@ -727,13 +698,12 @@ export function HomeView() {
                 {pulseTab === 'mix' ? (
                   categories.length === 0 || totalCategoryCount === 0 ? (
                     <div className="home-empty">
-                      <p className="home-empty-title">No category mix yet</p>
-                      <p className="home-empty-text">Import or categorize documents to see your library composition.</p>
+                      <p className="home-empty-title">No documents yet</p>
                     </div>
                   ) : (
                     <>
                       <div className="home-mix-bar" role="img" aria-label="Library category composition">
-                        {categories.map((cat, idx) => {
+                        {categories.map((cat) => {
                           const key = sliceKey(cat);
                           const pct = Math.max(1, Math.round((cat.count / totalCategoryCount) * 100));
                           const dimmed = selectedSlice !== null && selectedSlice !== key;
@@ -742,8 +712,8 @@ export function HomeView() {
                               key={key}
                               type="button"
                               className={`home-mix-seg${dimmed ? ' is-dim' : ''}`}
-                              style={{ width: `${pct}%`, background: sliceColor(cat, idx) }}
-                              aria-label={`${cat.name}: ${cat.count} documents`}
+                              style={{ width: `${pct}%`, background: sliceColor(cat) }}
+                              aria-label={`${cat.name}: ${cat.count} ${cat.count === 1 ? 'document' : 'documents'}`}
                               aria-pressed={selectedSlice === key}
                               onClick={() => setSelectedSlice((cur) => (cur === key ? null : key))}
                             />
@@ -754,7 +724,7 @@ export function HomeView() {
                       {activeCat && (
                         <div className="home-mix-detail">
                           <span>
-                            <strong>{activeCat.name}</strong> · {activeCat.count} {activeCat.count === 1 ? 'doc' : 'docs'} (
+                            <strong>{activeCat.name}</strong> · {activeCat.count} {activeCat.count === 1 ? 'document' : 'documents'} (
                             {Math.round((activeCat.count / Math.max(1, totalCategoryCount)) * 100)}% ·{' '}
                             {formatBytes(activeCat.bytes)})
                           </span>
@@ -775,7 +745,7 @@ export function HomeView() {
                       )}
 
                       <div className="home-mix-legend">
-                        {categories.map((cat, idx) => {
+                        {categories.map((cat) => {
                           const key = sliceKey(cat);
                           const selected = selectedSlice === key;
                           return (
@@ -787,7 +757,7 @@ export function HomeView() {
                               onClick={() => setSelectedSlice((cur) => (cur === key ? null : key))}
                             >
                               <span className="home-legend-left">
-                                <span className="home-swatch" style={{ background: sliceColor(cat, idx) }} />
+                                <span className="home-swatch" style={{ background: sliceColor(cat) }} />
                                 <span className="trunc">{cat.name}</span>
                               </span>
                               <span className="home-legend-count mono">{cat.count}</span>
@@ -815,16 +785,16 @@ export function HomeView() {
                           aria-pressed={activityMetric === 'docDate'}
                           onClick={() => setActivityMetric('docDate')}
                         >
-                          Doc date
+                          Date
                         </button>
                       </div>
                       {activeMonthPoint ? (
                         <span className="home-activity-pill mono">
                           {formatMonthKey(activeMonthPoint.month, 'full')}:{' '}
-                          {activityMetric === 'added' ? activeMonthPoint.addedCount : activeMonthPoint.docDateCount} docs
+                          {activeMonthCount} {activeMonthCount === 1 ? 'document' : 'documents'}
                         </span>
                       ) : (
-                        <span className="mono">{totalActivity} total (12 mo)</span>
+                        <span className="mono">{totalActivity} total (12 months)</span>
                       )}
                     </div>
 
@@ -885,8 +855,8 @@ export function HomeView() {
             )}
 
             {widgets.household && (
-              <section className="home-card home-household" aria-label="Household and quick jump">
-                <h2 className="home-card-title">Household &amp; Quick Jump</h2>
+              <section className="home-card home-household" aria-label="People and folders">
+                <h2 className="home-card-title">People &amp; folders</h2>
                 {people.length > 0 && (
                   <div className="home-people-row">
                     {people.map((person) => (
@@ -936,17 +906,17 @@ export function HomeView() {
                     ))}
                   </div>
                 ) : (
-                  <p className="home-empty-text">Add folders, people, or saved views for 1-click navigation.</p>
+                  <p className="home-empty-text">No people or folders yet</p>
                 )}
               </section>
             )}
 
             {widgets.vault && (
-              <section className="home-card home-vault" aria-label="Vault and live intakes">
-                <h2 className="home-card-title">Vault &amp; Live Intakes</h2>
+              <section className="home-card home-vault" aria-label="Backup and sources">
+                <h2 className="home-card-title">Backup &amp; sources</h2>
                 <div className="home-vault-list">
                   <VaultRow
-                    label="Encrypted Backup"
+                    label="Backup"
                     tone={
                       !backup.data
                         ? 'off'
@@ -966,7 +936,7 @@ export function HomeView() {
                     onClick={() => openSettings('backup')}
                   />
                   <VaultRow
-                    label="Gmail Intake"
+                    label="Email"
                     tone={
                       !mail.data
                         ? 'off'
@@ -982,13 +952,13 @@ export function HomeView() {
                         : mail.data.state === 'connected'
                           ? `Connected · ${mail.data.imported} imported`
                           : mail.data.state === 'needsReconnect'
-                            ? 'Needs reconnect'
+                            ? 'Reconnect needed'
                             : 'Off'
                     }
                     onClick={() => openSettings('mail')}
                   />
                   <VaultRow
-                    label="Telegram Bot"
+                    label="Telegram"
                     tone={
                       !telegram.data
                         ? 'off'
@@ -1006,13 +976,13 @@ export function HomeView() {
                           : telegram.data.state === 'pairing'
                             ? 'Waiting to pair'
                             : telegram.data.state === 'needsReconnect'
-                              ? 'Needs reconnect'
+                              ? 'Reconnect needed'
                               : 'Off'
                     }
                     onClick={() => openSettings('telegram')}
                   />
                   <VaultRow
-                    label="Watch Folder"
+                    label="Watch folder"
                     tone={
                       watch.data === undefined
                         ? 'off'
@@ -1026,7 +996,7 @@ export function HomeView() {
                       watch.data === undefined
                         ? 'Checking…'
                         : watch.data === null
-                          ? 'Not configured'
+                          ? 'Off'
                           : watch.data.available
                             ? `Active · ${watch.data.imported} imported`
                             : 'Folder unavailable'

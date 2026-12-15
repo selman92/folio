@@ -31,7 +31,7 @@
 }
 .insp-title-input:hover { background: var(--bg-hover); }
 .insp-title-input:focus { background: var(--bg-input); }
-.insp-sub { margin-top: 3px; font-size: 0.6875rem; color: var(--ink-3); word-break: break-all; }
+.insp-sub { margin-top: 3px; font-size: 0.6875rem; color: var(--ink-3); overflow-wrap: anywhere; }
 
 .insp-group { display: flex; flex-direction: column; gap: 7px; }
 .insp-label { font-size: 0.6875rem; font-weight: 550; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
@@ -49,6 +49,9 @@
   padding: 0 6px;
   border-radius: 6px;
 }
+/* The native date input only hosts the picker; the button shows the formatted date. */
+.insp-date-field { position: relative; min-width: 0; display: flex; }
+.insp-date-native { position: absolute; inset: 0; width: 100%; opacity: 0; pointer-events: none; }
 .insp-date {
   height: 26px;
   margin-left: -6px;
@@ -59,7 +62,7 @@
   border-radius: 6px;
   transition: border-color var(--dur-fast) var(--ease);
 }
-.insp-date:hover, .insp-date:focus { border-color: var(--line); }
+.insp-date:hover, .insp-date:focus-visible { border-color: var(--line-field); }
 
 .insp-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .insp-person {
@@ -76,7 +79,6 @@
 }
 .insp-person .avatar { border: 0; }
 .insp-role { height: 18px; padding: 0 3px; font-size: 0.6563rem; color: var(--ink-3); border-radius: 4px; }
-.insp-role.empty { opacity: .75; }
 .insp-role:hover { color: var(--ink); }
 .insp-role-input {
   width: 10ch;
@@ -84,13 +86,16 @@
   padding: 0 4px;
   font-size: 0.6875rem;
   background: var(--bg-card);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 4px;
 }
-.insp-person-remove { width: 17px; height: 17px; flex: none; color: var(--ink-3); border-radius: 50%; }
+.insp-person-remove { position: relative; width: 17px; height: 17px; flex: none; color: var(--ink-3); border-radius: 50%; }
+/* Small glyph buttons keep their size but get a 24px hit area. */
+.insp-person-remove::before, .insp-suggest-dismiss::before { content: ''; position: absolute; inset: -4px; }
 .insp-person-remove:hover { color: var(--ink); }
 
 .insp-ai-link { align-self: flex-start; min-height: 24px; padding: 0; white-space: normal; text-align: left; font-size: 0.7188rem; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+/* Neutral info well, not the accent pink. */
 .insp-inbox {
   display: flex;
   flex-direction: column;
@@ -98,8 +103,8 @@
   padding: 10px 12px;
   font-size: 0.75rem;
   color: var(--ink-2);
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--bg-well);
+  border: 1px solid var(--line);
   border-radius: 10px;
 }
 
@@ -250,6 +255,7 @@
   overflow-wrap: anywhere;
 }
 .insp-suggest-dismiss {
+  position: relative;
   width: 20px;
   height: 20px;
   flex: none;
@@ -403,6 +409,9 @@
   border-radius: 10px;
 }
 .insp-review-head { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 600; color: var(--accent-ink); }
+/* Basic-rules suggestions are plain info: neutral well, as .insp-inbox. */
+.insp-review.is-rules { background: var(--bg-well); border-color: var(--line); }
+.insp-review.is-rules .insp-review-head { color: var(--ink-2); }
 .insp-evidence {
   display: block;
   padding: 0;
@@ -467,7 +476,6 @@
     background var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease),
-    opacity var(--dur-fast) var(--ease),
     transform 160ms var(--ease-spring);
 }
 .insp-tag-pill svg { color: var(--ink-3); }
@@ -478,13 +486,11 @@
 }
 .insp-tag-pill.is-on svg { color: var(--status-ok); }
 .insp-tag-pill.is-off {
-  opacity: 0.56;
-  color: var(--ink-2);
+  color: var(--ink-3);
   background: transparent;
   border-color: var(--line);
 }
 .insp-tag-pill.is-off:hover {
-  opacity: 0.92;
   color: var(--ink);
   background: var(--bg-hover);
   border-color: color-mix(in srgb, var(--ink) 20%, var(--line));
@@ -502,13 +508,11 @@
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .insp-tag-pill.is-new.is-off {
-  opacity: 0.78;
   color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent-soft) 38%, transparent);
   border: 1px dashed color-mix(in srgb, var(--accent) 42%, transparent);
 }
 .insp-tag-pill.is-new.is-off:hover {
-  opacity: 1;
   background: var(--accent-soft);
   border-color: var(--accent);
 }
@@ -543,7 +547,7 @@
   padding: 0 8px;
   font-size: 0.7813rem;
   background: var(--bg-input);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 6px;
 }
 

@@ -11,7 +11,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Capture from phone', () => {
+describe('From phone', () => {
   it('listens only while open, shows the link and the documents received', async () => {
     const client = createMockClient();
     const start = vi.spyOn(client, 'startPhoneCapture');

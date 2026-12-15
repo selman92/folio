@@ -3,7 +3,7 @@ import { isFolioError, useClient } from '../client';
 import { Button, Dialog } from '../ui';
 import { closeFlow, toast, type Flow } from './actions';
 
-const WRONG = 'That password did not unlock it. Check it and try again.';
+const WRONG = 'That password did not unlock it. Try again.';
 
 /**
  * Waiting for password. The password exists only in this component's state: it is sent once to
@@ -34,7 +34,7 @@ export function PasswordDialog({ flow }: { flow: Extract<Flow, { step: 'password
       const r = await client.unlockDocument({ documentId: doc.id, password });
       if (r.flags.includes('needsPassword')) return fail(WRONG);
       closeFlow();
-      toast(`Unlocked "${doc.title}"`);
+      toast(`Unlocked “${doc.title}”`);
     } catch (err) {
       // Error text comes from the core, which never echoes the password.
       fail(isFolioError(err) && err.class !== 'needsPassword' ? `Could not unlock it: ${err.message}` : WRONG);
@@ -56,7 +56,7 @@ export function PasswordDialog({ flow }: { flow: Extract<Flow, { step: 'password
     >
       <form id={formId} className="imp-password" onSubmit={(e) => void submit(e)}>
         <p>
-          <span className="imp-doc-title">{doc.title}</span> is locked. Its password is used once to read it and is not kept.
+          Enter the password to preview and search <span className="imp-doc-title">{doc.title}</span>.
         </p>
         <label className="imp-field">
           <span>Password</span>

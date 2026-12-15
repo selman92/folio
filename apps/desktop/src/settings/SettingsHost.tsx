@@ -13,7 +13,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: 'import', label: 'Import', icon: 'folderPlus' },
   { id: 'ai', label: 'AI suggestions', icon: 'spark' },
   { id: 'backup', label: 'Backup and export', icon: 'shield' },
-  { id: 'mail', label: 'Mail', icon: 'inbox' },
+  { id: 'mail', label: 'Email', icon: 'inbox' },
   { id: 'telegram', label: 'Telegram', icon: 'send' },
 ];
 
@@ -48,7 +48,7 @@ export function SettingsHost() {
   };
 
   return (
-    <Dialog title="Settings" onClose={closeSettings} wide footer={<Button onClick={closeSettings}>Done</Button>}>
+    <Dialog title="Settings" className="set-dialog" onClose={closeSettings} wide footer={<Button onClick={closeSettings}>Done</Button>}>
       <div className="set-layout">
         <div className="set-nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections" onKeyDown={onNavKey}>
           {SECTIONS.map((s) => (

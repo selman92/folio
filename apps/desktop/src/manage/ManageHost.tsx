@@ -47,8 +47,8 @@ function CatalogList() {
     </section>
   );
   return (
-    <Dialog title="Tags and categories" onClose={close} footer={<Button onClick={close}>Close</Button>}>
-      <p className="mng-meta">Rename, recolour, merge or delete. Documents are never deleted with a tag or category.</p>
+    <Dialog title="Tags and categories" onClose={close} footer={<Button onClick={close}>Done</Button>}>
+      <p className="mng-meta">Rename, recolor, merge or delete.</p>
       {section('Categories', 'category', data?.categories ?? [])}
       {section('Tags', 'tag', data?.tags ?? [])}
     </Dialog>

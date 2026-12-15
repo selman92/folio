@@ -11,7 +11,7 @@
 .btn-outline:hover { background: var(--bg-hover); }
 .btn-primary { padding: 0 13px; background: var(--btn-primary); color: var(--btn-primary-ink); font-weight: 550; }
 .btn-primary:hover { background: var(--btn-primary); opacity: .88; }
-.btn-accent { height: 36px; padding: 0 14px; background: var(--accent); color: var(--accent-on); font-weight: 550; }
+.btn-accent { height: 34px; padding: 0 14px; background: var(--accent); color: var(--accent-on); font-weight: 550; }
 .btn-accent:hover { background: var(--accent); filter: brightness(.93); }
 
 .btn-icon { width: 30px; height: 30px; color: var(--ink-2); border-radius: 7px; }
@@ -100,8 +100,10 @@ button.chip:hover { border-color: var(--ink-3); color: var(--ink); }
 button.chip-add:hover { border-color: var(--ink-2); }
 .chip-filter { background: var(--accent-soft); border-color: transparent; color: var(--accent-ink); }
 .chip:has(.chip-remove) { padding-right: 3px; gap: 4px; }
-.chip-remove { width: 17px; height: 17px; flex: none; border-radius: 4px; color: inherit; opacity: .7; }
-.chip-remove:hover { opacity: 1; background: var(--bg-hover); }
+.chip-remove { position: relative; width: 17px; height: 17px; flex: none; border-radius: 4px; color: inherit; }
+/* 25px hit target around the 17px glyph. */
+.chip-remove::before { content: ''; position: absolute; inset: -4px; }
+.chip-remove:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
 
 /* Checkbox: native input, restyled; the check glyph sits on top of it. */
 .checkbox { display: inline-flex; align-items: flex-start; gap: 9px; cursor: pointer; font-size: 0.7813rem; color: var(--ink); }
@@ -166,7 +168,7 @@ button.chip-add:hover { border-color: var(--ink-2); }
   border-radius: 6px;
   cursor: pointer;
 }
-.option.is-danger { color: var(--danger, #c43d32); }
+.option.is-danger { color: var(--danger); }
 .option.is-danger svg { color: inherit; }
 .option.is-disabled { opacity: .45; cursor: default; }
 .context-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); list-style: none; }
@@ -208,7 +210,7 @@ button.chip-add:hover { border-color: var(--ink-2); }
 }
 .dialog-wide { width: min(760px, 100%); }
 .dialog:focus { outline: none; }
-.dialog-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 20px; }
+.dialog-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 6px 20px; }
 .dialog-title { flex: 1; font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; }
-.dialog-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 16px; font-size: 0.8125rem; line-height: 1.5; color: var(--ink-2); }
-.dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--line-subtle); }
+.dialog-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 16px; /* top: room for the first field's focus ring */ font-size: 0.8125rem; line-height: 1.5; color: var(--ink-2); }
+.dialog-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--line-subtle); }

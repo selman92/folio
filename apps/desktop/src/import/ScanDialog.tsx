@@ -33,7 +33,8 @@ export function ScanDialog({ flow }: { flow: Extract<Flow, { step: 'scan' }> }) 
     focusNext.current = null;
     const row = want && list.current?.children[want.index];
     if (!row) return;
-    (row.querySelector<HTMLElement>(`[data-act="${want.act}"]`) ?? row.querySelector<HTMLElement>('button'))?.focus();
+    // A page moved to either end has that arrow disabled: focus the other one.
+    (row.querySelector<HTMLElement>(`[data-act="${want.act}"]:enabled`) ?? row.querySelector<HTMLElement>('button:enabled'))?.focus();
   }, [pages]);
 
   const move = (from: number, to: number, act: string) => {
@@ -65,13 +66,13 @@ export function ScanDialog({ flow }: { flow: Extract<Flow, { step: 'scan' }> }) 
 
   return (
     <Dialog
-      title="Review scan"
+      title="Scan document"
       onClose={closeFlow}
       footer={
         <>
           {error && <p className="imp-error grow" role="alert">{error}</p>}
           <Button icon="spark" disabled={busy} onClick={() => openFlow({ step: 'receipt', paths: pages, folderId: null })}>
-            Parse as receipt
+            Read as receipt
           </Button>
           <Button onClick={closeFlow}>Cancel</Button>
           <Button variant="primary" disabled={busy} onClick={() => void submit()}>
@@ -80,22 +81,21 @@ export function ScanDialog({ flow }: { flow: Extract<Flow, { step: 'scan' }> }) 
         </>
       }
     >
-      <p className="imp-hint">These images become one document, in this order. Folio reads the text once it is added.</p>
+      <p className="imp-hint">These images become one document, in this order.</p>
       <ol className="imp-pages" ref={list} aria-label="Pages">
         {pages.map((path, i) => (
           <li key={path} className="imp-page">
             <span className="imp-page-num mono" aria-hidden="true">{i + 1}</span>
             <span className="mono trunc grow" title={path}>{fileName(path)}</span>
-            {i > 0 ? (
-              <IconButton icon="left" className="imp-up" data-act="up" label={`Move ${fileName(path)} up`} onClick={() => move(i, i - 1, 'up')} />
-            ) : (
-              <span className="imp-gap" />
-            )}
-            {i < pages.length - 1 ? (
-              <IconButton icon="left" className="imp-down" data-act="down" label={`Move ${fileName(path)} down`} onClick={() => move(i, i + 1, 'down')} />
-            ) : (
-              <span className="imp-gap" />
-            )}
+            <IconButton icon="left" className="imp-up" data-act="up" label={`Move ${fileName(path)} up`} disabled={i === 0} onClick={() => move(i, i - 1, 'up')} />
+            <IconButton
+              icon="left"
+              className="imp-down"
+              data-act="down"
+              label={`Move ${fileName(path)} down`}
+              disabled={i === pages.length - 1}
+              onClick={() => move(i, i + 1, 'down')}
+            />
             {pages.length > 1 && <IconButton icon="close" data-act="remove" label={`Remove ${fileName(path)}`} onClick={() => remove(i)} />}
           </li>
         ))}

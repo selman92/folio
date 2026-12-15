@@ -56,23 +56,23 @@ describe('AI opt-in', () => {
     const enableCli = vi.spyOn(client, 'enableCliProvider');
     setup('ai', client);
 
-    fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: /^AI agent/ }));
     await screen.findByText(/C:\\Tools\\claude\.exe/);
     expect(screen.getByText(/Sends page text and catalog names to Claude Code/)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /See exactly/ })).toBeNull();
-    const enable = button('Turn on and send text to Claude Code');
+    const enable = button('Turn on Claude Code…');
     await waitFor(() => expect(enable.disabled).toBe(false));
     expect(update).not.toHaveBeenCalled();
     expect(screen.getByText('Now: Off')).toBeTruthy();
 
     fireEvent.click(enable);
-    const confirmDialog = await screen.findByRole('dialog', { name: 'Enable Claude Code?' });
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Turn on Claude Code?' });
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
     expect(enableCli).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog', { name: 'Enable Claude Code?' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Turn on Claude Code?' })).toBeNull();
 
     fireEvent.click(enable);
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Claude Code?' })).getByRole('button', { name: 'Enable Claude Code' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Turn on Claude Code?' })).getByRole('button', { name: 'Turn on Claude Code' }));
     await waitFor(() => expect(enableCli).toHaveBeenCalledTimes(1));
     expect(enableCli.mock.calls[0][0]).toEqual({ cliPreset: 'claude', cliCommand: '' });
     expect(update).not.toHaveBeenCalled();
@@ -87,12 +87,12 @@ describe('AI opt-in', () => {
     };
     const update = vi.spyOn(client, 'updateSettings');
     setup('ai', client);
-    fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: /^AI agent/ }));
     await screen.findByText(/C:\\Tools\\claude\.exe/);
-    const enable = button('Turn on and send text to Claude Code');
+    const enable = button('Turn on Claude Code…');
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Claude Code?' })).getByRole('button', { name: 'Enable Claude Code' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Turn on Claude Code?' })).getByRole('button', { name: 'Turn on Claude Code' }));
     expect(await screen.findByText(/Not turned on; suggestions stay off\. You chose not to turn on the CLI agent/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('Now: Off')).toBeTruthy();
@@ -102,15 +102,15 @@ describe('AI opt-in', () => {
 
   it('blocks an agent that was not found and a custom preset without a command', async () => {
     setup('ai');
-    fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: /^AI agent/ }));
     fireEvent.click(await screen.findByRole('radio', { name: /^Codex/ }));
-    expect(button('Turn on and send text to Codex').disabled).toBe(true);
+    expect(button('Turn on Codex…').disabled).toBe(true);
     expect(screen.getByText(/Codex is not installed/)).toBeTruthy();
 
     fireEvent.click(radio(/^Custom command/));
-    expect(button(/Turn on and send text to a custom command/).disabled).toBe(true);
+    expect(button(/Turn on a custom command/).disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Command' }), { target: { value: 'my-agent --json' } });
-    expect(button('Turn on and send text to my-agent').disabled).toBe(false);
+    expect(button('Turn on my-agent…').disabled).toBe(false);
   });
 
   it('renders icons for all supported agents and enables Gemini CLI preset', async () => {
@@ -118,7 +118,7 @@ describe('AI opt-in', () => {
     const enableCli = vi.spyOn(client, 'enableCliProvider');
     setup('ai', client);
 
-    fireEvent.click(await screen.findByRole('radio', { name: /Installed CLI agent/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: /^AI agent/ }));
     await screen.findByText(/C:\\Tools\\gemini\.cmd/);
 
     for (const preset of ['claude', 'codex', 'agy', 'gemini', 'opencode', 'copilot', 'custom']) {
@@ -129,10 +129,10 @@ describe('AI opt-in', () => {
     expect(screen.getByRole('radio', { name: /^GitHub Copilot/ })).toBeTruthy();
 
     fireEvent.click(radio(/^Gemini CLI/));
-    const enable = button('Turn on and send text to Gemini CLI');
+    const enable = button('Turn on Gemini CLI…');
     await waitFor(() => expect(enable.disabled).toBe(false));
     fireEvent.click(enable);
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Enable Gemini CLI?' })).getByRole('button', { name: 'Enable Gemini CLI' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Turn on Gemini CLI?' })).getByRole('button', { name: 'Turn on Gemini CLI' }));
     await waitFor(() => expect(enableCli).toHaveBeenCalledWith({ cliPreset: 'gemini', cliCommand: '' }));
     expect(await screen.findByText('Now: Sends text to Gemini CLI')).toBeTruthy();
   });
@@ -144,7 +144,7 @@ describe('AI opt-in', () => {
     expect(await screen.findByText('Now: Sends text to Claude Code')).toBeTruthy();
     fireEvent.click(radio(/^Off/));
     await waitFor(async () => expect((await client.getSettings()).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null }));
-    expect(await screen.findByText('Now: Off')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(/^Now:/)).toBeNull());
     expectNoCliEnableThroughUpdate(update, null);
   });
 
@@ -158,7 +158,7 @@ describe('AI opt-in', () => {
     await waitFor(async () =>
       expect((await client.getSettings()).ai).toMatchObject({ provider: 'off', cliCommand: 'new-agent --json', disclosureAcceptedAt: null }));
     expect(await screen.findByText(/Suggestions are off until you confirm new-agent/)).toBeTruthy();
-    expect(button('Turn on and send text to new-agent').disabled).toBe(false);
+    expect(button('Turn on new-agent…').disabled).toBe(false);
     expectNoCliEnableThroughUpdate(update, null);
 
     const other = await cliOnClient();
@@ -203,14 +203,14 @@ describe('AI opt-in', () => {
     await waitFor(async () => expect((await client.getSettings()).ai.excludedCategoryIds).toEqual(['c_statement']));
     fireEvent.click(screen.getByRole('option', { name: /Invoice/ }));
     await waitFor(async () => expect((await client.getSettings()).ai.excludedCategoryIds).toEqual(['c_statement', 'c_invoice']));
-    fireEvent.keyDown(screen.getByRole('combobox', { name: /Filter Categories kept local/ }), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /Filter Categories never sent/ }), { key: 'Escape' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     fireEvent.click(await screen.findByRole('option', { name: /Finance/ }));
     await waitFor(async () => expect((await client.getSettings()).ai.excludedFolderIds).toEqual(['f_finance']));
-    fireEvent.keyDown(screen.getByRole('combobox', { name: /Filter Folders kept local/ }), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /Filter Folders never sent/ }), { key: 'Escape' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop keeping Statement local' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow sending Statement' }));
     await waitFor(async () => expect((await client.getSettings()).ai.excludedCategoryIds).toEqual(['c_invoice']));
   });
 });
@@ -394,7 +394,7 @@ describe('Backup, restore and export', () => {
 describe('General and import', () => {
   it('saves hide thumbnails and shares the stored settings', async () => {
     const client = setup('general');
-    const box = await screen.findByRole<HTMLInputElement>('checkbox', { name: /Hide thumbnails when presenting/ });
+    const box = await screen.findByRole<HTMLInputElement>('checkbox', { name: /Hide thumbnails/ });
     await waitFor(() => expect(box.disabled).toBe(false));
     fireEvent.click(box);
     expect(await screen.findByText('Thumbnails hidden')).toBeTruthy();
@@ -404,7 +404,7 @@ describe('General and import', () => {
 
   it('uses the same theme preference as the topbar', async () => {
     setup('general');
-    fireEvent.click(radio(/Slate/));
+    fireEvent.click(radio(/Dark/));
     expect(useApp.getState().theme).toBe('slate');
   });
 
@@ -449,20 +449,20 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     const client = createMockClient();
     setup('ai', client);
 
-    const orgSelect = await screen.findByRole<HTMLSelectElement>('combobox', { name: /Organization language/ });
+    const orgSelect = await screen.findByRole<HTMLSelectElement>('combobox', { name: /Folders, categories and tags/ });
     const orgValues = Array.from(orgSelect.options).map((o) => o.value);
     expect(orgValues).not.toContain('');
     expect(orgValues).not.toContain('auto');
     expect(orgSelect.value).toBe('en');
 
-    const titleSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: /Document title language/ });
+    const titleSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: /^Titles/ });
     expect(titleSelect.value).toBe('');
 
     fireEvent.change(orgSelect, { target: { value: 'tr' } });
     await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
     expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Organization language: tr');
 
-    fireEvent.click(radio(/Strict \(existing only\)/));
+    fireEvent.click(radio(/Existing only/));
     await waitFor(async () => expect((await client.getSettings()).ai.taxonomyStrict).toBe(true));
     expect((await client.previewSuggestionPayload('d_lease')).text).toContain('Taxonomy strictness: strict');
 
@@ -485,7 +485,7 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     const undoSpy = vi.spyOn(client, 'undo');
     setup('ai', client);
 
-    const cleanupSection = await screen.findByRole('region', { name: 'Bilingual duplicate cleanup' });
+    const cleanupSection = await screen.findByRole('region', { name: 'Duplicates across languages' });
     expect(await within(cleanupSection).findByText(/“Fiş”/)).toBeTruthy();
     expect(within(cleanupSection).getByText(/→ Merge into Receipt \(/)).toBeTruthy();
     expect(within(cleanupSection).getByText(/“Fatura”/)).toBeTruthy();
@@ -496,14 +496,14 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     const boxes = within(cleanupSection).getAllByRole<HTMLInputElement>('checkbox');
     expect(boxes).toHaveLength(4);
     expect(boxes.every((b) => b.checked)).toBe(true);
-    expect(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected (Undoable)' })).toBeTruthy();
+    expect(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected' })).toBeTruthy();
 
     // Uncheck one group and verify count updates, then re-check.
     fireEvent.click(boxes[0]);
-    expect(within(cleanupSection).getByRole('button', { name: 'Merge 3 selected (Undoable)' })).toBeTruthy();
+    expect(within(cleanupSection).getByRole('button', { name: 'Merge 3 selected' })).toBeTruthy();
     fireEvent.click(boxes[0]);
 
-    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected (Undoable)' }));
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 4 selected' }));
 
     await waitFor(() => expect(delSpy).toHaveBeenCalledTimes(4));
     // Deepest folder (Market -> Groceries) MUST be merged before parent folder (Fişler -> Receipts).
@@ -516,7 +516,7 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     expect(delSpy.mock.calls.some(([req]) => req.kind === 'tag' && req.id === faturaTag.id && req.replaceWith === invoiceTag.id && !req.dryRun)).toBe(true);
 
     const undoBtn = await within(cleanupSection).findByRole('button', { name: 'Undo merge' });
-    expect(within(cleanupSection).getByText(/Merged 4 bilingual duplicates/)).toBeTruthy();
+    expect(within(cleanupSection).getByText(/Merged 4 duplicates/)).toBeTruthy();
 
     const sidebarAfterMerge = await client.getSidebar();
     expect(sidebarAfterMerge.categories.some((c) => c.id === fisCat.id)).toBe(false);
@@ -529,7 +529,7 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     await waitFor(() => expect(undoSpy).toHaveBeenCalledTimes(4));
     expect(undoSpy.mock.calls.map(([id]) => id)).toEqual([...emittedUndoIds].reverse());
 
-    await within(cleanupSection).findByRole('button', { name: 'Merge 4 selected (Undoable)' });
+    await within(cleanupSection).findByRole('button', { name: 'Merge 4 selected' });
     const sidebarAfterUndo = await client.getSidebar();
     expect(sidebarAfterUndo.categories.some((c) => c.id === fisCat.id)).toBe(true);
     expect(sidebarAfterUndo.folders.some((f) => f.id === marketFld.id)).toBe(true);
@@ -544,10 +544,10 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     // First test: single-group merge passes undoId to showToast.
     const realDel = client.deleteEntity.bind(client);
     setup('ai', client);
-    const cleanupSection = await screen.findByRole('region', { name: 'Bilingual duplicate cleanup' });
+    const cleanupSection = await screen.findByRole('region', { name: 'Duplicates across languages' });
     const boxes = await within(cleanupSection).findAllByRole<HTMLInputElement>('checkbox');
     fireEvent.click(boxes[1]); // uncheck second group so only 1 entity merges
-    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 1 selected (Undoable)' }));
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 1 selected' }));
 
     await waitFor(() => expect(useApp.getState().toast?.undoId).toBeTruthy());
     await within(cleanupSection).findByRole('button', { name: 'Undo merge' });
@@ -557,7 +557,7 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     const boxesAfterUndo = await within(cleanupSection).findAllByRole<HTMLInputElement>('checkbox');
     expect(boxesAfterUndo).toHaveLength(2);
     fireEvent.click(boxesAfterUndo[1]);
-    await within(cleanupSection).findByRole('button', { name: 'Merge 2 selected (Undoable)' });
+    await within(cleanupSection).findByRole('button', { name: 'Merge 2 selected' });
 
     // Second test: fail on the 2nd deleteEntity call and verify first merge remains undoable.
     let calls = 0;
@@ -568,7 +568,7 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
     };
     const undoSpy = vi.spyOn(client, 'undo');
 
-    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 2 selected (Undoable)' }));
+    fireEvent.click(within(cleanupSection).getByRole('button', { name: 'Merge 2 selected' }));
     const alert = await within(cleanupSection).findByRole('alert');
     expect(alert.textContent).toBe('A subfolder collision occurred');
     expect(within(cleanupSection).getByText(/Merged 1 duplicate before an error occurred/)).toBeTruthy();
@@ -598,7 +598,7 @@ describe('Organization language, strictness & bilingual duplicate cleanup', () =
 
     // Default English catalog has no English-to-English translations (Fiş is Turkish, Wait -> in EN mode Fiş translates Fiş -> Receipt!).
     // Switch Organization language to Turkish.
-    fireEvent.change(await screen.findByLabelText(/Organization language/), { target: { value: 'tr' } });
+    fireEvent.change(await screen.findByLabelText(/Folders, categories and tags/), { target: { value: 'tr' } });
     await waitFor(async () => expect((await client.getSettings()).ai.taxonomyLanguage).toBe('tr'));
 
     const translateRegion = await screen.findByRole('region', { name: 'Translate existing catalog' });

@@ -18,9 +18,8 @@ fieldset.mng-field { gap: 8px; }
   font-size: 0.8125rem;
   color: var(--ink);
   background: var(--bg-input);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 8px;
-  color-scheme: light dark;
 }
 .mng-input:hover { border-color: var(--ink-3); }
 .mng-input[aria-invalid="true"] { border-color: var(--accent); }
@@ -42,8 +41,6 @@ select.mng-input { padding-right: 6px; }
 
 .mng-preview { margin-top: 14px; padding: 14px 16px; background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--rad); }
 .mng-preview p + p { margin-top: 8px; }
-.mng-big { display: flex; align-items: baseline; gap: 8px; font-weight: 550; color: var(--ink); }
-.mng-big strong { font: 600 1.625rem/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 
 .mng-note:empty { display: none; }
 .mng-note { margin-top: 12px; }

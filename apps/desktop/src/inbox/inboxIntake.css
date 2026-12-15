@@ -365,7 +365,7 @@
   height: 20px;
   flex: none;
   border-radius: 50%;
-  color: #FFF;
+  color: var(--status-ok-on);
   background: var(--status-ok);
 }
 .qi-ready-text {
@@ -380,6 +380,15 @@
   align-items: center;
   gap: 6px;
   flex: none;
+}
+.qi-ai-link {
+  min-height: 24px;
+  padding: 0 4px;
+  font-size: 0.7188rem;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* ---------------------------------------------------------------------------
@@ -679,7 +688,7 @@
   box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
 }
 .qi-seal.is-ok {
-  color: #FFF;
+  color: var(--status-ok-on);
   background: var(--status-ok);
   animation: qi-seal-pop 280ms var(--ease-spring);
 }

@@ -501,7 +501,7 @@ export async function runQuickImport(paths: string[], folderId: string | null): 
 
   if (!preview.candidates.length && !preview.duplicates.length && !preview.skipped.length) {
     removeKeys(optKeys);
-    toast('Nothing new to add.');
+    toast('Nothing new to add');
     return;
   }
 

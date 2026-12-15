@@ -5,8 +5,8 @@ import { InboxIntake } from '../inbox/InboxIntake';
 import { requestImport } from '../import/actions';
 import { useQuickImport } from '../import/quickImport';
 import { AddMenu } from '../shell/Topbar';
-import { Button, Logo } from '../ui';
-import { toggleStar, trashOrRestore } from './actions';
+import { Button, ContextMenu, Logo, type ContextMenuItem } from '../ui';
+import { bulkChange, exportDocuments, toggleStar, trashOrRestore, viewOrder } from './actions';
 import { BatchBar } from './BatchBar';
 import { FilterPanel } from './FilterPanel';
 import { useDocumentPages, useSearchPages } from './data';
@@ -45,6 +45,7 @@ export function LibraryView() {
   const filtersOpen = useApp((s) => s.filtersOpen);
   const narrow = useMedia(NARROW_FILTERS);
   const [searchSort, setSearchSort] = useState<SortOrder>('relevance');
+  const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null);
   const anchor = useRef<string | null>(null);
 
   const text = query.trim();
@@ -59,6 +60,10 @@ export function LibraryView() {
   const total = first?.total;
   const page = searching ? search : list;
   const inTrash = scope.kind === 'trash';
+  useEffect(() => {
+    viewOrder.ids = ids;
+    return () => void (viewOrder.ids = []);
+  });
 
   // A new view of the library starts with an empty selection.
   useEffect(() => setSelection([]), [filters, text, setSelection]);
@@ -115,7 +120,42 @@ export function LibraryView() {
     } else if (mod && e.key === ' ') {
       e.preventDefault();
       onSelect(index)(false);
+    } else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      const r = (e.target as HTMLElement).getBoundingClientRect();
+      setMenu({ index, x: r.left + 24, y: r.bottom - 8 });
     }
+  };
+
+  /** Right-click menu: acts on the selection when the document is in it, else on the document. */
+  const menuItems = (index: number): ContextMenuItem[] => {
+    const doc = docs[index];
+    const targets = selection.includes(doc.id) ? selection : [doc.id];
+    const openItem = { id: 'open', label: 'Open', onSelect: () => openDoc(index) };
+    if (inTrash) return [openItem, { id: 'restore', label: 'Restore', icon: 'check', onSelect: () => void trashOrRestore(client, targets, true) }];
+    const starred = docs.filter((d) => targets.includes(d.id)).every((d) => d.starred);
+    // Move and Add tag reuse the batch bar's pickers: select the document, then open the picker.
+    const pick = (batch: string) => () => {
+      if (!selection.includes(doc.id)) setSelection([doc.id]);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`.lib-batch [data-batch="${batch}"]`)?.click());
+    };
+    return [
+      openItem,
+      {
+        id: 'star',
+        label: starred ? 'Unstar' : 'Star',
+        icon: 'star',
+        onSelect: () =>
+          void (targets.length === 1
+            ? toggleStar(client, doc)
+            : bulkChange(client, targets, [{ op: 'setStarred', starred: !starred }], (n) => (starred ? `Removed star from ${n}` : `Starred ${n}`))),
+      },
+      { id: 'move', label: 'Move…', icon: 'folder', onSelect: pick('move') },
+      { id: 'tag', label: 'Add tag…', icon: 'tag', onSelect: pick('tag') },
+      { id: 'export', label: 'Export…', icon: 'download', onSelect: () => void exportDocuments(client, targets) },
+      { kind: 'separator', id: 'sep' },
+      { id: 'trash', label: 'Move to Trash', icon: 'trash', danger: true, onSelect: () => void trashOrRestore(client, targets, false) },
+    ];
   };
 
   const onFocusMove = (to: number, from: number, e: KeyboardEvent) => {
@@ -156,6 +196,7 @@ export function LibraryView() {
     loadMore: () => void page.fetchNextPage(),
     onItemKeyDown,
     onFocusMove,
+    onItemContextMenu: (e: MouseEvent, index: number) => setMenu({ index, x: e.clientX, y: e.clientY }),
   };
 
   const showInboxEmptyHero = !searching && !hasFilters(filters) && scope.kind === 'inbox' && settled && total === 0;
@@ -204,6 +245,9 @@ export function LibraryView() {
         <p className="sr-only" role="status" aria-live="polite">{announce}</p>
         {selection.length > 0 && <BatchBar docs={docs.filter((d) => selection.includes(d.id))} inTrash={inTrash} />}
       </div>
+      {menu && docs[menu.index] && (
+        <ContextMenu label={`${docs[menu.index].title} actions`} x={menu.x} y={menu.y} items={menuItems(menu.index)} onClose={() => setMenu(null)} />
+      )}
       {filtersOpen && <FilterPanel catalog={catalog} drawer={layout === 'split' || narrow} />}
     </div>
   );
@@ -237,7 +281,7 @@ function NoResults({ text, outside, pending }: { text: string; outside: number; 
       <p className="lib-empty-title">No matches for “{text}”</p>
       <p className="lib-empty-text">
         {pending > 0
-          ? `${pending} ${pending === 1 ? 'page is' : 'pages are'} still being indexed, so this may still turn up.`
+          ? `Still indexing ${pending} ${pending === 1 ? 'page' : 'pages'}`
           : 'Try fewer words, part of a word, or a reference number.'}
       </p>
       {outside > 0 && <SearchEverywhere outside={outside} />}
@@ -246,11 +290,10 @@ function NoResults({ text, outside, pending }: { text: string; outside: number; 
 }
 
 const EMPTY_SCOPE: Record<string, string> = {
-  inbox: 'Nothing waiting for review. New imports land here until you file them.',
+  inbox: 'New imports wait here until you file them.',
   starred: 'Star a document to keep it one click away.',
   recent: 'Documents you add appear here for a few days.',
-  trash: 'Trash is empty. Trashed documents stay restorable here.',
-  other: 'Nothing here yet. Select documents and use Move or Associate to add them.',
+  other: 'Select documents and use Move or Add person to add them here.',
 };
 
 function EmptyScope() {
@@ -258,11 +301,12 @@ function EmptyScope() {
   const filters = useApp((s) => s.filters);
   const setFilters = useApp((s) => s.setFilters);
   const filtered = hasFilters(filters);
-  const text = filtered ? 'No documents match these filters.' : (EMPTY_SCOPE[scope.kind] ?? EMPTY_SCOPE.other);
+  const trash = !filtered && scope.kind === 'trash';
+  const text = filtered ? 'No documents match these filters.' : trash ? null : (EMPTY_SCOPE[scope.kind] ?? EMPTY_SCOPE.other);
   return (
     <div className="lib-empty">
-      <p className="lib-empty-title">{filtered ? 'No matching documents' : 'Nothing here yet'}</p>
-      <p className="lib-empty-text">{text}</p>
+      <p className="lib-empty-title">{filtered ? 'No matching documents' : trash ? 'Trash is empty' : 'Nothing here yet'}</p>
+      {text && <p className="lib-empty-text">{text}</p>}
       {filtered && (
         <Button onClick={() => setFilters(emptyFilters())}>
           Clear filters
@@ -280,7 +324,7 @@ function FirstRun() {
         <Logo size={30} />
         <p className="lib-empty-title">Start your library</p>
         <p className="lib-empty-text">
-          Drop a folder or files anywhere in this window. Folio keeps a copy and leaves your originals where they are.
+          Drop a folder or files anywhere in this window.
         </p>
         <div className="flex">
           <AddMenu />

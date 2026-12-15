@@ -32,8 +32,7 @@ export function PurgeButton({ ids, className }: { ids: string[]; className?: str
           }
         >
           <p>
-            Folio removes {one ? 'its copy of this file, with its' : 'its copies of these files, with their'} text, filing and history.
-            This cannot be undone. The {one ? 'file' : 'files'} you imported from elsewhere on this computer {one ? 'is' : 'are'} not touched.
+            Removes Folio's {one ? 'copy' : 'copies'}, text and history. Can't be undone. Your original {one ? "file isn't" : "files aren't"} affected.
           </p>
         </Dialog>
       )}
@@ -52,7 +51,7 @@ export function folderPath(f: Folder, all: Folder[]): string {
   return parts.join(' / ');
 }
 
-/** Temporary toolbar for the multi-selection: move, tag, associate, star, export, trash. */
+/** Temporary toolbar for the multi-selection: move, tag, add person, star, export, trash. */
 export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: boolean }) {
   const client = useClient();
   const { data } = useSidebar();
@@ -65,7 +64,7 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
   const tag = async (tagId: string, name: string) =>
     bulkChange(client, ids, [{ op: 'addTags', tagIds: [tagId] }], (n) => `Tagged ${n} “${name}”`);
   const link = (personId: string, name: string) =>
-    bulkChange(client, ids, [{ op: 'addPeople', people: [{ personId, role: null }] }], (n) => `${n} linked to ${name}`);
+    bulkChange(client, ids, [{ op: 'addPeople', people: [{ personId, role: null }] }], (n) => `Added ${name} to ${n}`);
   const createPerson = async (name: string) => {
     try {
       const p = await client.savePerson({ name, aliases: [] });
@@ -97,35 +96,37 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
           <OptionMenu
             label="Move to folder"
             searchable
-            options={[{ id: '', label: 'No folder' }, ...folders.map((f) => ({ id: f.id, label: folderPath(f, folders), icon: 'folder' as const }))]}
+            placeholder="Find…"
+            options={[{ id: '', label: 'Unfiled' }, ...folders.map((f) => ({ id: f.id, label: folderPath(f, folders), icon: 'folder' as const }))]}
             value={[]}
             onChange={([id]) =>
               void bulkChange(client, ids, [{ op: 'setFolder', folderId: id || null }], (n) =>
-                id ? `${n} moved to ${folders.find((f) => f.id === id)?.name}` : `${n} removed from folders`)
+                id ? `${n} moved to ${folders.find((f) => f.id === id)?.name}` : `${n} moved to Unfiled`)
             }
           >
-            <Button icon="folder" className="lib-batch-btn">Move</Button>
+            <Button icon="folder" className="lib-batch-btn" data-batch="move">Move</Button>
           </OptionMenu>
           <OptionMenu
             label="Add tag"
             searchable
+            placeholder="Find or create…"
             options={(data?.tags ?? []).map((t) => ({ id: t.id, label: t.name, icon: 'tag' as const }))}
             value={[]}
             onChange={([id]) => void tag(id, data?.tags.find((t) => t.id === id)?.name ?? '')}
             onCreate={(name) => void createTag(name)}
           >
-            <Button icon="tag" className="lib-batch-btn">Tag</Button>
+            <Button icon="tag" className="lib-batch-btn" data-batch="tag">Tag</Button>
           </OptionMenu>
           <OptionMenu
-            label="Associate person"
+            label="Add person"
             searchable
-            placeholder="Find or add a person…"
+            placeholder="Find or create…"
             options={(data?.people ?? []).map((p) => ({ id: p.id, label: p.name, hint: p.note ?? undefined }))}
             value={[]}
             onChange={([id]) => void link(id, data?.people.find((p) => p.id === id)?.name ?? 'person')}
             onCreate={(name) => void createPerson(name)}
           >
-            <Button className="lib-batch-btn">Associate</Button>
+            <Button className="lib-batch-btn">Add person</Button>
           </OptionMenu>
           <Button
             icon="star"

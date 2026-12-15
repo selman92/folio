@@ -4,22 +4,21 @@
 :root,
 [data-theme="vellum"] {
   --home-chart-a: #B84A27;
-  --home-chart-b: #2D6A4F;
   --home-chart-c: #3D5A80;
-  --home-chart-d: #8B6F47;
-  --home-chart-e: #6D597A;
   --home-chart-f: #9E9B93;
+  --home-emblem-fill: var(--bg-card);
+  --home-emblem-line: var(--line);
   --home-ok-soft: #E8F3ED;
   --home-card-shadow: 0 1px 2px rgba(24, 24, 22, .04), 0 4px 14px rgba(24, 24, 22, .03);
 }
 
 [data-theme="slate"] {
   --home-chart-a: #DDA052;
-  --home-chart-b: #52B788;
   --home-chart-c: #6B9AC4;
-  --home-chart-d: #C48B6B;
-  --home-chart-e: #9E8FB2;
   --home-chart-f: #5C6473;
+  /* Document glyphs: --bg-card / --line vanish on the dark card. */
+  --home-emblem-fill: rgba(255, 255, 255, .05);
+  --home-emblem-line: rgba(255, 255, 255, .26);
   --home-ok-soft: rgba(82, 183, 136, .13);
   --home-card-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 6px 20px rgba(0, 0, 0, .28);
 }
@@ -250,6 +249,8 @@
 
 .home-hcell-vault {
   width: 100%;
+  flex-wrap: wrap;
+  white-space: normal;
   justify-content: space-between;
   padding: 2px 4px;
   margin: -2px -4px;
@@ -268,6 +269,10 @@
 
 .home-health-badge.is-warn {
   color: var(--accent-ink);
+}
+
+.home-hcell-vault .home-hcell-meta {
+  white-space: normal;
 }
 
 /* 3. Asymmetric 2-Column Editorial Grid */
@@ -313,15 +318,15 @@
 
 .home-seg-btn[aria-selected="true"],
 .home-seg-btn[aria-pressed="true"] {
-  background: var(--bg-card);
+  background: var(--pill-bg);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .09);
+  box-shadow: var(--pill-bevel);
 }
 
 .home-seg-btn[aria-selected="true"]:hover,
 .home-seg-btn[aria-pressed="true"]:hover {
-  background: var(--bg-card);
+  background: var(--pill-bg);
 }
 
 .home-seg-count {
@@ -380,14 +385,14 @@
 }
 
 .home-sort-btn[aria-pressed="true"] {
-  background: var(--bg-card);
+  background: var(--pill-bg);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .09);
+  box-shadow: var(--pill-bevel);
 }
 
 .home-sort-btn[aria-pressed="true"]:hover {
-  background: var(--bg-card);
+  background: var(--pill-bg);
 }
 
 /* Document Desk Rows */
@@ -517,7 +522,7 @@
   padding: 24px 16px;
   border-radius: 10px;
   background: var(--bg-well);
-  border: 1px solid var(--line-subtle);
+  border: 1px solid var(--line);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -557,7 +562,7 @@
   margin-top: 4px;
 }
 
-/* Upcoming & Reminders (Future-ready collapsible card) */
+/* Reminders (collapsible card) */
 .home-upcoming {
   padding: 14px 16px;
   display: flex;
@@ -574,21 +579,6 @@
   text-align: left;
 }
 
-.home-upcoming-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.home-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.6875rem;
-  font-weight: 500;
-  background: var(--badge-bg);
-  color: var(--ink-2);
-}
-
 .home-upcoming-body {
   display: flex;
   align-items: flex-start;
@@ -596,7 +586,7 @@
   padding: 12px;
   border-radius: 9px;
   background: var(--bg-well);
-  border: 1px solid var(--line-subtle);
+  border: 1px solid var(--line);
   color: var(--ink-2);
 }
 
@@ -611,14 +601,7 @@
   color: var(--ink);
 }
 
-.home-upcoming-copy-sub {
-  margin-top: 2px;
-  font-size: 0.7188rem;
-  color: var(--ink-3);
-  line-height: 1.45;
-}
-
-/* Library Pulse */
+/* Overview */
 .home-pulse {
   padding: 16px;
   display: flex;
@@ -633,7 +616,6 @@
   background: var(--bg-well);
   display: flex;
   gap: 2px;
-  overflow: hidden;
 }
 
 .home-mix-seg {
@@ -666,7 +648,7 @@
   padding: 8px 11px;
   border-radius: 8px;
   background: var(--bg-well);
-  border: 1px solid var(--line-subtle);
+  border: 1px solid var(--line);
   font-size: 0.75rem;
   color: var(--ink-2);
 }
@@ -693,8 +675,10 @@
   min-width: 0;
 }
 
-.home-legend-item.is-selected {
-  background: var(--bg-well);
+.home-legend-item.is-selected,
+.home-legend-item.is-selected:hover {
+  background: var(--pill-bg);
+  box-shadow: var(--pill-bevel);
 }
 
 .home-legend-left {
@@ -757,7 +741,7 @@
   outline: 2px solid var(--accent);
 }
 
-/* Household & Quick Jump */
+/* People & folders */
 .home-household {
   padding: 16px;
   display: flex;
@@ -836,7 +820,7 @@
   flex: none;
 }
 
-/* Vault & Live Intakes */
+/* Backup & sources */
 .home-vault {
   padding: 16px;
   display: flex;
@@ -851,7 +835,6 @@
 }
 
 .home-vault-row {
-  width: 100%;
   justify-content: space-between;
   gap: 10px;
   padding: 7px 8px;

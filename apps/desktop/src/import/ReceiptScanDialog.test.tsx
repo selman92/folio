@@ -42,7 +42,7 @@ describe('Receipt scanner', () => {
     act(() => requestImport('receipt'));
 
     // Preview loads with parsed products and live receipt preview image.
-    const merchantInput = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Store or merchant' });
+    const merchantInput = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Store' });
     expect(merchantInput.value).toBe('MİGROS');
     const previewImg = screen.getByRole<HTMLImageElement>('img', { name: /Generated receipt preview for MİGROS/ });
     expect(previewImg.src).toContain('data:image/svg+xml');
@@ -50,12 +50,12 @@ describe('Receipt scanner', () => {
     expect(decodeURIComponent(previewImg.src)).toContain('463.90');
 
     // Edit first product name and verify live preview updates.
-    const firstItem = screen.getByRole<HTMLInputElement>('textbox', { name: 'Product 1 name' });
+    const firstItem = screen.getByRole<HTMLInputElement>('textbox', { name: 'Item 1 name' });
     fireEvent.change(firstItem, { target: { value: 'Organik Süt 1L' } });
     expect(decodeURIComponent(previewImg.src)).toContain('Organik Süt 1L');
 
     // Confirm and save.
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm & save receipt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save receipt' }));
     await waitFor(() => expect(importReceipt).toHaveBeenCalledTimes(1));
     expect(importReceipt.mock.calls[0][0]).toMatchObject({
       sourcePaths: ['C:\\Scans\\migros_receipt.jpg'],
@@ -72,7 +72,7 @@ describe('Receipt scanner', () => {
     const parse = vi.spyOn(client, 'parseReceipt');
     const importReceipt = vi.spyOn(client, 'importReceipt');
     act(() => requestImport('receipt'));
-    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    await screen.findByRole('textbox', { name: 'Store' });
     expect(screen.getByRole('button', { name: 'Remove photo 1' })).toHaveProperty('disabled', true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Add photos' }));
@@ -87,8 +87,8 @@ describe('Receipt scanner', () => {
     await waitFor(() => expect(parse).toHaveBeenCalledTimes(3));
     expect(parse.mock.calls[2][0].paths).toEqual([both[1], both[0]]);
 
-    await screen.findByRole('textbox', { name: 'Store or merchant' });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm & save receipt' }));
+    await screen.findByRole('textbox', { name: 'Store' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save receipt' }));
     await waitFor(() => expect(importReceipt).toHaveBeenCalledTimes(1));
     expect(importReceipt.mock.calls[0][0].sourcePaths).toEqual([both[1], both[0]]);
   });
@@ -99,18 +99,18 @@ describe('Receipt scanner', () => {
     const parse = vi.spyOn(client, 'parseReceipt');
     const importReceipt = vi.spyOn(client, 'importReceipt');
     act(() => requestImport('receipt'));
-    await screen.findByRole('textbox', { name: 'Store or merchant' });
-    expect(screen.queryByRole('textbox', { name: 'Product 1 translation' })).toBeNull();
+    await screen.findByRole('textbox', { name: 'Store' });
+    expect(screen.queryByRole('textbox', { name: 'Item 1 translation' })).toBeNull();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Translate products to' }), { target: { value: 'en' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Translate items to' }), { target: { value: 'en' } });
     await waitFor(() => expect(parse).toHaveBeenLastCalledWith(expect.objectContaining({ translateTo: 'en' })));
-    const translation = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Product 1 translation' });
+    const translation = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Item 1 translation' });
     expect(translation.value).toBe('Whole Milk 1L');
     const preview = screen.getByRole<HTMLImageElement>('img', { name: /Generated receipt preview/ });
     expect(decodeURIComponent(preview.src)).toContain('Whole Milk 1L');
     expect(localStorage.getItem('folio.receiptTranslateTo')).toBe('en');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm & save receipt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save receipt' }));
     await waitFor(() => expect(importReceipt).toHaveBeenCalledTimes(1));
     expect(importReceipt.mock.calls[0][0].receipt.items[0]).toMatchObject({ name: 'Tam Yağlı Süt 1L', translation: 'Whole Milk 1L' });
     localStorage.removeItem('folio.receiptTranslateTo');
@@ -149,13 +149,13 @@ describe('Receipt scanner', () => {
     const client = setup();
     const parse = vi.spyOn(client, 'parseReceipt');
     act(() => requestImport('receipt'));
-    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    await screen.findByRole('textbox', { name: 'Store' });
     const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Receipt language' });
     expect(select.selectedOptions[0].textContent).toBe('Auto-detect: Türkçe (Turkish)');
 
     fireEvent.change(select, { target: { value: 'bg' } });
     await waitFor(() => expect(parse).toHaveBeenLastCalledWith(expect.objectContaining({ sourceLanguage: 'bg' })));
-    await screen.findByRole('textbox', { name: 'Store or merchant' });
+    await screen.findByRole('textbox', { name: 'Store' });
     expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Receipt language' }).value).toBe('bg');
   });
 });

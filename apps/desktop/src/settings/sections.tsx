@@ -7,8 +7,8 @@ import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from '
 
 const THEMES: { id: ThemePref; label: string }[] = [
   { id: 'system', label: 'System' },
-  { id: 'vellum', label: 'Vellum' },
-  { id: 'slate', label: 'Slate' },
+  { id: 'vellum', label: 'Light' },
+  { id: 'slate', label: 'Dark' },
 ];
 
 export function GeneralSection() {
@@ -54,7 +54,7 @@ export function GeneralSection() {
               void save('thumbs', (s) => ({ ...s, hideThumbnails: hide }), hide ? 'Thumbnails hidden' : 'Thumbnails shown');
             }}
           >
-            <span className="set-strong">Hide thumbnails when presenting</span>
+            <span className="set-strong">Hide thumbnails</span>
             <span className="set-hint">Replace cover previews with file format badges.</span>
           </Checkbox>
           <SaveNote note={note} at="thumbs" />
@@ -102,7 +102,7 @@ export function ImportSection() {
   return (
     <section className="set-group" aria-labelledby="set-h-watch">
       <h3 id="set-h-watch">Watch folder</h3>
-      <p>Auto-copy new files from a folder (like a scanner output) without modifying originals.</p>
+      <p>Copies new files from a folder, such as a scanner’s output, into Folio.</p>
       {watch.isPending ? (
         <p className="subtle">Checking…</p>
       ) : watch.isError ? (

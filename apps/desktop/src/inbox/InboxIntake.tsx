@@ -17,10 +17,11 @@ import {
 } from '../import/quickImport';
 import { enterPassword } from '../reader/actions';
 import type { Catalog } from '../library/items';
-import { Button, CategoryPill, Icon, IconButton, isTyping, modalOpen } from '../ui';
+import { Button, CategoryPill, Icon, IconButton, MOD_KEY, isTyping, modalOpen } from '../ui';
 import './inboxIntake.css';
 
 const FORMATS = ['PDF', 'JPG', 'PNG', 'WEBP', 'TIFF', 'TXT'];
+const PASTE_KEY = MOD_KEY === '⌘' ? '⌘V' : 'Ctrl+V';
 
 function formatElapsed(ms: number): string {
   const sec = Math.max(0, Math.floor(ms / 1000));
@@ -175,11 +176,9 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
                   ? `Release to quick-import ${dragCount === 1 ? '1 file' : `${dragCount} files`}`
                   : 'Drop files into your Inbox'}
               </span>
-              <span className="qi-hero-sub">
-                {dragActive
-                  ? 'Imports instantly with live preview, text reading, and filing suggestions.'
-                  : 'Drop files or press Ctrl+V to paste an image — imports, reads text, and suggests filing right here.'}
-              </span>
+              {!dragActive && (
+                <span className="qi-hero-sub">Or paste an image ({PASTE_KEY}). Hold Shift to review first.</span>
+              )}
               <span className="qi-formats mono" aria-hidden="true">
                 {FORMATS.join(' · ')}
               </span>
@@ -212,15 +211,11 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
                   {dragActive
                     ? `Release to quick-import ${dragCount === 1 ? '1 file' : `${dragCount} files`}`
                     : compact
-                      ? 'Drop, browse, or Ctrl+V'
-                      : 'Drop PDFs or images here for instant import'}
+                      ? `Drop, browse, or ${PASTE_KEY}`
+                      : 'Drop PDFs or images here'}
                 </span>
-                {!compact && (
-                  <span className="qi-strip-sub trunc">
-                    {dragActive
-                      ? 'Copies into Inbox and runs preview, OCR, and filing right here.'
-                      : 'Press Ctrl+V to paste an image · drop up to 10 loose files, or hold Shift for batch dialog.'}
-                  </span>
+                {!compact && !dragActive && (
+                  <span className="qi-strip-sub trunc">Or paste an image ({PASTE_KEY}). Hold Shift to review first.</span>
                 )}
               </span>
               {!compact && (
@@ -236,7 +231,7 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
             <Button
               icon="clipboard"
               className="qi-paste-btn"
-              title="Paste image from clipboard (Ctrl+V)"
+              title={`Paste image from clipboard (${PASTE_KEY})`}
               aria-label="Paste image from clipboard"
               onClick={() => void pasteFromClipboard(null)}
             >
@@ -269,17 +264,24 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
                 Review
               </Button>
             )}
-            <Button
-              variant={readyNotice.count > 1 ? 'accent' : 'outline'}
-              icon="spark"
-              className="qi-btn"
-              onClick={() => {
-                clearReadyNotice();
-                openOrganizer({ kind: 'inbox' });
-              }}
-            >
-              Organize with AI
-            </Button>
+            {aiProvider === 'off' ? (
+              // The organizer has nothing to do with AI off: point to Settings instead of a dead end.
+              <button type="button" className="qi-ai-link" onClick={() => useApp.getState().openSettings('ai')}>
+                Turn on an AI agent in Settings
+              </button>
+            ) : (
+              <Button
+                variant={readyNotice.count > 1 ? 'accent' : 'outline'}
+                icon="spark"
+                className="qi-btn"
+                onClick={() => {
+                  clearReadyNotice();
+                  openOrganizer({ kind: 'inbox' });
+                }}
+              >
+                Organize with AI
+              </Button>
+            )}
             <IconButton
               icon="close"
               size={12}
@@ -302,7 +304,7 @@ export function InboxIntake({ emptyInbox = false }: { emptyInbox?: boolean }) {
                   ? `Processing ${activeCount === 1 ? '1 file' : `${activeCount} files`}`
                   : settleCount === 1
                     ? 'Added to Inbox'
-                    : `${settleCount} items`}
+                    : `${settleCount} files`}
             </span>
             {showWaveProgress && waveDone > 0 && (
               <span className="qi-wave-done mono">{waveDone} ready</span>
@@ -499,7 +501,7 @@ function IntakeCard({ item, index, now, stages, catalog, compact }: IntakeCardPr
                 )}
                 {item.phase === 'error' && item.documentId && (
                   <Button className="qi-btn" icon="refresh" onClick={() => void retryQuickItem(item.key)}>
-                    Retry
+                    Try again
                   </Button>
                 )}
                 <IconButton

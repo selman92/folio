@@ -88,8 +88,8 @@ describe('app frame', () => {
   it('opens the settings and manage hosts from the topbar and sidebar; Escape closes them', async () => {
     renderApp();
     const nav = screen.getByRole('navigation', { name: 'Library navigation' });
-    fireEvent.click(await within(nav).findByRole('button', { name: 'Manage Ada Kaya…' }));
-    const manage = screen.getByRole('dialog', { name: /Ada Kaya/ });
+    fireEvent.click(await within(nav).findByRole('button', { name: 'Edit Ada Kaya…' }));
+    const manage = screen.getByRole('dialog', { name: 'Edit person' });
     fireEvent.keyDown(manage, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(useApp.getState().manage).toBeNull();
@@ -301,7 +301,7 @@ describe('keyboard: layers, shortcuts and focus', () => {
     expect(document.activeElement?.textContent).toMatch(/^Library/);
     ada.focus();
     fireEvent.keyDown(ada, { key: 'ArrowRight' });
-    expect(document.activeElement).toBe(within(nav()).getByRole('button', { name: 'Manage Ada Kaya…' }));
+    expect(document.activeElement).toBe(within(nav()).getByRole('button', { name: 'Edit Ada Kaya…' }));
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
     expect(document.activeElement).toBe(ada);
     fireEvent.click(ada);
@@ -338,13 +338,29 @@ describe('keyboard: layers, shortcuts and focus', () => {
     }
   });
 
+  it('at 1093px split collapses the inspector so the reader keeps its width; gallery gets it back', async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({
+      matches: q === '(max-width: 1279px)', media: q, addEventListener() {}, removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderApp();
+      await openLibrary();
+      await waitFor(() => expect(useApp.getState().inspectorOpen).toBe(false));
+      act(() => useApp.getState().setLayout('gallery'));
+      await waitFor(() => expect(useApp.getState().inspectorOpen).toBe(true));
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
   it('keeps focus nearby when the focused control is removed', async () => {
     renderApp();
     const list = await openLibrary();
     const rows = await within(list).findAllByRole('button', { name: /^(IMG_4821|Residence 04)/ });
     rows[0].focus();
     fireEvent.keyDown(rows[0], { key: 'ArrowDown', shiftKey: true });
-    const bar = await screen.findByRole('group', { name: '2 files selected' });
+    const bar = await screen.findByRole('group', { name: '2 documents selected' });
     const clear = within(bar).getAllByRole('button').at(-1)!;
     clear.focus();
     act(() => useApp.getState().setSelection([]));
@@ -385,12 +401,12 @@ describe('keyboard and batch actions', () => {
     fireEvent.keyDown(rows[0], { key: 'ArrowDown' });
     await waitFor(() => expect(document.activeElement?.getAttribute('data-doc-id')).toBe('d_residence'));
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', shiftKey: true });
-    const bar = await screen.findByRole('group', { name: '2 files selected' });
+    const bar = await screen.findByRole('group', { name: '2 documents selected' });
 
     const trash = within(bar).getByRole('button', { name: 'Trash' });
     trash.focus(); // as a real click does
     fireEvent.click(trash);
-    const toast = await screen.findByText('2 files moved to Trash');
+    const toast = await screen.findByText('2 documents moved to Trash');
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(8));
     // The bar went away with the documents: focus continues in the list, not on a header chip.
     await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
@@ -406,7 +422,7 @@ describe('keyboard and batch actions', () => {
     fireEvent.keyDown(first, { key: 'End' });
     await waitFor(() => expect(document.activeElement).toBe(within(list).getAllByRole('listitem').at(-1)!.querySelector('[data-focus]')));
     fireEvent.keyDown(document.activeElement!, { key: 'Delete' });
-    await screen.findByText('1 file moved to Trash');
+    await screen.findByText('1 document moved to Trash');
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(9));
     await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
   });

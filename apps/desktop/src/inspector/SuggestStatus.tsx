@@ -56,7 +56,7 @@ export function SuggestStatus({
     const elapsed = Math.max(0, Math.floor((now - job.startedAt) / 1000));
     const provider = ai?.provider === 'cli' ? agentName(ai.cliPreset, ai.cliCommand) : null;
     const label = job.paused
-      ? 'Queued — processing is paused'
+      ? 'Queued: processing is paused'
       : job.phase === 'queued'
         ? provider
           ? `Queued for ${provider}…`

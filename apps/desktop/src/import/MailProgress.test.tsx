@@ -45,12 +45,12 @@ function setup() {
   return { client, send };
 }
 
-const bar = () => screen.queryByRole('progressbar', { name: 'Mail import progress' });
+const bar = () => screen.queryByRole('progressbar', { name: 'Email import progress' });
 /** The dock over the sidebar footer (the live region repeats its words for screen readers). */
 const dock = () => within(screen.getByRole('region', { name: 'Import progress' }));
 const said = () => document.querySelector('p.sr-only[aria-live]:not([role])')!.textContent;
 
-describe('Mail import indicator', () => {
+describe('Email import indicator', () => {
   it('is not there when idle, then shows a run with its counts and a labelled bar', async () => {
     const { send } = setup();
     await settle(); // the first getMailProgress (null)
@@ -59,14 +59,14 @@ describe('Mail import indicator', () => {
 
     // Before the mailbox is listed: no total, an indeterminate bar.
     await send({ imported: 0, messages: 0, total: null });
-    expect(dock().getByText('Importing from mail')).toBeTruthy();
+    expect(dock().getByText('Importing from email')).toBeTruthy();
     expect(dock().getByText('Looking through the mailbox…')).toBeTruthy();
-    expect(said()).toBe('Importing from mail');
+    expect(said()).toBe('Importing from email');
     expect(bar()!.hasAttribute('value')).toBe(false);
 
     await send({});
     expect(dock().getByText('12 of 100 documents · 340 of 1,200 emails')).toBeTruthy();
-    expect(said()).toBe('Importing from mail'); // not every tick
+    expect(said()).toBe('Importing from email'); // not every tick
     // The emails are further along (28%) than the documents (12%): the bar follows them.
     expect(bar()!.getAttribute('value')).toBe('28');
     expect(bar()!.getAttribute('max')).toBe('100');
@@ -77,9 +77,9 @@ describe('Mail import indicator', () => {
     await send({});
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await send({ running: false, imported: 100, stopped: 'cap' });
-    expect(dock().getByText('Imported from mail')).toBeTruthy();
-    expect(dock().getByText(/^100 imported · 1 duplicate\. Reached 100 limit/)).toBeTruthy();
-    expect(said()).toMatch(/^Imported from mail\. 100 imported/);
+    expect(dock().getByText('Imported from email')).toBeTruthy();
+    expect(dock().getByText(/^100 imported · 1 duplicate\. Reached the limit of 100/)).toBeTruthy();
+    expect(said()).toMatch(/^Imported from email\. 100 imported/);
     expect(bar()).toBeNull();
     act(() => vi.advanceTimersByTime(OUTCOME_MS));
     expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
@@ -87,7 +87,7 @@ describe('Mail import indicator', () => {
     await send({ startedAt: 2 });
     await send({ startedAt: 2, running: false, stopped: 'interrupted', error: 'the mail server did not answer in time' });
     act(() => vi.advanceTimersByTime(OUTCOME_MS * 10));
-    expect(dock().getByText('Mail import stopped early')).toBeTruthy();
+    expect(dock().getByText('Email import stopped early')).toBeTruthy();
     expect(dock().getByText(/Stopped early: the mail server did not answer in time\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('region', { name: 'Import progress' })).toBeNull();
@@ -112,7 +112,7 @@ describe('Mail import indicator', () => {
     const { client, send } = setup();
     const stop = vi.spyOn(client, 'stopMailImport');
     await send({});
-    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Stop importing from mail' });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Stop importing from email' });
     fireEvent.click(button);
     fireEvent.click(button);
     expect(stop).toHaveBeenCalledTimes(1);
@@ -123,10 +123,10 @@ describe('Mail import indicator', () => {
   it('a new-mail check has no Stop; clicking the text opens Settings > Mail', async () => {
     const { send } = setup();
     await send({ past: false, cap: null, imported: 2, messages: 3, total: 5 });
-    expect(dock().getByText('Importing from new mail')).toBeTruthy();
+    expect(dock().getByText('Importing new email')).toBeTruthy();
     expect(dock().getByText('2 documents · 3 of 5 emails')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Stop importing from mail' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Importing from new mail/ }));
+    expect(screen.queryByRole('button', { name: 'Stop importing from email' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Importing new email/ }));
     expect(useApp.getState().settings).toBe('mail');
   });
 

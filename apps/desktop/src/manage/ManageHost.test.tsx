@@ -30,17 +30,17 @@ const closed = () => waitFor(() => expect(useApp.getState().manage).toBeNull());
 
 describe('manage dialog', () => {
   it.each([
-    ['folder', 'f_home', 'Home', 3],
-    ['category', 'c_contract', 'Contract', 1],
-    ['tag', 't_signed', 'Signed', 2],
-    ['person', 'p_emre', 'Emre Kaya', 1],
-    ['savedView', 'v_tax_2026', 'Tax 2026', 0],
-  ] as const)('dry-runs a %s delete, changes nothing before confirm, then deletes with undo', async (kind, id, name, count) => {
+    ['folder', 'f_home'],
+    ['category', 'c_contract'],
+    ['tag', 't_signed'],
+    ['person', 'p_emre'],
+    ['savedView', 'v_tax_2026'],
+  ] as const)('dry-runs a %s delete, changes nothing before confirm, then deletes with undo', async (kind, id) => {
     const { client, deleteEntity } = setup({ kind, id });
-    await screen.findByRole('dialog', { name: new RegExp(name) });
+    await screen.findByRole('dialog', { name: `Edit ${kind === 'savedView' ? 'view' : kind}` });
     click('Delete…');
     expect(document.activeElement?.tagName).toBe('H3'); // the destructive button is never focused for you
-    expect(await screen.findByText(String(count))).toBeTruthy();
+    expect(await screen.findByText('You can undo this.')).toBeTruthy();
     expect(deleteEntity).toHaveBeenCalledTimes(1);
     expect(deleteEntity.mock.calls[0][0]).toMatchObject({ kind, id, dryRun: true });
     expect((await listOf(client, kind)).some((x) => x.id === id)).toBe(true);
@@ -54,8 +54,9 @@ describe('manage dialog', () => {
 
   it('previews a tag merge, changes nothing before confirm, then merges', async () => {
     const { client, deleteEntity } = setup({ kind: 'tag', id: 't_rent' });
-    await screen.findByRole('dialog', { name: /Rent/ });
+    await screen.findByRole('dialog', { name: 'Edit tag' });
     click('Merge into…');
+    expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: 'Merge into' }), { target: { value: 't_signed' } });
     expect(await screen.findByText(/tagged “Rent” is tagged “Signed” instead/)).toBeTruthy();
     expect(deleteEntity.mock.calls.every(([r]) => r.dryRun)).toBe(true);
@@ -64,14 +65,13 @@ describe('manage dialog', () => {
     click('Merge into “Signed”');
     await closed();
     expect((await client.getDocument('d_lease')).tagIds).toEqual(['t_signed']);
-    expect(useApp.getState().toast?.message).toBe('Merged “Rent” into “Signed”. 1 document changed.');
+    expect(useApp.getState().toast?.message).toBe('Merged “Rent” into “Signed”. 1 document changed');
   });
 
   it('merges people, moves the scope to the survivor, and Undo restores the links', async () => {
     useApp.getState().setScope({ kind: 'person', id: 'p_ada' });
     const { client } = setup({ kind: 'person', id: 'p_ada' });
-    await screen.findByRole('dialog', { name: /Ada Kaya/ });
-    expect(screen.getByText(/not an account/)).toBeTruthy();
+    await screen.findByRole('dialog', { name: 'Edit person' });
     click('Merge into…');
     fireEvent.change(screen.getByRole('combobox', { name: 'Merge into' }), { target: { value: 'p_selman' } });
     expect(await screen.findByText(/aliases become aliases of “Selman Kaya”/)).toBeTruthy();
@@ -88,9 +88,9 @@ describe('manage dialog', () => {
   it('deleting a folder keeps its documents and moves the scope off it', async () => {
     useApp.getState().setScope({ kind: 'folder', id: 'f_home' });
     const { client } = setup({ kind: 'folder', id: 'f_home' });
-    await screen.findByRole('dialog', { name: /Home/ });
+    await screen.findByRole('dialog', { name: 'Edit folder' });
     click('Delete…');
-    expect(await screen.findByText(/move to the top level\. No document is deleted\./)).toBeTruthy();
+    expect(await screen.findByText(/will move to the top level\./)).toBeTruthy();
     click('Delete folder');
     await closed();
     expect(useApp.getState().scope).toEqual({ kind: 'library' });
@@ -102,7 +102,7 @@ describe('manage dialog', () => {
   it('retargets or drops filter chips that point at a merged or deleted entity', async () => {
     useApp.getState().setFilters({ ...emptyFilters(), tagIds: ['t_rent'], categoryIds: ['c_report'] });
     setup({ kind: 'tag', id: 't_rent' });
-    await screen.findByRole('dialog', { name: /Rent/ });
+    await screen.findByRole('dialog', { name: 'Edit tag' });
     click('Merge into…');
     fireEvent.change(screen.getByRole('combobox', { name: 'Merge into' }), { target: { value: 't_paid' } });
     await screen.findByText(/tagged “Rent”/);
@@ -111,7 +111,7 @@ describe('manage dialog', () => {
     expect(useApp.getState().filters.tagIds).toEqual(['t_paid']);
 
     useApp.getState().setManage({ kind: 'category', id: 'c_report' });
-    await screen.findByRole('dialog', { name: /Report/ });
+    await screen.findByRole('dialog', { name: 'Edit category' });
     click('Delete…');
     await screen.findByText(/loses the category “Report”/);
     click('Delete category');
@@ -122,7 +122,7 @@ describe('manage dialog', () => {
   it('a rename onto an existing tag name is an error that offers the merge instead', async () => {
     const { client, deleteEntity } = setup({ kind: 'tag', id: 't_rent' });
     const saveTag = vi.spyOn(client, 'saveTag');
-    await screen.findByRole('dialog', { name: /Rent/ });
+    await screen.findByRole('dialog', { name: 'Edit tag' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: '  PAID ' } });
     click('Save');
     expect(screen.getByRole('alert').textContent).toContain('A tag named “Paid” already exists.');
@@ -135,10 +135,10 @@ describe('manage dialog', () => {
 
   it('renames in place, keeping the category colour', async () => {
     const { client } = setup({ kind: 'category', id: 'c_contract' });
-    await screen.findByRole('dialog', { name: /Contract/ });
+    await screen.findByRole('dialog', { name: 'Edit category' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Contracts' } });
     click('Save');
-    expect(await screen.findByText('Renamed to “Contracts”.')).toBeTruthy();
+    expect(await screen.findByText('Renamed to “Contracts”')).toBeTruthy();
     expect((await client.getSidebar()).categories.find((c) => c.id === 'c_contract')).toMatchObject({ name: 'Contracts', color: '#B84A27' });
   });
 
@@ -147,7 +147,7 @@ describe('manage dialog', () => {
     const inner = await client.saveFolder({ name: 'home', parentId: 'f_finance' });
     await client.saveFolder({ name: 'Deeper', parentId: inner.id });
     setup({ kind: 'folder', id: inner.id }, client);
-    await screen.findByRole('dialog', { name: /home/ });
+    await screen.findByRole('dialog', { name: 'Edit folder' });
     const location = screen.getByRole('combobox', { name: 'Location' });
     expect(within(location).queryByText('Finance / home / Deeper')).toBeNull();
     fireEvent.change(location, { target: { value: '' } });
@@ -159,7 +159,7 @@ describe('manage dialog', () => {
     const client = createMockClient();
     const aunt = await client.savePerson({ name: 'Ada Kaya', note: 'Aunt, Izmir', aliases: [] });
     setup({ kind: 'person', id: 'p_ada' }, client);
-    await screen.findByRole('dialog', { name: /Ada Kaya/ });
+    await screen.findByRole('dialog', { name: 'Edit person' });
     expect(screen.getByRole('note').textContent).toContain('Also named “Ada Kaya”: Ada Kaya (Aunt, Izmir).');
     click('Merge into…');
     const options = within(screen.getByRole('combobox', { name: 'Merge into' })).getAllByRole('option').map((o) => o.textContent);
@@ -167,7 +167,7 @@ describe('manage dialog', () => {
 
     cleanup();
     setup({ kind: 'person', id: aunt.id }, client);
-    await screen.findByRole('dialog', { name: /Ada Kaya/ });
+    await screen.findByRole('dialog', { name: 'Edit person' });
     click('Merge into…');
     const back = within(screen.getByRole('combobox', { name: 'Merge into' })).getAllByRole('option').map((o) => o.textContent);
     expect(back).toContain('Ada Kaya (3 documents)');
@@ -178,13 +178,13 @@ describe('manage dialog', () => {
     await client.deleteEntity({ kind: 'tag', id: 't_tax2026', dryRun: false, mutationId: 'm1' });
     const save = vi.spyOn(client, 'saveSavedView');
     setup({ kind: 'savedView', id: 'v_tax_2026' }, client);
-    await screen.findByRole('dialog', { name: /Tax 2026/ });
+    await screen.findByRole('dialog', { name: 'Edit view' });
     expect(screen.getByRole('note').textContent).toContain('a tag it uses no longer exists');
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Taxes' } });
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     click('Remove filter Missing tag');
     click('Save');
-    await screen.findByText('Renamed to “Taxes”.');
+    await screen.findByText('Renamed to “Taxes”');
     expect(save.mock.calls[0][0].filters.tagIds).toEqual([]);
   });
 
@@ -194,7 +194,7 @@ describe('manage dialog', () => {
     const list = await screen.findByRole('dialog', { name: 'Tags and categories' });
     fireEvent.click(await within(list).findByRole('button', { name: 'Rent, 1 document' }));
     expect(useApp.getState().manage).toEqual({ kind: 'tag', id: 't_rent' });
-    fireEvent.keyDown(await screen.findByRole('dialog', { name: /Tag “Rent”/ }), { key: 'Escape' });
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Edit tag' }), { key: 'Escape' });
     fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Tags and categories' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
   });

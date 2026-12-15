@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useApp, type Layout, type ThemePref } from '../app/state';
+import { useApp, useMedia, type Layout } from '../app/state';
 import { Button, Icon, IconButton, Kbd, MOD_KEY, OptionMenu, isTyping, modalOpen, type IconName, type MenuOption } from '../ui';
 import { requestImport } from '../import/actions';
 import './shell.css';
@@ -9,19 +9,14 @@ const LAYOUTS: [Layout, IconName, string][] = [
   ['gallery', 'grid', 'Gallery view'],
   ['list', 'list', 'List view'],
 ];
-const THEMES: { id: ThemePref; label: string }[] = [
-  { id: 'system', label: 'System' },
-  { id: 'vellum', label: 'Vellum' },
-  { id: 'slate', label: 'Slate' },
-];
 const ADD: MenuOption[] = [
   { id: 'files', label: 'Files…', icon: 'plus' },
   { id: 'folder', label: 'Folder…', icon: 'folderPlus' },
 ];
 const SCAN: MenuOption[] = [
-  { id: 'receipt', label: 'Scan receipt…', icon: 'spark', hint: 'Parse items' },
+  { id: 'receipt', label: 'Scan receipt…', icon: 'spark', hint: 'Itemized' },
   { id: 'scan', label: 'Scan document…', icon: 'scan', hint: 'Multi-page' },
-  { id: 'phone', label: 'Capture from phone…', icon: 'phone', hint: 'Same Wi-Fi' },
+  { id: 'phone', label: 'From phone…', icon: 'phone', hint: 'Same Wi-Fi' },
 ];
 
 /** Add files: a small menu, Files… or Folder…, each straight to its native picker. */
@@ -65,13 +60,15 @@ export function Topbar() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const themeLabel = THEMES.find((t) => t.id === theme)?.label;
+  // The switch flips whatever is showing; System stays available in Settings › General.
+  const osDark = useMedia('(prefers-color-scheme: dark)');
+  const dark = theme === 'slate' || (theme === 'system' && osDark);
   return (
     <div className="shell-topbar">
       <IconButton
         id="app-nav-toggle"
         className="shell-nav-toggle"
-        icon="lib"
+        icon="menu"
         label="Library navigation"
         aria-expanded={navOpen}
         aria-controls="app-sidebar"
@@ -90,7 +87,7 @@ export function Topbar() {
               setQuery('');
             }
           }}
-          placeholder="Search text, clauses, people, or IDs…"
+          placeholder="Search documents…"
           aria-label="Search documents"
           aria-keyshortcuts={MOD_KEY === '⌘' ? 'Meta+K' : 'Control+K'}
         />
@@ -105,7 +102,7 @@ export function Topbar() {
             }}
           />
         ) : (
-          <Kbd>{MOD_KEY}K</Kbd>
+          <Kbd>{MOD_KEY === '⌘' ? '⌘K' : `${MOD_KEY} K`}</Kbd>
         )}
       </label>
       <div className="shell-topbar-right">
@@ -114,12 +111,12 @@ export function Topbar() {
             <IconButton key={value} icon={icon} label={label} size={14} active={layout === value} onClick={() => setLayout(value)} />
           ))}
         </div>
-        <OptionMenu label="Theme" options={THEMES} value={[theme]} onChange={([t]) => setTheme(t as ThemePref)}>
-          <Button className="shell-theme" aria-label={`Theme: ${themeLabel}`}>
-            <span className="shell-theme-dot" aria-hidden="true" />
-            <span className="shell-label">{themeLabel}</span>
-          </Button>
-        </OptionMenu>
+        <IconButton
+          icon={dark ? 'sun' : 'moon'}
+          label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+          size={15}
+          onClick={() => setTheme(dark ? 'vellum' : 'slate')}
+        />
         <IconButton icon="settings" label="Settings" size={15} onClick={() => openSettings()} />
         <OptionMenu label="Scan" menu options={SCAN} value={[]} onChange={([kind]) => requestImport(kind as 'scan' | 'receipt' | 'phone')}>
           <Button icon="scan" aria-label="Scan">

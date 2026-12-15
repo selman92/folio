@@ -19,8 +19,8 @@ import {
 
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'No automatic suggestions.' },
-  { id: 'rules', label: 'Rules only (on this device)', hint: 'Local keyword & date rules only.' },
-  { id: 'cli', label: 'Installed CLI agent', hint: 'Use an installed AI CLI (Claude, Codex, agy, Gemini, etc.).' },
+  { id: 'rules', label: 'Basic rules (on this device)', hint: 'Keyword and date rules. Nothing leaves this computer.' },
+  { id: 'cli', label: 'AI agent', hint: 'Uses an AI app installed on this computer.' },
 ];
 
 const PRESETS: { id: CliPreset; label: string }[] = [
@@ -85,7 +85,7 @@ export function AiSection() {
     if (p === 'cli') return setChoice('cli');
     setChoice(null);
     void save('provider', (s) => ({ ...s, ai: { ...s.ai, provider: p, disclosureAcceptedAt: null } }),
-      p === 'off' ? 'Suggestions are off' : 'Rules only: nothing leaves this computer');
+      p === 'off' ? 'Suggestions are off' : 'Basic rules: nothing leaves this computer');
   };
 
   return (
@@ -93,7 +93,8 @@ export function AiSection() {
       <section className="set-group" aria-labelledby="set-h-ai">
         <h3 id="set-h-ai">AI suggestions</h3>
         <p>Suggest titles, folders, categories, and tags on import.</p>
-        <CurrentState ai={ai} />
+        {/* Off and Basic rules need no status line once the radio shows them; an agent's or an unconfirmed pick's does. */}
+        {(ai.provider === 'cli' || shown !== ai.provider) && <CurrentState ai={ai} />}
         <fieldset className="set-field">
           <legend>Provider</legend>
           {PROVIDERS.map((p) => (
@@ -111,9 +112,9 @@ export function AiSection() {
       </section>
 
       <section className="set-group" aria-labelledby="set-h-lang">
-        <h3 id="set-h-lang">Organization &amp; title language</h3>
+        <h3 id="set-h-lang">Languages</h3>
         <label className="set-label-block">
-          <span className="set-label">Organization language</span>
+          <span className="set-label">Folders, categories and tags</span>
           <select
             className="set-input"
             value={ai.taxonomyLanguage || 'en'}
@@ -130,13 +131,12 @@ export function AiSection() {
               <option key={l.code} value={l.code}>{l.label}</option>
             ))}
           </select>
-          <span className="set-hint">Used for all suggested folders, categories, tags, and roles.</span>
         </label>
         <SaveNote note={note} at="taxonomyLanguage" />
         <TranslateCatalog taxonomyLanguage={ai.taxonomyLanguage || 'en'} />
 
         <fieldset className="set-field">
-          <legend>Taxonomy strictness</legend>
+          <legend>New folders and categories</legend>
           <div className="set-seg">
             <label>
               <input
@@ -147,11 +147,11 @@ export function AiSection() {
                   void save(
                     'taxonomyStrict',
                     (s) => ({ ...s, ai: { ...s.ai, taxonomyStrict: false } }),
-                    'Reuses existing folders and categories first, suggests new when needed',
+                    'New folders and categories allowed',
                   )
                 }
               />
-              Reuse first, suggest new
+              Allow new
             </label>
             <label>
               <input
@@ -162,28 +162,27 @@ export function AiSection() {
                   void save(
                     'taxonomyStrict',
                     (s) => ({ ...s, ai: { ...s.ai, taxonomyStrict: true } }),
-                    'Strict: existing folders & categories only',
+                    'Existing folders and categories only',
                   )
                 }
               />
-              Strict (existing only)
+              Existing only
             </label>
           </div>
         </fieldset>
         <SaveNote note={note} at="taxonomyStrict" />
 
         <label className="set-label-block">
-          <span className="set-label">Document title language</span>
+          <span className="set-label">Titles</span>
           <select
             className="set-input"
-            aria-label="Document title language (Suggested name language)"
             value={ai.titleLanguage === 'auto' ? '' : ai.titleLanguage}
             onChange={(e) => {
               const titleLanguage = e.target.value;
               void save(
                 'titleLanguage',
                 (s) => ({ ...s, ai: { ...s.ai, titleLanguage } }),
-                titleLanguage ? `Suggested names will use ${titleLanguageLabel(titleLanguage)}` : 'Suggested names will match each document’s language',
+                titleLanguage ? `Titles will use ${titleLanguageLabel(titleLanguage)}` : 'Titles will match each document’s language',
               );
             }}
           >
@@ -436,7 +435,7 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
       if (mergedCount === 1 && undoIds.length === 1) {
         showToast(`Merged “${ordered[0].sources[0].name}” into “${ordered[0].target.name}”`, undoIds[0]);
       } else if (mergedCount > 0) {
-        showToast(`Merged ${mergedCount} bilingual duplicate${mergedCount === 1 ? '' : 's'}`);
+        showToast(`Merged ${mergedCount} duplicate${mergedCount === 1 ? '' : 's'}`);
       }
     } catch (e) {
       if (undoIds.length > 0) {
@@ -474,7 +473,7 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
 
   return (
     <section className="set-group" aria-labelledby="set-h-cleanup">
-      <h3 id="set-h-cleanup">Bilingual duplicate cleanup</h3>
+      <h3 id="set-h-cleanup">Duplicates across languages</h3>
       <p>Merge split folders, categories, and tags across languages.</p>
 
       {error && (
@@ -486,7 +485,7 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
           <span className="set-cleanup-done-text">
             {lastMerge.partial
               ? `Merged ${lastMerge.count} ${lastMerge.count === 1 ? 'duplicate' : 'duplicates'} before an error occurred.`
-              : `Merged ${lastMerge.count} bilingual ${lastMerge.count === 1 ? 'duplicate' : 'duplicates'}.`}
+              : `Merged ${lastMerge.count} ${lastMerge.count === 1 ? 'duplicate' : 'duplicates'}`}
           </span>
           <Button onClick={() => void undoMerge()} disabled={busy}>
             Undo merge
@@ -514,7 +513,7 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
                       {group.sources.map((s) => `“${s.name}” (${s.documentCount})`).join(' + ')}
                     </span>
                     <span className="set-cleanup-target">
-                      → Merge into {group.target.name} ({group.target.documentCount} {group.target.documentCount === 1 ? 'doc' : 'docs'})
+                      → Merge into {group.target.name} ({group.target.documentCount} {group.target.documentCount === 1 ? 'document' : 'documents'})
                     </span>
                   </span>
                 </Checkbox>
@@ -523,7 +522,7 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
           </div>
           <div className="set-row">
             <Button variant="primary" disabled={selectedCount === 0 || busy} onClick={() => void runMerge()}>
-              Merge {selectedCount} selected (Undoable)
+              Merge {selectedCount} selected
             </Button>
           </div>
         </>
@@ -539,8 +538,8 @@ function CurrentState({ ai }: { ai: AiSettings }) {
       ? ['cloud', `Sends text to ${agentName(ai.cliPreset, ai.cliCommand)}`,
         `Active${ai.disclosureAcceptedAt ? ` since ${when(ai.disclosureAcceptedAt)}` : ''} · sends extracted text to cloud.`]
       : ai.provider === 'rules'
-        ? ['local', 'On this device', 'Local rules only. Nothing leaves this device.']
-        : ['off', 'Off', 'Suggestions disabled.'];
+        ? ['local', 'Basic rules', 'Nothing leaves this computer.']
+        : ['off', 'Off', 'No suggestions.'];
   return (
     <div className="set-state" data-tone={tone}>
       <span className="set-dot" aria-hidden="true" />
@@ -641,13 +640,13 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       <p className="set-cli-note">
         <Icon name="alert" size={14} />
         <span>
-          Sends page text and catalog names to {name} (kept-local items stay local).
+          Sends page text and catalog names to {name}, except what you list under “Never send to an AI agent”.
         </span>
       </p>
       {!on && (
         <div className="set-row">
           <Button variant="accent" disabled={!canEnable} onClick={() => setConfirming(true)}>
-            Turn on and send text to {name}
+            Turn on {name}…
           </Button>
           <SaveNote note={note} at="enable" />
         </div>
@@ -660,10 +659,10 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
       )}
       {confirming && (
         <ConfirmDialog
-          title={`Enable ${name}?`}
-          body={`Folio will run ${name} locally and send extracted page text and catalog names to its cloud provider. Kept-local items stay local.`}
+          title={`Turn on ${name}?`}
+          body={`Folio will run ${name} on this computer. It sends page text and catalog names to its cloud provider, except what you list under “Never send to an AI agent”.`}
           detail={preset === 'custom' ? command.trim() : (info(preset)?.path ?? undefined)}
-          confirmLabel={`Enable ${name}`}
+          confirmLabel={`Turn on ${name}`}
           confirmVariant="accent"
           icon="alert"
           onConfirm={() => {
@@ -686,8 +685,8 @@ function Exclusions({ ai, save, note }: { ai: AiSettings; save: Save; note: Note
 
   return (
     <section className="set-group" aria-labelledby="set-h-local">
-      <h3 id="set-h-local">Keep local</h3>
-      <p>Never sent to cloud AI agents.</p>
+      <h3 id="set-h-local">Never send to an AI agent</h3>
+      <p>Documents in these categories and folders stay on this computer.</p>
       <Picker label="Categories" add="Add category" options={categories} value={ai.excludedCategoryIds} onChange={(ids) => set('excludedCategoryIds', ids)} />
       <SaveNote note={note} at="excludedCategoryIds" />
       <Picker label="Folders" add="Add folder" options={folders} value={ai.excludedFolderIds} onChange={(ids) => set('excludedFolderIds', ids)} />
@@ -698,17 +697,17 @@ function Exclusions({ ai, save, note }: { ai: AiSettings; save: Save; note: Note
 
 function Picker({ label, add, options, value, onChange }: { label: string; add: string; options: MenuOption[]; value: string[]; onChange: (ids: string[]) => void }) {
   return (
-    <div className="set-picker" role="group" aria-label={`${label} kept local`}>
+    <div className="set-picker" role="group" aria-label={`${label} never sent`}>
       <span className="set-label">{label}</span>
       {value.map((id) => {
         const o = options.find((x) => x.id === id);
         return (
-          <Chip key={id} color={o?.color} icon={o?.icon} onRemove={() => onChange(value.filter((v) => v !== id))} removeLabel={`Stop keeping ${o?.label ?? id} local`}>
+          <Chip key={id} color={o?.color} icon={o?.icon} onRemove={() => onChange(value.filter((v) => v !== id))} removeLabel={`Allow sending ${o?.label ?? id}`}>
             {o?.label ?? id}
           </Chip>
         );
       })}
-      <OptionMenu label={`${label} kept local`} options={options} value={value} onChange={onChange} multiple searchable>
+      <OptionMenu label={`${label} never sent`} options={options} value={value} onChange={onChange} multiple searchable>
         <Chip variant="add" onClick={() => {}}>{add}</Chip>
       </OptionMenu>
     </div>

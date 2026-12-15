@@ -1,9 +1,9 @@
 import { useRef, useState, type CSSProperties } from 'react';
 import { useApp } from '../app/state';
-import { emptyFilters, useClient, useSidebar, type Folder, type Scope, type SortOrder } from '../client';
+import { emptyFilters, useClient, useSettings, useSidebar, type Folder, type Scope, type SortOrder } from '../client';
 import { Button, Chip, Dialog, Icon, IconButton, OptionMenu } from '../ui';
 import { applyAllInboxSuggestions, files, saveCurrentView } from './actions';
-import { filterChips } from './filters';
+import { filterChips, hasFilters } from './filters';
 import type { Catalog } from './items';
 
 const NAMED: Record<string, string> = { library: 'Library', inbox: 'Inbox', starred: 'Starred', recent: 'Recent', trash: 'Trash' };
@@ -44,6 +44,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
   const openOrganizer = useApp((s) => s.openOrganizer);
   const client = useClient();
   const { data: sidebar } = useSidebar();
+  const aiOn = (useSettings().data?.ai.provider ?? 'off') !== 'off';
   const [confirmApplyAi, setConfirmApplyAi] = useState(false);
   const [applyingAllAi, setApplyingAllAi] = useState(false);
   const chips = filterChips(filters, catalog);
@@ -68,7 +69,8 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
 
   const canOrganizeInbox = scope.kind === 'inbox' && (count ?? 0) > 0;
   const readySuggestions = scope.kind === 'inbox' ? (sidebar?.inboxReadySuggestions ?? 0) : 0;
-  const canApplyAllAi = scope.kind === 'inbox' && readySuggestions > 0;
+  // Not while the provider is Off, nor while a search or filters hide the documents it would change.
+  const canApplyAllAi = scope.kind === 'inbox' && readySuggestions > 0 && aiOn && !searching && !hasFilters(filters);
   const canReorganizeScope = (scope.kind === 'folder' || scope.kind === 'category') && (count ?? 0) > 0;
   const startOrganize = () => {
     if (scope.kind === 'folder' || scope.kind === 'category') {
@@ -95,11 +97,9 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
           variant="accent"
           className="lib-tool lib-apply-ai-tool"
           disabled={applyingAllAi}
-          title={`Apply recommended AI suggestions to ${files(readySuggestions)} ready in Inbox`}
           onClick={() => setConfirmApplyAi(true)}
         >
-          {applyingAllAi ? 'Applying…' : 'Apply all AI Suggestions'}
-          <span className="lib-apply-ai-count mono">{readySuggestions}</span>
+          {applyingAllAi ? 'Applying…' : `Apply suggestions (${readySuggestions})`}
         </Button>
       )}
       {!split && canOrganizeInbox && (
@@ -109,14 +109,14 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
       )}
       {!split && canReorganizeScope && (
         <Button icon="spark" className="lib-tool lib-ai-tool" onClick={startOrganize}>
-          Reorganize with AI
+          Organize with AI
         </Button>
       )}
       {split && canReorganizeScope && (
         <IconButton
           icon="spark"
           size={14}
-          label={scope.kind === 'category' ? 'Reorganize category with AI' : 'Reorganize folder with AI'}
+          label="Organize with AI"
           className="lib-ai-icon"
           onClick={startOrganize}
         />
@@ -137,7 +137,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
             aria-pressed={sort === 'newest'}
             onClick={() => onSort('newest')}
           >
-            Doc date
+            Date
           </button>
         </div>
       )}
@@ -154,8 +154,9 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
         Filters{chips.length > 0 && <span className="lib-tool-count mono">{chips.length}</span>}
       </Button>
       <OptionMenu label="Sort by" options={sortOptions} value={[sort]} onChange={([s]) => onSort(s as SortOrder)}>
-        <Button className="lib-tool" aria-label={`Sort: ${SORTS.find((s) => s.id === sort)?.label}`}>
+        <Button className="lib-tool lib-sort-tool" aria-label={`Sort: ${SORTS.find((s) => s.id === sort)?.label}`}>
           {SORTS.find((s) => s.id === sort)?.label}
+          <Icon name="down" size={12} />
         </Button>
       </OptionMenu>
     </div>
@@ -200,14 +201,13 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
               onClick={() => setConfirmApplyAi(true)}
             >
               <Icon name="check" size={14} />
-              <span className="trunc grow">{applyingAllAi ? 'Applying AI suggestions…' : 'Apply all AI Suggestions'}</span>
-              <span className="lib-apply-ai-count mono">{readySuggestions}</span>
+              <span className="trunc">{applyingAllAi ? 'Applying…' : `Apply suggestions (${readySuggestions})`}</span>
             </button>
           )}
           {canOrganizeInbox && (
             <button type="button" className="lib-ai-bar" onClick={startOrganize}>
               <Icon name="spark" size={14} />
-              <span className="trunc grow">Organize Inbox with AI</span>
+              <span className="trunc grow">Organize with AI</span>
               <Icon name="right" size={13} />
             </button>
           )}
@@ -215,7 +215,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
       )}
       {confirmApplyAi && (
         <Dialog
-          title={`Apply AI suggestions to ${files(readySuggestions)}?`}
+          title={`Apply suggestions to ${files(readySuggestions)}?`}
           onClose={() => setConfirmApplyAi(false)}
           footer={
             <>
@@ -226,16 +226,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
             </>
           }
         >
-          <p>
-            Applies the recommended title, category, folder, tags, and verified date to{' '}
-            {files(readySuggestions)} already processed and analyzed by AI, then marks them as reviewed.
-          </p>
-          {(count ?? 0) > readySuggestions && (
-            <p>
-              {files((count ?? 0) - readySuggestions)} still waiting for processing or AI analysis will stay in Inbox untouched.
-            </p>
-          )}
-          <p>People are never linked automatically. You can undo the whole batch in one click.</p>
+          <p>Sets title, category, folder, tags and date on {files(readySuggestions)}. People aren't linked. You can undo this.</p>
         </Dialog>
       )}
       {subfolders.length > 0 && (
@@ -257,7 +248,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
               <span className="lib-sub-text">
                 <span className="lib-sub-name trunc">{sub.name}</span>
                 <span className="lib-sub-count mono">
-                  {sub.documentCount} {sub.documentCount === 1 ? 'file' : 'files'}
+                  {files(sub.documentCount)}
                 </span>
               </span>
             </button>
@@ -272,7 +263,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
             </Chip>
           ))}
           <button type="button" className="lib-link" onClick={() => setFilters(emptyFilters())}>
-            Clear all
+            Clear filters
           </button>
           <SaveView />
         </div>

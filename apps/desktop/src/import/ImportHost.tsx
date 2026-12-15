@@ -4,6 +4,7 @@ import { useApp } from '../app/state';
 import { queryKeys, useCatalog, useClient, useSidebar, type JobFailure, type JobProgress, type JobStage } from '../client';
 import { Button, Icon, IconButton } from '../ui';
 import { bindClient, errorText, previewDropped, toast, useImport } from './actions';
+import { BackupRow, useBackupIndicator } from './BackupProgressRow';
 import { PreviewDialog } from './ImportDialog';
 import { MailRow, mailAnnouncement, useMailIndicator } from './MailProgress';
 import { PasswordDialog } from './PasswordDialog';
@@ -119,8 +120,9 @@ function Progress() {
   const paused = !!status?.processingPaused;
   const noSpace = !!status?.lowDiskSpace;
   const mail = useMailIndicator();
+  const backup = useBackupIndicator();
   const files = working || failed > 0 || noSpace;
-  const visible = files || !!mail.progress;
+  const visible = files || !!mail.progress || !!backup.run;
   const batchId = (running && job?.batchId) || lastBatch;
 
   const phase = noSpace ? 'space' : working ? (paused ? 'paused' : 'working') : failed ? 'failed' : 'idle';
@@ -207,6 +209,7 @@ function Progress() {
               )}
             </div>
           )}
+          {backup.run && <BackupRow run={backup.run} dismiss={backup.dismiss} />}
           {mail.progress && <MailRow progress={mail.progress} dismiss={mail.dismiss} />}
           {files && (
           <div className="imp-row">

@@ -1,9 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useApp } from '../app/state';
-import { useClient, type ExportConflict } from '../client';
+import { useClient, type BackupProgress, type BackupStage, type ExportConflict } from '../client';
 import { Button, Checkbox, Icon, formatBytes } from '../ui';
+import { computeBackupMetrics, formatEta, startBackupRun, useBackupProgress } from './backupProgress';
 import { PathField, errorText, setKeys, when } from './shared';
+
+export { computeBackupMetrics, formatEta };
 
 type Flow = 'backup' | 'restore' | 'export';
 type Result = { flow: Flow; ok: boolean; body: ReactNode } | null;
@@ -16,11 +19,43 @@ export function BackupSection() {
   const client = useClient();
   const qc = useQueryClient();
   const status = useQuery({ queryKey: setKeys.backup, queryFn: () => client.getBackupStatus() });
+  const backupRun = useBackupProgress((st) => st.run);
+  const clearOutcome = useBackupProgress((st) => st.clearOutcome);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [result, setResult] = useState<Result>(null);
+  const [now, setNow] = useState(() => Date.now());
   const s = status.data;
 
+  useEffect(() => {
+    if (!backupRun?.running) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [backupRun?.running]);
+
+  useEffect(() => {
+    if (backupRun && !backupRun.running && backupRun.receipt && flow === 'backup') {
+      setFlow(null);
+    }
+  }, [backupRun, flow]);
+
+  // If a backup finished while the user had closed Settings or left the form open, show its outcome cleanly.
+  const backupOutcome: Result =
+    backupRun && !backupRun.running && backupRun.receipt
+      ? {
+          flow: 'backup',
+          ok: backupRun.receipt.verified,
+          body: backupRun.receipt.verified ? (
+            <>Backup verified: {backupRun.receipt.documents} documents, {formatBytes(backupRun.receipt.bytes)}, saved as <span className="mono">{backupRun.receipt.path}</span>.</>
+          ) : (
+            <>The backup was written to <span className="mono">{backupRun.receipt.path}</span> but could not be verified. Do not rely on it: try again or choose another destination.</>
+          ),
+        }
+      : result?.flow === 'backup'
+        ? result
+        : null;
+
   const open = (f: Flow) => {
+    if (f === 'backup') clearOutcome();
     setFlow(f);
     setResult(null);
   };
@@ -30,11 +65,14 @@ export function BackupSection() {
     if (r.flow === 'backup') void qc.invalidateQueries({ queryKey: setKeys.backup });
   };
   /** Always mounted, so the outcome is announced. */
-  const outcome = (f: Flow) => (
-    <div role="status" className="set-result-host">
-      {result?.flow === f && <div className={`set-result${result.ok ? '' : ' set-result-warn'}`}>{result.body}</div>}
-    </div>
-  );
+  const outcome = (f: Flow) => {
+    const shown = f === 'backup' ? backupOutcome : result?.flow === f ? result : null;
+    return (
+      <div role="status" className="set-result-host">
+        {shown && <div className={`set-result${shown.ok ? '' : ' set-result-warn'}`}>{shown.body}</div>}
+      </div>
+    );
+  };
 
   return (
     <>
@@ -53,10 +91,23 @@ export function BackupSection() {
             {s.destination && <> to <span className="mono">{s.destination}</span></>}
           </p>
         )}
-        {flow === 'backup' ? (
-          <BackupForm initialDest={s?.destination ?? ''} onCancel={() => setFlow(null)} onDone={finish} />
+        {backupRun?.running ? (
+          <div className="set-form">
+            <BackupProgressCard
+              progress={backupRun.progress}
+              phaseStartedAt={backupRun.phaseStartedAt}
+              now={now}
+              destination={backupRun.destination}
+            />
+            <p className="set-hint">Runs in the background — you can close Settings safely and track progress at the bottom left.</p>
+          </div>
+        ) : flow === 'backup' ? (
+          <BackupForm initialDest={s?.destination ?? ''} runError={backupRun?.error ?? ''} onCancel={() => setFlow(null)} />
         ) : (
-          <div className="set-row"><Button variant="primary" icon="shield" onClick={() => open('backup')}>Back up now…</Button></div>
+          <>
+            {backupRun?.error && <p className="set-error" role="alert">{backupRun.error}</p>}
+            <div className="set-row"><Button variant="primary" icon="shield" onClick={() => open('backup')}>Back up now…</Button></div>
+          </>
         )}
         {outcome('backup')}
       </section>
@@ -137,45 +188,157 @@ function Passphrase({ label, value, onChange, invalid, autoComplete }: {
   );
 }
 
-function BackupForm({ initialDest, onCancel, onDone }: FormProps & { initialDest: string }) {
+const STAGE_ORDER: { id: BackupStage; label: string }[] = [
+  { id: 'preparing', label: 'Snapshot' },
+  { id: 'archiving', label: 'Encrypt' },
+  { id: 'verifying', label: 'Verify' },
+];
+
+const STAGE_RANK: Record<BackupStage, number> = {
+  preparing: 0,
+  archiving: 1,
+  verifying: 2,
+  finalizing: 3,
+};
+
+function BackupProgressCard({
+  progress,
+  phaseStartedAt,
+  now,
+  destination,
+}: {
+  progress: BackupProgress;
+  phaseStartedAt: number;
+  now: number;
+  destination?: string;
+}) {
+  const { percent, indeterminate, etaSeconds, headline } = computeBackupMetrics(progress, Math.max(0, now - phaseStartedAt));
+  const rank = STAGE_RANK[progress.stage];
+  const radius = 17;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - percent / 100);
+  const fmtCount = (v: number) => v.toLocaleString('en-US');
+
+  return (
+    <div className="bk-progress" role="status" aria-live="polite" aria-label="Backup progress">
+      <div className="bk-progress-top">
+        <div className="bk-emblem" data-stage={progress.stage} aria-hidden="true">
+          <span className="bk-aura" />
+          <svg className="bk-orbit" viewBox="0 0 44 44">
+            <circle className="bk-orbit-dash" cx="22" cy="22" r="20.5" />
+          </svg>
+          <svg className="bk-ring" viewBox="0 0 44 44">
+            <circle className="bk-ring-bg" cx="22" cy="22" r={radius} />
+            <circle
+              className={`bk-ring-fg${indeterminate ? ' is-indet' : ''}`}
+              cx="22"
+              cy="22"
+              r={radius}
+              strokeDasharray={circumference}
+              strokeDashoffset={indeterminate ? circumference * 0.72 : dashOffset}
+            />
+          </svg>
+          <span className="bk-emblem-icon">
+            <Icon name={progress.stage === 'verifying' || progress.stage === 'finalizing' ? 'check' : 'shield'} size={16} />
+          </span>
+        </div>
+
+        <div className="bk-head-copy">
+          <div className="bk-head-row">
+            <span className="bk-stage-title">{headline}</span>
+            <span className="bk-pct mono">{indeterminate ? '…' : `${percent}%`}</span>
+          </div>
+          <div className="bk-meta mono">
+            {progress.filesTotal > 0 ? (
+              <span>
+                {fmtCount(progress.filesDone)} / {fmtCount(progress.filesTotal)} files
+                {progress.bytesTotal > 0 && ` · ${formatBytes(progress.bytesDone)} / ${formatBytes(progress.bytesTotal)}`}
+              </span>
+            ) : (
+              <span>Preparing encrypted snapshot…</span>
+            )}
+            <span className="bk-eta">{formatEta(etaSeconds)}</span>
+          </div>
+          {destination && <span className="bk-dest mono trunc" title={destination}>{destination}</span>}
+        </div>
+      </div>
+
+      <div
+        className="bk-track"
+        role="progressbar"
+        aria-label="Backup progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={indeterminate ? undefined : percent}
+      >
+        <div
+          className={`bk-fill${indeterminate ? ' is-indet' : ''}`}
+          style={indeterminate ? undefined : { width: `${percent}%` }}
+        />
+      </div>
+
+      <ol className="bk-steps" aria-label="Backup stages">
+        {STAGE_ORDER.map((step, i) => {
+          const state = rank > i ? 'done' : rank === i ? 'active' : 'pending';
+          return (
+            <li key={step.id} className={`bk-step is-${state}`}>
+              <span className="bk-step-dot" aria-hidden="true">
+                {state === 'done' && <Icon name="check" size={9} />}
+              </span>
+              <span className="bk-step-label">{step.label}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function BackupForm({ initialDest, runError, onCancel }: { initialDest: string; runError: string; onCancel: () => void }) {
   const client = useClient();
+  const qc = useQueryClient();
   const [dest, setDest] = useState(initialDest);
   const [pass, setPass] = useState('');
   const [again, setAgain] = useState('');
-  const { busy, error, run } = useRequest();
+  const [picking, setPicking] = useState(false);
+  const [error, setError] = useState('');
   const mismatch = again !== '' && again !== pass;
   const ready = !!dest && !!pass && pass === again;
+  const shownError = error || runError;
+
+  const pick = async () => {
+    setPicking(true);
+    setError('');
+    try {
+      setDest((await client.pickDirectory()) ?? dest);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPicking(false);
+    }
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!ready || busy) return;
-    void run(async () => {
-      const r = await client.backupNow({ destinationDir: dest, passphrase: pass });
-      setPass('');
-      setAgain('');
-      onDone({
-        flow: 'backup',
-        ok: r.verified,
-        body: r.verified ? (
-          <>Backup verified: {r.documents} documents, {formatBytes(r.bytes)}, saved as <span className="mono">{r.path}</span>.</>
-        ) : (
-          <>The backup was written to <span className="mono">{r.path}</span> but could not be verified. Do not rely on it: try again or choose another destination.</>
-        ),
-      });
-    }, pass);
+    if (!ready || picking) return;
+    const secret = pass;
+    setPass('');
+    setAgain('');
+    setError('');
+    void startBackupRun(client, qc, dest, secret);
   };
 
   return (
     <form className="set-form" onSubmit={submit} aria-label="Back up now">
-      <PathField label="Destination" value={dest} empty="No folder chosen" pick={() => void run(async () => setDest((await client.pickDirectory()) ?? dest))} />
+      <PathField label="Destination" value={dest} empty="No folder chosen" pick={() => void pick()} />
       <Passphrase label="Passphrase" value={pass} onChange={setPass} autoComplete="new-password" />
       <Passphrase label="Enter the passphrase again" value={again} onChange={setAgain} invalid={mismatch} autoComplete="new-password" />
       {mismatch && <p className="set-error" role="alert">The passphrases do not match.</p>}
       <p className="set-warn">
         <Icon name="lock" size={14} /> Passphrase is not stored and cannot be recovered.
       </p>
-      {error && <p className="set-error" role="alert">{error}</p>}
-      <Actions busy={busy} ready={ready} label="Back up" onCancel={onCancel} />
+      {shownError && <p className="set-error" role="alert">{shownError}</p>}
+      <Actions busy={picking} ready={ready} label="Back up" onCancel={onCancel} />
     </form>
   );
 }

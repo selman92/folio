@@ -703,3 +703,26 @@ fn status_reports_an_unplugged_destination_and_crashed_partials_go() {
     assert!(!status.destination_available);
     fs::rename(&moved, &dest.0).unwrap();
 }
+
+#[test]
+fn backup_emits_live_progress_across_all_stages() {
+    let _s = serial();
+    let (src, dest) = (Temp::new("folio-h-prog-src"), Temp::new("folio-h-prog-dest"));
+    let lib = Library::open(&src.0).unwrap();
+    import(&lib, &[&fixtures().join("notes.txt"), &fixtures().join("notes.md")]);
+
+    let stages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&stages);
+    lib.set_event_sink(move |e| {
+        if let folio_core::contract::FolioEvent::BackupProgress(p) = e {
+            sink.lock().unwrap().push(p.clone());
+        }
+    });
+
+    backup(&lib, &dest.0).unwrap();
+    let events = stages.lock().unwrap();
+    assert!(events.iter().any(|p| p.stage == folio_core::contract::BackupStage::Preparing));
+    assert!(events.iter().any(|p| p.stage == folio_core::contract::BackupStage::Archiving && p.files_total >= 3 && p.files_done == p.files_total));
+    assert!(events.iter().any(|p| p.stage == folio_core::contract::BackupStage::Verifying && p.files_done == p.files_total));
+    assert!(events.iter().any(|p| p.stage == folio_core::contract::BackupStage::Finalizing));
+}

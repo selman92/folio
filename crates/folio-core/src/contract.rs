@@ -1107,7 +1107,19 @@ contract! {
         ReceiptProgress(ReceiptProgress),
         /// A mail import's progress: a few per second at most, and once at its start and end.
         MailProgress(MailProgress),
+        /// Live progress while creating and verifying an encrypted backup archive.
+        BackupProgress(BackupProgress),
         ReceiptNeedsRender(PendingReceiptRender),
+    }
+
+    pub enum BackupStage { Preparing, Archiving, Verifying, Finalizing }
+
+    pub struct BackupProgress {
+        pub stage: BackupStage,
+        pub files_done: u32,
+        pub files_total: u32,
+        pub bytes_done: u64,
+        pub bytes_total: u64,
     }
 
     pub struct JobProgress {

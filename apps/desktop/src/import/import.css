@@ -128,8 +128,50 @@
 .imp-dot.is-paused { --tone: var(--ink-3); }
 .imp-dot.is-done { --tone: var(--status-ok); }
 
-/* Mail import row, above the files row when both run. The text opens Settings > Mail. */
+/* Mail & backup rows, stacked above the files row when more than one runs. */
+.imp-mail + .imp-mail,
 .imp-mail + .imp-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.imp-bk-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+.imp-bk-fill {
+  position: relative;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 72%, #fff));
+  transition: width 260ms var(--ease);
+  overflow: hidden;
+}
+.imp-bk-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 0%, rgba(255, 255, 255, .42) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: imp-bk-shimmer 1.6s ease-in-out infinite;
+}
+.imp-bk-fill.is-indet {
+  width: 40%;
+  animation: imp-bk-indet 1.45s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+@keyframes imp-bk-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(160%); }
+}
+@keyframes imp-bk-indet {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .imp-bk-fill::after,
+  .imp-bk-fill.is-indet { animation: none !important; }
+}
 .imp-mail-open {
   min-width: 0;
   display: flex;

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use age::secrecy::SecretString;
 use rusqlite::backup::{Backup, StepResult};
@@ -22,7 +22,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::contract::{BackupReceipt, BackupRequest, BackupStatus, JobStage, RestoreReceipt, RestoreRequest};
+use crate::contract::{
+    BackupProgress, BackupReceipt, BackupRequest, BackupStage, BackupStatus, FolioEvent, JobStage, RestoreReceipt,
+    RestoreRequest,
+};
 use crate::db::{Library, enum_to_sql, load_documents, new_id, now_ms};
 use crate::error::FolioError;
 use crate::{extract, import, jobs, search, settings, store};
@@ -32,6 +35,10 @@ const FORMAT_VERSION: u32 = 1;
 const MANIFEST: &str = "manifest.json";
 const CATALOG: &str = "folio.db";
 const MAX_MANIFEST_BYTES: u64 = 256 << 20;
+/// Large sequential I/O buffer (1 MiB) to minimize syscalls on cloud/network-backed drives.
+const IO_BUF: usize = 1 << 20;
+/// Buffer feeding age's 64 KiB STREAM encryptor and draining verification streams (256 KiB).
+const STREAM_BUF: usize = 256 << 10;
 /// No verified backup within this long reports `stale`.
 const STALE_AFTER_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// A `.partial` archive untouched this long is left from a crash, not a backup in progress.
@@ -92,6 +99,17 @@ pub fn backup_now(lib: &Library, req: BackupRequest) -> Result<BackupReceipt, Fo
     }
 
     remove_abandoned_partials(&dest);
+    let emit_progress = |stage: BackupStage, files_done: u32, files_total: u32, bytes_done: u64, bytes_total: u64| {
+        lib.emit(FolioEvent::BackupProgress(BackupProgress {
+            stage,
+            files_done,
+            files_total,
+            bytes_done,
+            bytes_total,
+        }));
+    };
+    emit_progress(BackupStage::Preparing, 0, 0, 0, 0);
+
     let created_at = now_ms();
     let target = free_archive_name(&dest, created_at);
     let partial = RemoveOnDrop(Some(with_suffix(&target, ".partial")));
@@ -107,17 +125,37 @@ pub fn backup_now(lib: &Library, req: BackupRequest) -> Result<BackupReceipt, Fo
         let snapshot = snapshot(lib)?;
         let manifest = build_manifest(lib, &snapshot.0, created_at)?;
         check_space(&dest, &manifest)?;
-        write_archive(lib, partial.path(), encryptor, &manifest, &snapshot.0)?;
+        let files_total = manifest.files.len() as u32;
+        let bytes_total: u64 = manifest.files.iter().map(|f| f.size).sum();
+        emit_progress(BackupStage::Archiving, 0, files_total, 0, bytes_total);
+        write_archive(lib, partial.path(), encryptor, &manifest, &snapshot.0, |files_done, bytes_done| {
+            emit_progress(BackupStage::Archiving, files_done, files_total, bytes_done, bytes_total);
+        })?;
+        emit_progress(BackupStage::Archiving, files_total, files_total, bytes_total, bytes_total);
         manifest
     };
 
-    let read_back = read_archive(partial.path(), &passphrase, |_, data| {
-        io::copy(data, &mut io::sink()).map_err(archive_error)?;
+    let files_total = written.files.len() as u32;
+    let bytes_total: u64 = written.files.iter().map(|f| f.size).sum();
+    emit_progress(BackupStage::Verifying, 0, files_total, 0, bytes_total);
+    let mut verify_files: u32 = 0;
+    let mut verify_bytes: u64 = 0;
+    let mut last_verify_emit = Instant::now();
+    let mut scratch = vec![0u8; STREAM_BUF];
+    let read_back = read_archive(partial.path(), &passphrase, |entry, data| {
+        drain_with_buf(data, &mut scratch).map_err(archive_error)?;
+        verify_files = verify_files.saturating_add(1);
+        verify_bytes = verify_bytes.saturating_add(entry.size);
+        if verify_files == files_total || last_verify_emit.elapsed() >= Duration::from_millis(80) {
+            last_verify_emit = Instant::now();
+            emit_progress(BackupStage::Verifying, verify_files, files_total, verify_bytes, bytes_total);
+        }
         Ok(())
     })?;
     if read_back != written {
         return Err(FolioError::Internal("the backup read back differently from what was written".into()));
     }
+    emit_progress(BackupStage::Finalizing, files_total, files_total, bytes_total, bytes_total);
     if target.exists() {
         return Err(FolioError::Conflict(format!("{} appeared while the backup was written", target.display())));
     }
@@ -415,32 +453,54 @@ fn check_space(dest: &Path, manifest: &Manifest) -> Result<(), FolioError> {
     }
 }
 
+fn drain_with_buf(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<()> {
+    loop {
+        if r.read(buf)? == 0 {
+            return Ok(());
+        }
+    }
+}
+
 fn write_archive(
     lib: &Library,
     path: &Path,
     encryptor: age::Encryptor,
     manifest: &Manifest,
     catalog: &Path,
+    mut on_progress: impl FnMut(u32, u64),
 ) -> Result<(), FolioError> {
     let file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    let mut tar = tar::Builder::new(encryptor.wrap_output(BufWriter::new(file))?);
+    let encrypted = encryptor.wrap_output(BufWriter::with_capacity(IO_BUF, file))?;
+    let mut tar = tar::Builder::new(BufWriter::with_capacity(STREAM_BUF, encrypted));
 
     let json = serde_json::to_vec_pretty(manifest)?;
     append(&mut tar, MANIFEST, json.len() as u64, &json[..])?;
+    let mut files_done: u32 = 0;
+    let mut bytes_done: u64 = 0;
+    let mut last_emit = Instant::now();
     for entry in &manifest.files {
         let source = match entry.path.as_str() {
             CATALOG => catalog.to_path_buf(),
             _ => store::blob_file(lib, &entry.sha256)?,
         };
-        let got = append(&mut tar, &entry.path, entry.size, File::open(source)?.take(entry.size))?;
+        let reader = BufReader::with_capacity(STREAM_BUF, File::open(source)?.take(entry.size));
+        let got = append(&mut tar, &entry.path, entry.size, reader)?;
         if got != (entry.sha256.clone(), entry.size) {
             return Err(FolioError::Io(format!(
                 "{} changed or is damaged on disk; no backup was written",
                 entry.path
             )));
         }
+        files_done = files_done.saturating_add(1);
+        bytes_done = bytes_done.saturating_add(entry.size);
+        if last_emit.elapsed() >= Duration::from_millis(80) {
+            last_emit = Instant::now();
+            on_progress(files_done, bytes_done);
+        }
     }
-    let file = tar.into_inner()?.finish()?.into_inner().map_err(|e| e.into_error())?;
+    on_progress(files_done, bytes_done);
+    let encrypted = tar.into_inner()?.into_inner().map_err(|e| e.into_error())?;
+    let file = encrypted.finish()?.into_inner().map_err(|e| e.into_error())?;
     file.sync_all()?;
     Ok(())
 }
@@ -473,7 +533,7 @@ fn read_archive(
         io::ErrorKind::NotFound => FolioError::NotFound(format!("backup archive {} not found", path.display())),
         _ => e.into(),
     })?;
-    let decryptor = age::Decryptor::new_buffered(BufReader::new(file)).map_err(decrypt_error)?;
+    let decryptor = age::Decryptor::new_buffered(BufReader::with_capacity(IO_BUF, file)).map_err(decrypt_error)?;
     if !decryptor.is_scrypt() {
         return Err(FolioError::Invalid("not a passphrase-protected Folio backup".into()));
     }
@@ -506,7 +566,8 @@ fn read_archive(
             }
             let mut data = Hashing::new(&mut entry);
             extract(&want, &mut data)?;
-            io::copy(&mut data, &mut io::sink()).map_err(archive_error)?;
+            let mut rest = [0u8; 8192];
+            drain_with_buf(&mut data, &mut rest).map_err(archive_error)?;
             if data.finish() != (want.sha256.clone(), want.size) {
                 return Err(FolioError::Invalid(format!("{name} in the backup failed its checksum")));
             }

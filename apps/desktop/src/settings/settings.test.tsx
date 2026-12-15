@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp, type SettingsSection } from '../app/state';
-import { ClientProvider, createMockClient, type DocumentClient, type Settings } from '../client';
+import { ClientProvider, createMockClient, type DocumentClient, type FolioEvent, type Settings } from '../client';
+import { ImportHost } from '../import/ImportHost';
 import { ORGANIZATION_LANGUAGES, TITLE_LANGUAGES } from './AiSection';
+import { useBackupProgress } from './backupProgress';
+import { computeBackupMetrics, formatEta } from './BackupSection';
 import { SettingsHost } from './SettingsHost';
 import { secureAi } from './shared';
 
@@ -11,6 +14,7 @@ const initial = useApp.getState();
 afterEach(() => {
   cleanup();
   useApp.setState(initial, true);
+  useBackupProgress.getState().reset();
   vi.restoreAllMocks();
 });
 
@@ -264,6 +268,82 @@ describe('Backup, restore and export', () => {
     expect(screen.queryByLabelText('Passphrase')).toBeNull();
     expect(await screen.findByText(/Last verified backup/)).toBeTruthy();
     expect(JSON.stringify(useApp.getState())).not.toContain(SECRET);
+  });
+
+  it('keeps backup running in the background when Settings closes, shows bottom-left progress, and resumes view on reopen', async () => {
+    const listeners = new Set<(e: FolioEvent) => void>();
+    const emit = (e: FolioEvent) => listeners.forEach((l) => l(e));
+    let finishBackup!: () => void;
+    const client = createMockClient();
+    client.subscribe = (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    };
+    client.backupNow = () =>
+      new Promise((resolve) => {
+        finishBackup = () =>
+          resolve({ path: 'D:\\Folio backups\\folio-backup.folio', bytes: 1000, documents: 10, verified: true });
+      });
+
+    act(() => useApp.setState({ settings: 'backup' }));
+    render(
+      <ClientProvider client={client}>
+        <SettingsHost />
+        <ImportHost />
+      </ClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Back up now/ }));
+    fireEvent.click(button('Choose destination'));
+    await screen.findByText('D:\\Folio backups');
+    fireEvent.change(screen.getByLabelText('Passphrase'), { target: { value: SECRET } });
+    fireEvent.change(screen.getByLabelText('Enter the passphrase again'), { target: { value: SECRET } });
+    fireEvent.click(button('Back up'));
+
+    // Live progress appears in Settings AND in the bottom-left dock immediately.
+    const bar = await screen.findByRole('progressbar', { name: 'Backup progress' });
+    expect(screen.getByText(/Snapshotting library/)).toBeTruthy();
+    expect(screen.getByRole('list', { name: 'Backup stages' })).toBeTruthy();
+    const dock = within(screen.getByRole('region', { name: 'Import progress' }));
+    expect(dock.getByText(/Snapshotting…/)).toBeTruthy();
+
+    // Archiving stage updates both Settings and the bottom-left dock.
+    act(() => {
+      emit({ type: 'backupProgress', stage: 'archiving', filesDone: 40, filesTotal: 100, bytesDone: 5_000_000, bytesTotal: 10_000_000 });
+    });
+    expect(screen.getByText('Encrypting & archiving files')).toBeTruthy();
+    expect(screen.getByText(/40 \/ 100 files/)).toBeTruthy();
+    expect(bar.getAttribute('aria-valuenow')).toBe('35');
+    expect(dock.getByText('Backing up · 35%')).toBeTruthy();
+
+    // Close Settings: backup keeps running and bottom-left dock continues updating live.
+    act(() => useApp.getState().closeSettings());
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+    act(() => {
+      emit({ type: 'backupProgress', stage: 'verifying', filesDone: 80, filesTotal: 100, bytesDone: 8_000_000, bytesTotal: 10_000_000 });
+    });
+    expect(dock.getByText(/Verifying backup · 91%/)).toBeTruthy();
+    expect(dock.getByText(/80\/100 files/)).toBeTruthy();
+
+    // Clicking the bottom-left dock row reopens Settings > Backup with the exact live progress.
+    fireEvent.click(dock.getByRole('button', { name: /Verifying backup/ }));
+    expect(useApp.getState().settings).toBe('backup');
+    expect(await screen.findByText('Verifying encrypted archive')).toBeTruthy();
+    expect(screen.getByText(/80 \/ 100 files/)).toBeTruthy();
+
+    // Pure ETA & metrics helpers format remaining time cleanly.
+    expect(formatEta(null)).toBe('Estimating time…');
+    expect(formatEta(1.2)).toBe('Almost done…');
+    expect(formatEta(18)).toBe('~18s left');
+    expect(formatEta(95)).toBe('~1m 35s left');
+    expect(
+      computeBackupMetrics({ stage: 'verifying', filesDone: 50, filesTotal: 100, bytesDone: 50_000, bytesTotal: 100_000 }, 5000).etaSeconds,
+    ).toBeCloseTo(5, 1);
+
+    // Finishing updates Settings and shows "Backup verified" in the bottom-left dock.
+    act(() => finishBackup());
+    expect(await screen.findByText(/Backup verified: 10 documents/)).toBeTruthy();
+    expect(dock.getByText('Backup verified')).toBeTruthy();
+    expect(screen.queryByRole('progressbar', { name: 'Backup progress' })).toBeNull();
   });
 
   it('restores into a separate folder with the expected request', async () => {

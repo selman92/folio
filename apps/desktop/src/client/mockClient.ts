@@ -1395,11 +1395,17 @@ export function createMockClient(): DocumentClient {
       if (!req.destinationDir.trim()) throw fail('invalid', 'choose a destination folder');
       if (req.passphrase.length < 8) throw fail('invalid', 'use a passphrase of at least 8 characters');
       const live = active();
+      const totalBytes = live.reduce((n, m) => n + m.rec.sizeBytes, 0);
+      const filesTotal = live.length + 1;
+      emit({ type: 'backupProgress', stage: 'preparing', filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0 });
+      emit({ type: 'backupProgress', stage: 'archiving', filesDone: filesTotal, filesTotal, bytesDone: totalBytes, bytesTotal: totalBytes });
+      emit({ type: 'backupProgress', stage: 'verifying', filesDone: filesTotal, filesTotal, bytesDone: totalBytes, bytesTotal: totalBytes });
+      emit({ type: 'backupProgress', stage: 'finalizing', filesDone: filesTotal, filesTotal, bytesDone: totalBytes, bytesTotal: totalBytes });
       backup = { lastVerifiedAt: Date.now(), destination: req.destinationDir, destinationAvailable: true, stale: false };
       const stamp = new Date().toISOString().slice(0, 10);
       return {
         path: `${req.destinationDir}\\folio-backup-${stamp}.folio`,
-        bytes: live.reduce((n, m) => n + m.rec.sizeBytes, 0),
+        bytes: totalBytes,
         documents: live.length,
         verified: true,
       };

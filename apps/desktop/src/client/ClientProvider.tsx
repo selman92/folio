@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { renderReceiptPngBase64 } from '../import/receiptArt';
 import { handleDocumentsChanged, handleDocumentStageEvent } from '../import/quickImport';
 import { handleSuggestLibraryStatus, handleSuggestStageEvent } from '../inspector/suggestProgress';
+import { handleBackupProgressEvent } from '../settings/backupProgress';
 import type { DocumentClient } from './DocumentClient';
 import type { PendingReceiptRender } from './generated';
 import { queryKeys } from './queries';
@@ -114,6 +115,9 @@ function EventBridge({ client }: { client: DocumentClient }) {
           // Newer than a first getMailProgress still on its way: that one must not overwrite it.
           void qc.cancelQueries({ queryKey: queryKeys.mailProgress });
           qc.setQueryData(queryKeys.mailProgress, e);
+          break;
+        case 'backupProgress':
+          handleBackupProgressEvent(e);
           break;
         case 'libraryStatus':
           handleSuggestLibraryStatus(e, client, qc);

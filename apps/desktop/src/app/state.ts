@@ -5,8 +5,8 @@ import type { CatalogKind, Filters, Scope, SortOrder } from '../client/generated
 
 /** Top-level workspace view: editorial Home dashboard or the Library browser. */
 export type AppView = 'home' | 'library';
-/** Which taxonomy is featured in the sidebar switcher. */
-export type BrowseBy = 'folders' | 'categories';
+/** A folder or category pinned to the sidebar's Pinned section. */
+export type PinnedItem = { kind: 'folder' | 'category'; id: string };
 /** View arrangement; independent of theme. */
 export type Layout = 'split' | 'gallery' | 'list';
 /** `system` follows prefers-color-scheme; the others are manual overrides. */
@@ -20,7 +20,7 @@ const scopeKey = (s: Scope) => ('id' in s ? `${s.kind}:${s.id}` : s.kind);
 
 /**
  * At this width the split view hides its reader and opens documents as an overlay instead: below it,
- * sidebar + list (228 + 295, App.css) would leave the reader under 420px even with the inspector closed.
+ * sidebar + list (208 + 295, App.css) would leave the reader under 420px even with the inspector closed.
  */
 export const NARROW_SPLIT = '(max-width: 942px)';
 /** At this width the sidebar becomes a drawer behind the topbar's menu button (App.css, shell.css). */
@@ -51,10 +51,12 @@ export interface ManageTarget {
   step?: 'edit' | 'merge' | 'delete';
 }
 
-/** Active full-canvas AI Organize mode target (Inbox, folder, or category). */
+/** Active full-canvas AI Organize mode target (Inbox, folder, category, or selected documents). */
 export interface OrganizeTarget {
   scope: Scope;
   label?: string;
+  /** Explicit list of selected document IDs to re-analyze and organize. */
+  documentIds?: string[];
 }
 
 export interface Toast {
@@ -92,16 +94,15 @@ export interface AppState {
   organizing: OrganizeTarget | null;
   /** Narrow windows hide the sidebar; this shows it as a drawer over the library. */
   navOpen: boolean;
-  /** Whether the sidebar shows folders or categories. */
-  browseBy: BrowseBy;
-  /** IDs of parent folders currently expanded in the sidebar tree (all start collapsed by default). */
-  expandedFolders: string[];
+  /** Folders and categories pinned to the sidebar, in pin order (persisted). */
+  pinnedItems: PinnedItem[];
+  /** The desktop sidebar is collapsed to its icon rail (persisted; ignored in drawer mode). */
+  sidebarCollapsed: boolean;
   /** The library's Filters side panel is open. */
   filtersOpen: boolean;
 
   setView(view: AppView): void;
   setScope(scope: Scope): void;
-  setBrowseBy(browseBy: BrowseBy): void;
   openLibraryWithFilters(filters: Filters, scope?: Scope): void;
   setQuery(query: string): void;
   setFilters(filters: Filters): void;
@@ -120,53 +121,74 @@ export interface AppState {
   openSettings(section?: SettingsSection): void;
   closeSettings(): void;
   setManage(target: ManageTarget | null): void;
-  openOrganizer(scope?: Scope, label?: string): void;
+  openOrganizer(scope?: Scope, label?: string, documentIds?: string[]): void;
   closeOrganizer(): void;
   setNavOpen(open: boolean): void;
   setFiltersOpen(open: boolean): void;
-  toggleFolderExpanded(id: string): void;
-  expandFolders(ids: string[]): void;
+  pinItem(item: PinnedItem): void;
+  unpinItem(item: PinnedItem): void;
+  togglePinItem(item: PinnedItem): void;
+  setSidebarCollapsed(collapsed: boolean): void;
+  toggleSidebarCollapsed(): void;
 }
 
 const THEME_KEY = 'folio.theme';
-const EXPANDED_KEY = 'folio.expandedFolders';
-const BROWSE_BY_KEY = 'folio.browseBy';
+const PINNED_KEY = 'folio.pinnedItems';
+const COLLAPSED_KEY = 'folio.sidebarCollapsed';
 
-function storedBrowseBy(): BrowseBy {
-  try {
-    const v = localStorage.getItem(BROWSE_BY_KEY);
-    return v === 'categories' ? 'categories' : 'folders';
-  } catch {
-    return 'folders';
-  }
-}
+const samePin = (a: PinnedItem, b: PinnedItem) => a.kind === b.kind && a.id === b.id;
 
-function saveBrowseBy(mode: BrowseBy): void {
+function storedPinned(): PinnedItem[] {
   try {
-    localStorage.setItem(BROWSE_BY_KEY, mode);
-  } catch {
-    // storage unavailable
-  }
-}
-
-function storedExpanded(): string[] {
-  try {
-    const raw = localStorage.getItem(EXPANDED_KEY);
+    const raw = localStorage.getItem(PINNED_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    if (!Array.isArray(parsed)) return [];
+    const out: PinnedItem[] = [];
+    for (const x of parsed) {
+      if (!x || typeof x !== 'object') continue;
+      const { kind, id } = x as { kind?: unknown; id?: unknown };
+      if ((kind === 'folder' || kind === 'category') && typeof id === 'string' && id) {
+        const item: PinnedItem = { kind, id };
+        if (!out.some((p) => samePin(p, item))) out.push(item);
+      }
+    }
+    return out;
   } catch {
     return [];
   }
 }
 
-function saveExpanded(ids: string[]): void {
+function savePinned(items: PinnedItem[]): void {
   try {
-    if (ids.length === 0) localStorage.removeItem(EXPANDED_KEY);
-    else localStorage.setItem(EXPANDED_KEY, JSON.stringify(ids));
+    if (items.length === 0) localStorage.removeItem(PINNED_KEY);
+    else localStorage.setItem(PINNED_KEY, JSON.stringify(items));
   } catch {
     // storage unavailable
   }
+}
+
+function storedCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveCollapsed(collapsed: boolean): void {
+  try {
+    if (collapsed) localStorage.setItem(COLLAPSED_KEY, 'true');
+    else localStorage.removeItem(COLLAPSED_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
+/** Library opens with the Filters panel docked, except in windows too narrow to dock it (it would be a drawer). */
+export const NARROW_FILTERS = '(max-width: 900px)';
+function initialFiltersOpen(): boolean {
+  return !window.matchMedia?.(NARROW_FILTERS).matches;
 }
 
 function storedTheme(): ThemePref {
@@ -197,7 +219,7 @@ export const useApp = create<AppState>()((set) => ({
   filters: emptyFilters(),
   sort: 'newest',
   sortByScope: {},
-  layout: 'split',
+  layout: 'list',
   selectedId: null,
   page: 1,
   readerOpen: false,
@@ -209,51 +231,24 @@ export const useApp = create<AppState>()((set) => ({
   manage: null,
   organizing: null,
   navOpen: false,
-  browseBy: storedBrowseBy(),
-  expandedFolders: storedExpanded(),
-  filtersOpen: false,
+  pinnedItems: storedPinned(),
+  sidebarCollapsed: storedCollapsed(),
+  filtersOpen: initialFiltersOpen(),
 
   setView: (view) => set({ view, organizing: null, navOpen: false, readerOpen: false }),
   setScope: (scope) =>
-    set((s) => {
-      const nextBrowseBy =
-        scope.kind === 'category' ? 'categories' : scope.kind === 'folder' ? 'folders' : s.browseBy;
-      if (nextBrowseBy !== s.browseBy) saveBrowseBy(nextBrowseBy);
-      return {
-        view: 'library',
-        scope,
-        organizing: null,
-        browseBy: nextBrowseBy,
-        filters: emptyFilters(),
-        selection: [],
-        selectedId: null,
-        readerOpen: false,
-        page: 1,
-        navOpen: false,
-        sort: s.sortByScope[scopeKey(scope)] ?? defaultSortForScope(scope),
-      };
-    }),
-  setBrowseBy: (browseBy) =>
-    set((s) => {
-      saveBrowseBy(browseBy);
-      if (s.browseBy === browseBy) return s;
-      const leavingHiddenScope =
-        (browseBy === 'categories' && s.scope.kind === 'folder') ||
-        (browseBy === 'folders' && s.scope.kind === 'category');
-      if (!leavingHiddenScope) return { browseBy };
-      const nextScope: Scope = { kind: 'library' };
-      return {
-        browseBy,
-        scope: nextScope,
-        organizing: null,
-        filters: emptyFilters(),
-        selection: [],
-        selectedId: null,
-        readerOpen: false,
-        page: 1,
-        sort: s.sortByScope.library ?? defaultSortForScope(nextScope),
-      };
-    }),
+    set((s) => ({
+      view: 'library',
+      scope,
+      organizing: null,
+      filters: emptyFilters(),
+      selection: [],
+      selectedId: null,
+      readerOpen: false,
+      page: 1,
+      navOpen: false,
+      sort: s.sortByScope[scopeKey(scope)] ?? defaultSortForScope(scope),
+    })),
   openLibraryWithFilters: (filters, scope = { kind: 'library' }) =>
     set((s) => ({
       view: 'library',
@@ -285,7 +280,15 @@ export const useApp = create<AppState>()((set) => ({
     ),
   setFilters: (filters) => set({ filters }),
   setSort: (sort) => set((s) => ({ sort, sortByScope: { ...s.sortByScope, [scopeKey(s.scope)]: sort } })),
-  setLayout: (layout) => set({ layout, view: 'library', organizing: null, readerOpen: false }),
+  setLayout: (layout) =>
+    set((s) => ({
+      layout,
+      view: 'library',
+      organizing: null,
+      readerOpen: false,
+      // Split has no room for the docked panel; it would open as a drawer over the reader.
+      filtersOpen: layout === 'split' ? false : s.filtersOpen,
+    })),
   open: (id, page = 1) =>
     set((s) => ({
       selectedId: id,
@@ -312,16 +315,14 @@ export const useApp = create<AppState>()((set) => ({
   openSettings: (section = 'general') => set({ settings: section }),
   closeSettings: () => set({ settings: null }),
   setManage: (manage) => set({ manage }),
-  openOrganizer: (scope = { kind: 'inbox' }, label) =>
+  openOrganizer: (scope = { kind: 'inbox' }, label, documentIds) =>
     set((s) => {
-      const nextBrowseBy =
-        scope.kind === 'category' ? 'categories' : scope.kind === 'folder' ? 'folders' : s.browseBy;
-      if (nextBrowseBy !== s.browseBy) saveBrowseBy(nextBrowseBy);
+      const ids = documentIds?.length ? [...documentIds] : undefined;
+      const targetScope = ids ? s.scope : scope;
       return {
         view: 'library',
-        scope,
-        browseBy: nextBrowseBy,
-        organizing: { scope, label },
+        scope: targetScope,
+        organizing: { scope: targetScope, label, documentIds: ids },
         selection: [],
         readerOpen: false,
         navOpen: false,
@@ -330,20 +331,36 @@ export const useApp = create<AppState>()((set) => ({
   closeOrganizer: () => set({ organizing: null }),
   setNavOpen: (navOpen) => set({ navOpen }),
   setFiltersOpen: (filtersOpen) => set({ filtersOpen }),
-  toggleFolderExpanded: (id) =>
+  pinItem: (item) =>
     set((s) => {
-      const next = s.expandedFolders.includes(id)
-        ? s.expandedFolders.filter((x) => x !== id)
-        : [...s.expandedFolders, id];
-      saveExpanded(next);
-      return { expandedFolders: next };
+      if (s.pinnedItems.some((p) => samePin(p, item))) return s;
+      const next = [...s.pinnedItems, { kind: item.kind, id: item.id }];
+      savePinned(next);
+      return { pinnedItems: next };
     }),
-  expandFolders: (ids) =>
+  unpinItem: (item) =>
     set((s) => {
-      const missing = ids.filter((id) => !s.expandedFolders.includes(id));
-      if (missing.length === 0) return s;
-      const next = [...s.expandedFolders, ...missing];
-      saveExpanded(next);
-      return { expandedFolders: next };
+      if (!s.pinnedItems.some((p) => samePin(p, item))) return s;
+      const next = s.pinnedItems.filter((p) => !samePin(p, item));
+      savePinned(next);
+      return { pinnedItems: next };
+    }),
+  togglePinItem: (item) =>
+    set((s) => {
+      const next = s.pinnedItems.some((p) => samePin(p, item))
+        ? s.pinnedItems.filter((p) => !samePin(p, item))
+        : [...s.pinnedItems, { kind: item.kind, id: item.id }];
+      savePinned(next);
+      return { pinnedItems: next };
+    }),
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    saveCollapsed(sidebarCollapsed);
+    set({ sidebarCollapsed });
+  },
+  toggleSidebarCollapsed: () =>
+    set((s) => {
+      const sidebarCollapsed = !s.sidebarCollapsed;
+      saveCollapsed(sidebarCollapsed);
+      return { sidebarCollapsed };
     }),
 }));

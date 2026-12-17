@@ -51,15 +51,33 @@ export function folderPath(f: Folder, all: Folder[]): string {
   return parts.join(' / ');
 }
 
-/** Temporary toolbar for the multi-selection: move, tag, add person, star, export, trash. */
-export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: boolean }) {
+/** Temporary toolbar for the multi-selection: organize, move, tag, add person, star, export, trash. */
+export function BatchBar({
+  docs,
+  selectedIds,
+  totalCount,
+  selectingAll,
+  onSelectAll,
+  inTrash,
+}: {
+  docs: DocumentRecord[];
+  /** Full selected IDs (including pages not currently loaded in the virtualizer). */
+  selectedIds?: string[];
+  totalCount?: number;
+  selectingAll?: boolean;
+  onSelectAll?: () => void;
+  inTrash: boolean;
+}) {
   const client = useClient();
   const { data } = useSidebar();
+  const scope = useApp((s) => s.scope);
   const setSelection = useApp((s) => s.setSelection);
+  const openOrganizer = useApp((s) => s.openOrganizer);
   const showToast = useApp((s) => s.showToast);
-  const ids = docs.map((d) => d.id);
+  const ids = selectedIds ?? docs.map((d) => d.id);
   const allStarred = docs.length > 0 && docs.every((d) => d.starred);
   const folders = data?.folders ?? [];
+  const canSelectAll = Boolean(onSelectAll && totalCount !== undefined && totalCount > ids.length);
 
   const tag = async (tagId: string, name: string) =>
     bulkChange(client, ids, [{ op: 'addTags', tagIds: [tagId] }], (n) => `Tagged ${n} “${name}”`);
@@ -83,8 +101,18 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
   };
 
   return (
-    <div className="lib-batch" role="group" aria-label={`${files(docs.length)} selected`}>
-      <span className="lib-batch-count">{docs.length} selected</span>
+    <div className="lib-batch" role="group" aria-label={`${files(ids.length)} selected`}>
+      <span className="lib-batch-count">{ids.length} selected</span>
+      {canSelectAll && (
+        <button
+          type="button"
+          className="lib-batch-all"
+          disabled={selectingAll}
+          onClick={onSelectAll}
+        >
+          {selectingAll ? 'Selecting…' : `Select all ${totalCount}`}
+        </button>
+      )}
       <span className="lib-batch-sep" />
       {inTrash ? (
         <>
@@ -93,6 +121,14 @@ export function BatchBar({ docs, inTrash }: { docs: DocumentRecord[]; inTrash: b
         </>
       ) : (
         <>
+          <Button
+            icon="spark"
+            className="lib-batch-btn"
+            data-batch="organize"
+            onClick={() => openOrganizer(scope, undefined, ids)}
+          >
+            Organize
+          </Button>
           <OptionMenu
             label="Move to folder"
             searchable

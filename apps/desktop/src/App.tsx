@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import './App.css';
 import { NARROW_NAV, NARROW_SPLIT, applyTheme, useApp, useMedia } from './app/state';
 import { isFolioError, useClient } from './client';
@@ -7,6 +7,7 @@ import { ImportHost } from './import/ImportHost';
 import { InboxOrganizer } from './inbox/InboxOrganizer';
 import { Inspector } from './inspector/Inspector';
 import { LibraryView } from './library/LibraryView';
+import { setFiltersPanelOpen } from './library/LibraryHead';
 import { ManageHost } from './manage/ManageHost';
 import { Reader } from './reader/Reader';
 import { SettingsHost } from './settings/SettingsHost';
@@ -16,7 +17,7 @@ import { installFocusRescue, isTyping, modalOpen, trapTab } from './ui';
 
 /** Below this width the inspector collapses on its own (I still reopens it). */
 const NARROW_INSPECTOR = '(max-width: 1080px)';
-/** Split needs sidebar + list + a 420px reader + inspector (228 + 348 + 420 + 284, App.css). */
+/** Split needs sidebar + list + a 420px reader + inspector (208 + 348 + 420 + 284, App.css; less with the 56px rail). */
 const NARROW_INSPECTOR_SPLIT = '(max-width: 1279px)';
 /** Matches --dur-panel: how long the inspector stays mounted while it animates closed. */
 const PANEL_MS = 220;
@@ -36,7 +37,9 @@ export function App() {
   const inspector = usePresence(useApp((s) => s.inspectorOpen));
   const readerOpen = useApp((s) => s.readerOpen);
   const narrowSplit = useMedia(NARROW_SPLIT);
-  const drawer = useDrawer(useMedia(NARROW_NAV));
+  const narrowNav = useMedia(NARROW_NAV);
+  const drawer = useDrawer(narrowNav);
+  const sidebarCollapsed = useApp((s) => s.sidebarCollapsed) && !narrowNav;
   useThemeSync();
   useFrameShortcuts();
   useAutoInspector(view === 'library' && !organizing && layout === 'split');
@@ -52,6 +55,7 @@ export function App() {
       data-layout={split ? 'split' : 'full'}
       data-inspector={inspector.mounted ? 'open' : 'closed'}
       data-nav={drawer ? 'open' : undefined}
+      data-sidebar-collapsed={sidebarCollapsed ? 'true' : undefined}
     >
       <nav className="app-sidebar" id="app-sidebar" aria-label="Library navigation" inert={overlay}>
         <Sidebar />
@@ -64,6 +68,7 @@ export function App() {
           <InboxOrganizer
             scope={organizing.scope}
             scopeLabel={organizing.label}
+            documentIds={organizing.documentIds}
             onClose={closeOrganizer}
           />
         ) : view === 'home' ? (
@@ -146,6 +151,11 @@ function ReaderOverlay({ inspector }: { inspector: Presence }) {
   );
 }
 
+const TOAST_UNDO_MS = 6000;
+const TOAST_INFO_MS = 4200;
+const TOAST_RING_R = 6.5;
+const TOAST_RING_C = 2 * Math.PI * TOAST_RING_R;
+
 function ToastHost() {
   const client = useClient();
   const toast = useApp((s) => s.toast);
@@ -156,16 +166,35 @@ function ToastHost() {
   /** Where focus was before it moved into the toast; Undo sends it back there. */
   const back = useRef<HTMLElement | null>(null);
   const host = useRef<HTMLDivElement>(null);
+  const duration = toast ? (toast.undoId ? TOAST_UNDO_MS : TOAST_INFO_MS) : 0;
+  const remainingRef = useRef(0);
+  const lastIdRef = useRef<number | null>(null);
+
+  if (toast && toast.id !== lastIdRef.current) {
+    lastIdRef.current = toast.id;
+    remainingRef.current = duration;
+  } else if (!toast) {
+    lastIdRef.current = null;
+    remainingRef.current = 0;
+  }
 
   // A replaced toast takes its focus with it; only a pointer still over the host keeps holding.
   useEffect(() => {
     if (!host.current?.contains(document.activeElement) && !host.current?.matches(':hover')) setHeld(false);
   }, [toast?.id]);
 
+  // Pause & resume the remaining timeout so the countdown ring stays in sync on hover/focus.
   useEffect(() => {
     if (!toast || held) return;
-    const timer = setTimeout(dismissToast, toast.undoId ? 6000 : 4200);
-    return () => clearTimeout(timer);
+    const wait = Math.max(250, remainingRef.current);
+    const startedAt = Date.now();
+    const timer = setTimeout(dismissToast, wait);
+    return () => {
+      clearTimeout(timer);
+      if (lastIdRef.current === toast.id) {
+        remainingRef.current = Math.max(0, wait - (Date.now() - startedAt));
+      }
+    };
   }, [toast, held, dismissToast]);
 
   const undo = async (undoId: string) => {
@@ -203,7 +232,23 @@ function ToastHost() {
       }}
     >
       {toast && (
-        <div className="app-toast" key={toast.id}>
+        <div
+          className="app-toast"
+          key={toast.id}
+          data-held={held ? 'true' : undefined}
+          data-undo={toast.undoId ? 'true' : undefined}
+          style={{ '--toast-ms': `${duration}ms`, '--toast-circ': `${TOAST_RING_C}` } as CSSProperties}
+        >
+          <svg className="app-toast-ring" width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
+            <circle className="app-toast-ring-track" cx="9" cy="9" r={TOAST_RING_R} />
+            <circle
+              className="app-toast-ring-fill"
+              cx="9"
+              cy="9"
+              r={TOAST_RING_R}
+              strokeDasharray={TOAST_RING_C}
+            />
+          </svg>
           <span>{toast.message}</span>
           {toast.undoId && (
             <button type="button" className="app-toast-undo" onClick={() => void undo(toast.undoId!)}>
@@ -295,7 +340,7 @@ function useFrameShortcuts() {
       if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const k = e.key.toLowerCase();
         if (k === 'i') s.toggleInspector();
-        else if (k === 'f' && s.view === 'library' && !s.organizing) s.setFiltersOpen(!s.filtersOpen);
+        else if (k === 'f' && s.view === 'library' && !s.organizing) setFiltersPanelOpen(!s.filtersOpen);
       }
     };
     window.addEventListener('keydown', onKey);

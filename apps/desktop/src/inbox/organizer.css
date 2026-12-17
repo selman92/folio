@@ -371,6 +371,8 @@
   position: relative;
   flex-shrink: 0;
   border-bottom: 1px solid var(--line-subtle);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
   transition: background var(--dur-fast) var(--ease), opacity 200ms var(--ease);
 }
 

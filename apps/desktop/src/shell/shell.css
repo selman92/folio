@@ -1,9 +1,41 @@
 /* Shell: sidebar and topbar, ported from Design studies/Folio-Refined.html. */
 
-.shell-sidebar { display: flex; flex-direction: column; min-height: 100%; padding: 12px 10px 0; }
-.shell-brand { display: flex; align-items: center; gap: 8px; padding: 2px 10px 13px; color: var(--ink); }
-.shell-brand svg { color: var(--accent); }
+.shell-sidebar {
+  --shell-warn: #B45309;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 10px 9px 0;
+}
+[data-theme="slate"] .shell-sidebar { --shell-warn: #F2A93B; }
+.shell-brand { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 2px 9px 10px; color: var(--ink); }
+.shell-brand > svg { color: var(--accent); flex: none; }
 .shell-brand-word { font-family: var(--font-sans); font-size: 0.9375rem; font-weight: 620; line-height: 1; letter-spacing: -0.025em; }
+.shell-collapse-btn.btn-icon { margin-left: auto; width: 28px; height: 28px; color: var(--ink-3); opacity: .72; }
+.shell-collapse-btn.btn-icon:hover,
+.shell-collapse-btn.btn-icon:focus-visible { opacity: 1; color: var(--ink); background: var(--bg-hover); }
+
+/* Rail header: the logo, which turns into the expand toggle on hover / focus. */
+.shell-brand.is-rail { justify-content: center; padding: 0 0 9px; }
+.shell-rail-expand {
+  position: relative;
+  width: 36px;
+  height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--ink-3);
+}
+.shell-rail-expand > span { grid-area: 1 / 1; display: inline-grid; place-items: center; transition: opacity 140ms ease, transform 160ms var(--ease-spring); }
+.shell-rail-expand-logo { color: var(--accent); }
+.shell-rail-expand-icon { opacity: 0; transform: scale(.85); }
+.shell-rail-expand:hover,
+.shell-rail-expand:focus-visible { background: var(--bg-hover); color: var(--ink); }
+.shell-rail-expand:hover .shell-rail-expand-logo,
+.shell-rail-expand:focus-visible .shell-rail-expand-logo { opacity: 0; transform: scale(.85); }
+.shell-rail-expand:hover .shell-rail-expand-icon,
+.shell-rail-expand:focus-visible .shell-rail-expand-icon { opacity: 1; transform: scale(1); }
 
 .shell-nav-wrap { position: relative; display: flex; flex-direction: column; }
 
@@ -40,11 +72,11 @@
   position: relative;
   z-index: 1;
   width: 100%;
-  height: 33px;
+  height: 32px;
   flex: none;
-  padding: 0 10px 0 13px;
+  padding: 0 9px 0 12px;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 9px;
   margin-bottom: 1px;
   border-radius: 8px;
   font-size: 0.8125rem;
@@ -79,7 +111,8 @@
 .shell-nav-item[aria-current="page"] .shell-badge:not(.is-alert) {
   color: var(--ink-2);
 }
-.shell-badge.is-alert {
+.shell-badge.is-alert,
+.shell-badge.is-warn {
   padding: 3px 6px;
   border-radius: 99px;
   font-size: 0.6875rem;
@@ -87,6 +120,11 @@
   color: var(--accent-ink);
   font-weight: 600;
 }
+.shell-badge.is-warn {
+  background: color-mix(in srgb, var(--shell-warn) 14%, transparent);
+  color: color-mix(in srgb, var(--shell-warn) 82%, var(--ink));
+}
+.shell-nav-item > svg { flex: none; }
 .shell-badge-num { display: inline-block; }
 .shell-badge-num.is-rolling { animation: shell-odo-up 240ms var(--ease-spring); }
 .shell-badge.is-bumped { animation: shell-odo-flash 550ms var(--ease-spring); }
@@ -119,60 +157,12 @@
 .shell-nav-row:has(.shell-nav-manage:focus-visible) .shell-nav-item { padding-right: 30px; }
 .shell-nav-manage.btn-icon:hover { color: var(--ink); background: var(--bg-hover); }
 
-/* Collapsible folder tree & vertical guide hairlines. */
-/* Do not use transform: translateY(-50%) here — global button:active overrides transform and shifts the hit target. */
-.shell-folder-chev {
-  position: absolute;
-  top: 2px;
-  z-index: 3;
-  width: 22px;
-  height: 29px;
-  border-radius: 5px;
-  color: var(--ink-3);
-  padding: 0;
-  display: inline-grid;
-  place-items: center;
-  transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
-}
-.shell-folder-chev:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
-.shell-folder-chev:active { transform: none; }
-.shell-folder-chev svg { transition: transform 180ms var(--ease-spring); }
-.shell-folder-chev[aria-expanded="true"] svg { transform: rotate(90deg); }
-
-.shell-tree-children {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transition: grid-template-rows 220ms var(--ease-spring), opacity 180ms ease;
-}
-.shell-tree-children.is-collapsed {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-}
-.shell-tree-inner {
-  position: relative;
-  overflow: hidden;
-  min-height: 0;
-}
-.shell-tree-inner::before {
-  content: '';
-  position: absolute;
-  left: var(--tree-guide-x, 11px);
-  top: 3px;
-  bottom: 7px;
-  width: 1px;
-  background: var(--line);
-  transition: background 180ms ease;
-  pointer-events: none;
-}
-.shell-tree-branch.has-active > .shell-tree-children > .shell-tree-inner::before {
-  background: color-mix(in srgb, var(--accent) 48%, transparent);
-}
+/* Inline "New subfolder" field under a pinned folder. */
+.shell-subfolder-input { padding-left: 14px; }
 
 .shell-divider {
   height: 1px;
-  margin: 10px 8px 2px;
+  margin: 8px 8px 2px;
   background: var(--line-subtle);
 }
 
@@ -189,60 +179,96 @@
 }
 .shell-section-add.btn-icon { width: 24px; height: 24px; color: var(--ink-3); opacity: 0; }
 .shell-section:hover .shell-section-add,
-.shell-org-head:hover .shell-org-add,
+.shell-section-add.is-open,
 .shell-section-add:focus-visible { opacity: 1; }
+.shell-section-add.btn-icon:hover,
+.shell-section-add.is-open { color: var(--ink); background: var(--bg-hover); }
 .shell-section-add:disabled { opacity: 0 !important; }
 
-/* Inline Folders / Categories segmented switcher in the sidebar rail. */
-.shell-org-head {
+/* Discoverable empty state for Pinned. */
+.shell-pin-empty {
+  width: 100%;
+  height: 30px;
+  margin: 1px 0;
+  padding: 0 10px 0 12px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 2px 5px;
-}
-.shell-org-seg {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  height: 26px;
-  padding: 2px;
-  border-radius: 7.5px;
-  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
-}
-.shell-org-thumb {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc(50% - 2px);
-  border-radius: 5.5px;
-  background: var(--pill-bg);
-  border: 1px solid var(--pill-border);
-  box-shadow: var(--pill-bevel);
-  pointer-events: none;
-  transition: transform 220ms var(--ease-spring);
-}
-.shell-org-seg[data-active="categories"] .shell-org-thumb {
-  transform: translateX(100%);
-}
-.shell-org-tab {
-  position: relative;
-  z-index: 1;
-  height: 100%;
-  min-width: 0;
-  padding: 0 6px;
-  border-radius: 5.5px;
-  font-size: 0.7188rem;
-  font-weight: 520;
+  justify-content: flex-start;
+  gap: 9px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 0.75rem;
   color: var(--ink-3);
   background: transparent;
+  text-align: left;
 }
-.shell-org-tab:hover { color: var(--ink-2); background: transparent; }
-.shell-org-tab[aria-selected="true"] { color: var(--ink); font-weight: 580; }
-.shell-org-add.btn-icon { flex: none; opacity: 0.7; }
-.shell-org-add.btn-icon:hover { opacity: 1; color: var(--ink); background: var(--bg-hover); }
+.shell-pin-empty:hover { color: var(--ink); border-color: var(--line-field); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+
+/* Inline pin picker. */
+.shell-pin-picker {
+  position: relative;
+  z-index: 2;
+  margin: 2px 0 6px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow-float);
+  animation: shell-picker-in 160ms var(--ease-spring);
+}
+@keyframes shell-picker-in { from { opacity: 0; transform: translateY(-4px); } }
+.shell-pin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 0 4px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.shell-pin-close.btn-icon { width: 22px; height: 22px; color: var(--ink-3); }
+.shell-pin-search {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 0.75rem;
+  color: var(--ink);
+  background: var(--bg-input);
+  border: 1px solid var(--line-field);
+  border-radius: 7px;
+}
+.shell-pin-search:focus-visible { outline-offset: -1px; }
+.shell-pin-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; }
+.shell-pin-group {
+  padding: 6px 6px 2px;
+  font-size: 0.625rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+}
+.shell-pin-option {
+  width: 100%;
+  min-height: 28px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex: none;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+  text-align: left;
+}
+.shell-pin-option:hover { color: var(--ink); background: var(--bg-hover); }
+.shell-pin-option[aria-pressed="true"] { color: var(--ink); font-weight: 560; }
+.shell-pin-option .shell-cat-dot { margin: 0 3.25px; box-shadow: none; }
+.shell-pin-hint { color: var(--ink-3); font-weight: 450; }
+.shell-pin-count { font-size: 0.6875rem; color: var(--ink-3); }
+.shell-pin-check { width: 12px; flex: none; display: inline-grid; place-items: center; color: var(--accent); }
 
 .shell-cat-dot {
   width: 8.5px;
@@ -267,7 +293,7 @@
 .shell-name-input {
   width: 100%;
   /* Same footprint as a .shell-nav-item row, so the rows below don't move. */
-  height: 33px;
+  height: 32px;
   margin: 0 0 1px;
   padding: 0 9px;
   font-size: 0.8125rem;
@@ -287,14 +313,31 @@
   bottom: 0;
   z-index: 4;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 8px 2px 10px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 calc(10px + var(--h-progress, 0px));
   border-top: 1px solid var(--line);
   /* The sidebar's own gradient, lined up with the bottom of the window. */
   background: var(--rail-grad) bottom / 100% 100vh;
 }
+.shell-sidebar[data-collapsed="true"] .shell-footer {
+  padding-bottom: 10px;
+}
+@media (max-width: 820px) {
+  .shell-footer { padding-bottom: 10px; }
+}
+.shell-footer-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 2px; }
+.shell-nav-item.shell-taxonomy-btn {
+  height: 28px;
+  margin-bottom: 0;
+  padding: 0 8px 0 12px;
+  gap: 9px;
+  border-radius: 7px;
+  font-size: 0.75rem;
+  font-weight: 470;
+  color: var(--ink-3);
+}
+.shell-nav-item.shell-taxonomy-btn:hover { color: var(--ink); }
 .shell-status {
   padding: 0 4px;
   min-width: 0;
@@ -335,6 +378,45 @@
 .shell-status-dot.is-busy { --tone: var(--accent); animation: shell-pulse 1.4s ease-in-out infinite; }
 .shell-status-dot.is-warn { --tone: var(--accent); }
 @keyframes shell-pulse { 50% { opacity: .35; } }
+
+/* ---- Collapsed icon rail (56px) ---- */
+.shell-sidebar[data-collapsed="true"] { padding: 10px 8px 0; }
+.shell-sidebar[data-collapsed="true"] .shell-nav-item {
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  height: 34px;
+}
+.shell-sidebar[data-collapsed="true"] .shell-active-pill::before { left: 2px; }
+.shell-sidebar[data-collapsed="true"] .shell-divider { margin: 7px 6px 6px; }
+.shell-sidebar[data-collapsed="true"] .shell-cat-dot { margin: 0; }
+/* Compact unread / warning dot on the icon's corner. */
+.shell-rail-dot {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-rail);
+}
+.shell-rail-dot.is-warn { background: var(--shell-warn); }
+.shell-sidebar[data-collapsed="true"] .shell-footer { align-items: center; padding: 6px 0 10px; gap: 2px; }
+.shell-sidebar[data-collapsed="true"] .shell-footer-row { flex-direction: column-reverse; gap: 6px; padding: 0; }
+.shell-sidebar[data-collapsed="true"] .shell-nav-item.shell-taxonomy-btn,
+.shell-sidebar[data-collapsed="true"] .shell-nav-item.shell-trash-btn {
+  width: 36px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+}
+.shell-sidebar[data-collapsed="true"] .shell-status { padding: 4px 0 2px; justify-content: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-rail-expand > span,
+  .shell-pin-picker { transition: none; animation: none; }
+}
 
 /* Topbar */
 .shell-topbar { min-height: 54px; height: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 18px; }

@@ -7,7 +7,7 @@ import { openCatalogList } from '../manage/ManageHost';
 import { Avatar, Checkbox, Icon, IconButton } from '../ui';
 import { datePresets, filterChips, hasFilters } from './filters';
 import type { Catalog } from './items';
-import { SaveView } from './LibraryHead';
+import { SaveView, takeFiltersFocusRequest, togglePinWithToast } from './LibraryHead';
 
 type FacetKey = 'folderIds' | 'categoryIds' | 'personIds' | 'tagIds';
 type ExcludeFacetKey = 'excludeFolderIds' | 'excludeCategoryIds' | 'excludePersonIds' | 'excludeTagIds';
@@ -16,6 +16,8 @@ type StatusKey = 'unfiledOnly' | 'uncategorizedOnly' | 'undatedOnly' | 'hasNotes
 interface FacetOption {
   id: string;
   label: string;
+  /** Short name for toasts (a folder's own name, not its path). */
+  name?: string;
   count: number;
   lead: ReactNode;
 }
@@ -27,6 +29,8 @@ interface Facet {
   /** Plural for "Show all 8 folders". */
   noun: string;
   matchAll?: 'matchAllTags' | 'matchAllPeople';
+  /** Rows can be pinned to the sidebar (folders and categories). */
+  pinKind?: 'folder' | 'category';
   options: FacetOption[];
 }
 
@@ -63,6 +67,7 @@ export function FilterPanel({ catalog, drawer }: { catalog: Catalog; drawer: boo
   const { data: facetsData } = useFilterFacets(facetsReq);
   const [q, setQ] = useState('');
   const panel = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const needle = q.trim().toLowerCase();
   const active = filterChips(filters, catalog).length;
   const currentScopeKey = scopeKey(scope);
@@ -71,6 +76,12 @@ export function FilterPanel({ catalog, drawer }: { catalog: Catalog; drawer: boo
   useEffect(() => {
     setQ('');
   }, [currentScopeKey]);
+
+  // Focus the search only when asked for (the Filters button, F) or as a modal drawer; a panel that is
+  // simply open by default, or reappears on returning to the Library, never takes focus from the page.
+  useEffect(() => {
+    if (takeFiltersFocusRequest() || drawer) search.current?.focus();
+  }, []); // on mount only
 
   const close = () => {
     if (panel.current?.contains(document.activeElement)) document.getElementById('lib-filters-toggle')?.focus();
@@ -109,12 +120,14 @@ export function FilterPanel({ catalog, drawer }: { catalog: Catalog; drawer: boo
       excludeKey: 'excludeFolderIds' as const,
       title: 'Folders',
       noun: 'folders',
+      pinKind: 'folder' as const,
       options: available(
         'folderIds',
         'excludeFolderIds',
         folders.map((f) => ({
           id: f.id,
           label: folderPath(catalog, f.id),
+          name: f.name,
           count: countOf('folders', f.id, f.documentCount),
           lead: <Icon name="folder" size={13} />,
         })),
@@ -125,6 +138,7 @@ export function FilterPanel({ catalog, drawer }: { catalog: Catalog; drawer: boo
       excludeKey: 'excludeCategoryIds' as const,
       title: 'Categories',
       noun: 'categories',
+      pinKind: 'category' as const,
       options: available(
         'categoryIds',
         'excludeCategoryIds',
@@ -247,12 +261,12 @@ export function FilterPanel({ catalog, drawer }: { catalog: Catalog; drawer: boo
               <Icon name="search" size={13} />
             </span>
             <input
+              ref={search}
               type="search"
               className="lib-fp-search"
               placeholder="Search filters…"
               aria-label="Search filters"
               value={q}
-              autoFocus
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape' && q) {
@@ -283,7 +297,7 @@ export function FilterPanel({ catalog, drawer }: { catalog: Catalog; drawer: boo
           </button>
           {active > 0 && <SaveView />}
           <button type="button" className="lib-link lib-fp-manage" onClick={openCatalogList}>
-            Manage tags and categories…
+            Manage folders, categories &amp; tags…
           </button>
         </div>
       </aside>
@@ -340,6 +354,7 @@ function SectionHead({
 function FacetSection({ facet, needle, filters, onChange }: { facet: Facet; needle: string; filters: Filters; onChange: (f: Filters) => void }) {
   const [open, setOpen] = useState(true);
   const [all, setAll] = useState(false);
+  const pinnedItems = useApp((s) => s.pinnedItems);
   const picked = filters[facet.key];
   const excluded = filters[facet.excludeKey];
   const activeCount = picked.length + excluded.length;
@@ -383,6 +398,9 @@ function FacetSection({ facet, needle, filters, onChange }: { facet: Facet; need
             {shown.map((o) => {
               const isIncluded = picked.includes(o.id);
               const isExcluded = excluded.includes(o.id);
+              const pinKind = facet.pinKind;
+              const isPinned = !!pinKind && pinnedItems.some((p) => p.kind === pinKind && p.id === o.id);
+              const pinLabel = isPinned ? `Unpin ${o.label} from sidebar` : `Pin ${o.label} to sidebar`;
               return (
                 <div key={o.id} className={`lib-fp-opt-row${isExcluded ? ' is-excluded' : ''}`}>
                   <Checkbox className="lib-fp-opt" checked={isIncluded} onChange={() => toggleInclude(o.id)}>
@@ -390,6 +408,22 @@ function FacetSection({ facet, needle, filters, onChange }: { facet: Facet; need
                     <span className="trunc grow">{o.label}</span>
                     <span className="lib-fp-count mono">{o.count}</span>
                   </Checkbox>
+                  {pinKind && (
+                    <button
+                      type="button"
+                      className="lib-fp-pin"
+                      aria-pressed={isPinned}
+                      aria-label={pinLabel}
+                      title={pinLabel}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation(); // pinning never toggles the filter
+                        togglePinWithToast({ kind: pinKind, id: o.id }, o.name ?? o.label);
+                      }}
+                    >
+                      <Icon name="pin" size={12} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="lib-fp-exclude"

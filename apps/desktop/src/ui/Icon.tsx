@@ -51,6 +51,14 @@ export const ICONS = {
   mail: 'M3.5 6.5A1.5 1.5 0 015 5h14a1.5 1.5 0 011.5 1.5v11A1.5 1.5 0 0119 19H5a1.5 1.5 0 01-1.5-1.5zM4.2 6.5L12 12.5l7.8-6',
   sliders: 'M4 6.5h4m4 0h8M10 4v5M4 12h2m4 0h10M8 9.5v5M4 17.5h10m4 0h2M16 15v5',
   clipboard: 'M9 4h6a1 1 0 011 1v1H8V5a1 1 0 011-1zM8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2V7a2 2 0 00-2-2h-2',
+  /** Thumbtack: pin to sidebar. */
+  pin: 'M9 3.5h6M10 3.5v5.2L7 12.5v1.5h10v-1.5l-3-3.8V3.5M12 14v6.5',
+  /** Panel-left: collapse / expand the sidebar rail. */
+  sidebar: 'M4 6a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2zM9.5 4v16',
+  /** Tray with a question: documents not yet filed into a folder. */
+  unfiled: 'M4 13.5l2.2-7.2A1.5 1.5 0 017.6 5.2h8.8a1.5 1.5 0 011.4 1.1l2.2 7.2V18a1.5 1.5 0 01-1.5 1.5H5.5A1.5 1.5 0 014 18zM4 13.5h4.5l1.5 2h4l1.5-2H20M12 8.2v2.6',
+  /** Swatches: organize taxonomy (folders & categories). */
+  taxonomy: 'M4 5.5A1.5 1.5 0 015.5 4h3A1.5 1.5 0 0110 5.5v13A1.5 1.5 0 018.5 20h-3A1.5 1.5 0 014 18.5zM10 8.5l3.2-2.3a1.5 1.5 0 012.1.4l3.8 5.4a1.5 1.5 0 01-.4 2.1L10 20M7 16.5h.01',
 } as const;
 
 export type IconName = keyof typeof ICONS;

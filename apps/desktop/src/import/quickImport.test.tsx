@@ -338,4 +338,40 @@ describe('Live DocumentStage pipeline & auto-collapse', () => {
     await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
     expect(batchSpy.mock.calls[0][0].paths[0]).toContain('Pasted image');
   });
+
+  it('removes processing cards immediately when their documents are moved to Trash', async () => {
+    act(() => useApp.setState({ view: 'library', scope: { kind: 'inbox' } }));
+    const { client, fireDrop } = setup((c) => {
+      c.previewImport = async ({ paths }) => ({
+        candidates: paths.map((path) => ({ path, relativeFolder: null, sizeBytes: 1200, format: 'PDF' })),
+        skipped: [],
+        duplicates: [],
+        requiredBytes: 1200,
+        availableBytes: 5e9,
+      });
+    });
+
+    act(() => fireDrop({ type: 'drop', paths: ['C:\\Desk\\visa-form.pdf'] }));
+    await waitFor(() => {
+      expect(useQuickImport.getState().items[0]?.documentId).toBeTruthy();
+    });
+    const docId = useQuickImport.getState().items[0]!.documentId!;
+
+    // Simulate document still in suggest stage, then trashed via client (as from List/Inspector).
+    act(() => {
+      useQuickImport.setState((s) => ({
+        items: s.items.map((it) => ({ ...it, phase: 'suggest', stageLabel: 'Preparing filing' })),
+        waveTotal: 1,
+        waveDone: 0,
+      }));
+    });
+    expect(screen.getByText('Preparing filing')).toBeTruthy();
+
+    await client.trashDocuments({ documentIds: [docId], mutationId: 'm_trash_quick' });
+    await waitFor(() => {
+      expect(useQuickImport.getState().items).toHaveLength(0);
+      expect(useQuickImport.getState().waveTotal).toBe(0);
+    });
+    expect(screen.queryByText('Preparing filing')).toBeNull();
+  });
 });

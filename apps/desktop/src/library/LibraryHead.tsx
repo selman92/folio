@@ -1,8 +1,9 @@
 import { useRef, useState, type CSSProperties } from 'react';
-import { useApp } from '../app/state';
-import { emptyFilters, useClient, useSettings, useSidebar, type Folder, type Scope, type SortOrder } from '../client';
-import { Button, Chip, Dialog, Icon, IconButton, OptionMenu } from '../ui';
-import { applyAllInboxSuggestions, files, saveCurrentView } from './actions';
+import { useApp, type PinnedItem } from '../app/state';
+import { emptyFilters, isFolioError, useClient, useSettings, useSidebar, type DocumentClient, type Folder, type Scope, type SortOrder } from '../client';
+import { pickAndPreview } from '../import/actions';
+import { Button, Chip, ContextMenu, Dialog, Icon, IconButton, OptionMenu, type ContextMenuItem } from '../ui';
+import { applyAllInboxSuggestions, exportDocuments, files, saveCurrentView } from './actions';
 import { filterChips, hasFilters } from './filters';
 import type { Catalog } from './items';
 
@@ -15,6 +16,57 @@ export function scopeTitle(s: Scope, catalog: Catalog): string {
   if (s.kind === 'savedView') return catalog.savedViews.get(s.id)?.name ?? 'Saved view';
   return NAMED[s.kind];
 }
+
+/** Set by explicit opens (the Filters button, the F shortcut); the panel's next mount moves focus into its search. */
+let focusFiltersOnOpen = false;
+
+/**
+ * Opens or closes the Filters panel on the user's request. An explicit open focuses the panel's search;
+ * the panel being open by default (or on returning to the Library) leaves focus where it is.
+ */
+export function setFiltersPanelOpen(open: boolean): void {
+  focusFiltersOnOpen = open;
+  useApp.getState().setFiltersOpen(open);
+}
+
+/** Whether the Filters panel should take focus as it mounts; asking clears the request. */
+export function takeFiltersFocusRequest(): boolean {
+  const asked = focusFiltersOnOpen;
+  focusFiltersOnOpen = false;
+  return asked;
+}
+
+/** Pins or unpins a folder or category in the sidebar and says which, in one toast. */
+export function togglePinWithToast(item: PinnedItem, name: string): void {
+  const s = useApp.getState();
+  const was = s.pinnedItems.some((p) => p.kind === item.kind && p.id === item.id);
+  s.togglePinItem(item);
+  s.showToast(was ? `Unpinned “${name}” from sidebar` : `Pinned “${name}” to sidebar`);
+}
+
+/** Exports every document in a folder or category scope (all pages), or says there is nothing to export. */
+async function exportScope(client: DocumentClient, scope: Scope, label: string, noun: string): Promise<void> {
+  const { showToast } = useApp.getState();
+  try {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await client.listDocuments({ scope, filters: emptyFilters(), sort: 'title', cursor: cursor ?? undefined, limit: 200 });
+      ids.push(...page.items.map((d) => d.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    if (ids.length === 0) {
+      showToast(`“${label}” has no documents to export`);
+      return;
+    }
+    await exportDocuments(client, ids);
+  } catch (e) {
+    showToast(isFolioError(e) ? `Could not export ${noun}: ${e.message}` : `Could not export ${noun}`);
+  }
+}
+
+/** Folders worth one click from the Library head: the biggest non-empty ones. */
+const QUICK_JUMP = 5;
 
 const SORTS: { id: SortOrder; label: string }[] = [
   { id: 'relevance', label: 'Best match' },
@@ -39,14 +91,20 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
   const filters = useApp((s) => s.filters);
   const setFilters = useApp((s) => s.setFilters);
   const filtersOpen = useApp((s) => s.filtersOpen);
-  const setFiltersOpen = useApp((s) => s.setFiltersOpen);
   const layout = useApp((s) => s.layout);
   const openOrganizer = useApp((s) => s.openOrganizer);
+  const setManage = useApp((s) => s.setManage);
+  const showToast = useApp((s) => s.showToast);
+  const pinnedItems = useApp((s) => s.pinnedItems);
   const client = useClient();
   const { data: sidebar } = useSidebar();
   const aiOn = (useSettings().data?.ai.provider ?? 'off') !== 'off';
   const [confirmApplyAi, setConfirmApplyAi] = useState(false);
   const [applyingAllAi, setApplyingAllAi] = useState(false);
+  const [actionsMenu, setActionsMenu] = useState<{ x: number; y: number } | null>(null);
+  const [namingSub, setNamingSub] = useState(false);
+  // The menu closes on the trigger's own mousedown; this keeps that click from reopening it.
+  const reopenGuard = useRef(false);
   const chips = filterChips(filters, catalog);
   const view = scope.kind === 'savedView' ? catalog.savedViews.get(scope.id) : undefined;
   const activeCategory = scope.kind === 'category' ? catalog.categories.get(scope.id) : undefined;
@@ -66,6 +124,68 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
     }
   }
   const subfolders = scope.kind === 'folder' && !searching ? folders.filter((f) => f.parentId === scope.id) : [];
+
+  // The folder or category on screen, when it still exists: Pin and the scope actions act on it.
+  const scopeFolder = scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined;
+  const scopeCategory = scope.kind === 'category' ? sidebar?.categories.find((c) => c.id === scope.id) : undefined;
+  const pinTarget: (PinnedItem & { name: string; documentCount: number }) | null = scopeFolder
+    ? { kind: 'folder', id: scopeFolder.id, name: scopeFolder.name, documentCount: scopeFolder.documentCount }
+    : scopeCategory
+      ? { kind: 'category', id: scopeCategory.id, name: scopeCategory.name, documentCount: scopeCategory.documentCount }
+      : null;
+  const pinned = !!pinTarget && pinnedItems.some((p) => p.kind === pinTarget.kind && p.id === pinTarget.id);
+
+  // Library home: one click into the biggest folders, even with the sidebar collapsed.
+  const nonEmptyFolders =
+    scope.kind === 'library' && !searching && !hasFilters(filters)
+      ? folders
+          .filter((f) => f.documentCount > 0)
+          .sort((a, b) => b.documentCount - a.documentCount || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+      : [];
+  const quickJump = nonEmptyFolders.slice(0, QUICK_JUMP);
+
+  const scopeActions = (): ContextMenuItem[] => {
+    if (!pinTarget) return [];
+    const { kind, id, name, documentCount } = pinTarget;
+    const noun = kind === 'folder' ? 'folder' : 'category';
+    const items: ContextMenuItem[] = [];
+    if (kind === 'folder') {
+      items.push(
+        { id: 'new-subfolder', label: 'New subfolder', icon: 'folderPlus', onSelect: () => setNamingSub(true) },
+        { id: 'add-files', label: 'Add files here…', icon: 'plus', onSelect: () => void pickAndPreview('files', id) },
+        { kind: 'separator', id: 'sep-0' },
+      );
+    }
+    items.push(
+      { id: 'rename', label: 'Rename…', icon: 'edit', onSelect: () => setManage({ kind, id }) },
+      {
+        id: 'export',
+        label: `Export ${noun}…`,
+        icon: 'download',
+        disabled: documentCount === 0,
+        hint: documentCount > 0 ? String(documentCount) : undefined,
+        onSelect: () => void exportScope(client, { kind, id }, name, noun),
+      },
+    );
+    const siblings = kind === 'folder' ? folders.length : (sidebar?.categories.length ?? 0);
+    if (siblings > 1) {
+      items.push({ id: 'merge', label: 'Merge into…', icon: 'right', onSelect: () => setManage({ kind, id, step: 'merge' }) });
+    }
+    items.push(
+      { kind: 'separator', id: 'sep-1' },
+      { id: 'delete', label: `Delete ${noun}…`, icon: 'trash', danger: true, onSelect: () => setManage({ kind, id, step: 'delete' }) },
+    );
+    return items;
+  };
+
+  const createSubfolder = async (parent: Folder, name: string) => {
+    try {
+      await client.saveFolder({ name, parentId: parent.id });
+      showToast(`Created folder “${name}” in “${parent.name}”`);
+    } catch (e) {
+      showToast(isFolioError(e) ? `Could not create folder: ${e.message}` : 'Could not create folder');
+    }
+  };
 
   const canOrganizeInbox = scope.kind === 'inbox' && (count ?? 0) > 0;
   const readySuggestions = scope.kind === 'inbox' ? (sidebar?.inboxReadySuggestions ?? 0) : 0;
@@ -121,6 +241,27 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
           onClick={startOrganize}
         />
       )}
+      {pinTarget && (split ? (
+        <IconButton
+          icon="pin"
+          size={14}
+          label={pinned ? `Unpin ${pinTarget.name} from sidebar` : `Pin ${pinTarget.name} to sidebar`}
+          active={pinned}
+          className="lib-pin-icon"
+          onClick={() => togglePinWithToast(pinTarget, pinTarget.name)}
+        />
+      ) : (
+        <Button
+          icon="pin"
+          className={`lib-tool lib-pin-tool${pinned ? ' is-pinned' : ''}`}
+          aria-pressed={pinned}
+          aria-label={pinned ? `Unpin ${pinTarget.name} from sidebar` : `Pin ${pinTarget.name} to sidebar`}
+          title={pinned ? 'Pinned to sidebar. Click to unpin' : 'Pin to sidebar'}
+          onClick={() => togglePinWithToast(pinTarget, pinTarget.name)}
+        >
+          {pinned ? 'Pinned' : 'Pin'}
+        </Button>
+      ))}
       {scope.kind === 'recent' && !searching && (
         <div className="lib-recent-seg" role="group" aria-label="Recent sort order">
           <button
@@ -149,7 +290,7 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
         aria-label={chips.length ? `Filters, ${chips.length} active` : 'Filters'}
         aria-expanded={filtersOpen}
         aria-controls="lib-filters"
-        onClick={() => setFiltersOpen(!filtersOpen)}
+        onClick={() => setFiltersPanelOpen(!filtersOpen)}
       >
         Filters{chips.length > 0 && <span className="lib-tool-count mono">{chips.length}</span>}
       </Button>
@@ -159,6 +300,28 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
           <Icon name="down" size={12} />
         </Button>
       </OptionMenu>
+      {pinTarget && (
+        <IconButton
+          icon="more"
+          size={15}
+          label={`${pinTarget.kind === 'folder' ? 'Folder' : 'Category'} actions`}
+          className="lib-scope-more"
+          aria-haspopup="menu"
+          aria-expanded={!!actionsMenu}
+          onPointerDown={() => {
+            reopenGuard.current = !!actionsMenu;
+          }}
+          onClick={(e) => {
+            if (reopenGuard.current) {
+              reopenGuard.current = false;
+              return;
+            }
+            if (actionsMenu) return setActionsMenu(null);
+            const r = e.currentTarget.getBoundingClientRect();
+            setActionsMenu({ x: r.right - 200, y: r.bottom + 4 });
+          }}
+        />
+      )}
     </div>
   );
 
@@ -228,6 +391,51 @@ export function LibraryHead({ catalog, count, searching, sort, onSort }: Props) 
         >
           <p>Sets title, category, folder, tags and date on {files(readySuggestions)}. People aren't linked. You can undo this.</p>
         </Dialog>
+      )}
+      {actionsMenu && pinTarget && (
+        <ContextMenu
+          label={`${pinTarget.name} ${pinTarget.kind} actions`}
+          x={actionsMenu.x}
+          y={actionsMenu.y}
+          items={scopeActions()}
+          onClose={() => setActionsMenu(null)}
+        />
+      )}
+      {namingSub && scopeFolder && (
+        <div className="lib-subnew">
+          <Icon name="folderPlus" size={14} />
+          <NameInput
+            label="Subfolder name"
+            placeholder={`New folder in ${scopeFolder.name}`}
+            onDone={(name) => {
+              setNamingSub(false);
+              if (name) void createSubfolder(scopeFolder, name);
+            }}
+          />
+        </div>
+      )}
+      {quickJump.length > 0 && (
+        <nav className="lib-jump" aria-label="Quick jump">
+          <span className="lib-jump-label">Jump to</span>
+          {quickJump.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className="lib-jump-chip"
+              aria-label={`${f.name}, ${files(f.documentCount)}`}
+              onClick={() => setScope({ kind: 'folder', id: f.id })}
+            >
+              <Icon name="folder" size={13} />
+              <span className="trunc">{f.name}</span>
+              <span className="lib-jump-count mono">{f.documentCount}</span>
+            </button>
+          ))}
+          {nonEmptyFolders.length > quickJump.length && (
+            <button type="button" className="lib-link lib-jump-more" onClick={() => setFiltersPanelOpen(true)}>
+              All folders…
+            </button>
+          )}
+        </nav>
       )}
       {subfolders.length > 0 && (
         <div className="lib-subfolders" role="list" aria-label="Subfolders">

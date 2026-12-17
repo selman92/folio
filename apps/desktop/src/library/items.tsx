@@ -253,15 +253,31 @@ export function TableRow(p: ItemProps) {
   );
 }
 
-export function TableHead() {
+export interface TableHeadProps {
+  allSelected: boolean;
+  someSelected: boolean;
+  disabled?: boolean;
+  onToggleAll: () => void;
+}
+
+export function TableHead({ allSelected, someSelected, disabled, onToggleAll }: TableHeadProps) {
   return (
-    <div className="lib-thead lib-tgrid" aria-hidden="true">
-      <span>Document</span>
-      <span className="lib-tcol-cat">Category</span>
-      <span className="lib-tcol-folder">Folder</span>
-      <span className="lib-tcol-people">People</span>
-      <span>Date</span>
-      <span />
+    <div className="lib-thead lib-tgrid">
+      <span className="lib-select lib-thead-select">
+        <Checkbox
+          checked={allSelected}
+          indeterminate={someSelected && !allSelected}
+          disabled={disabled}
+          aria-label={allSelected ? 'Deselect all documents' : 'Select all documents'}
+          onChange={onToggleAll}
+        />
+      </span>
+      <span aria-hidden="true">Document</span>
+      <span className="lib-tcol-cat" aria-hidden="true">Category</span>
+      <span className="lib-tcol-folder" aria-hidden="true">Folder</span>
+      <span className="lib-tcol-people" aria-hidden="true">People</span>
+      <span aria-hidden="true">Date</span>
+      <span aria-hidden="true" />
     </div>
   );
 }

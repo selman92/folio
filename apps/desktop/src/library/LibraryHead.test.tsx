@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useApp } from '../app/state';
-import { ClientProvider, createMockClient, emptyFilters, useCatalog, type Scope, type SortOrder } from '../client';
+import { ClientProvider, createMockClient, emptyFilters, useCatalog, type DocumentClient, type Scope, type SortOrder } from '../client';
 import { LibraryHead } from './LibraryHead';
 
 const initial = useApp.getState();
@@ -9,6 +9,7 @@ const initial = useApp.getState();
 afterEach(() => {
   cleanup();
   useApp.setState(initial, true);
+  localStorage.removeItem('folio.pinnedItems');
   vi.restoreAllMocks();
 });
 
@@ -103,6 +104,7 @@ describe('LibraryHead filters toggle and constraints', () => {
   });
 
   it('toggles the Filters panel and reflects it in aria-expanded', () => {
+    act(() => useApp.setState({ filtersOpen: false }));
     renderHead();
     const toggle = screen.getByRole('button', { name: 'Filters' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -229,5 +231,185 @@ describe('LibraryHead batch apply all AI suggestions', () => {
       </ClientProvider>,
     );
     expect(screen.queryByRole('button', { name: /Apply suggestions/ })).toBeNull();
+  });
+});
+
+function renderWith(client: DocumentClient, props: { searching?: boolean } = {}) {
+  return render(
+    <ClientProvider client={client}>
+      <Harness searching={props.searching} sort="newest" onSort={vi.fn()} />
+    </ClientProvider>,
+  );
+}
+
+describe('LibraryHead pin toggle', () => {
+  it('pins and unpins the folder on screen with a toast, reflecting the state in the button', async () => {
+    act(() => {
+      useApp.getState().setScope({ kind: 'folder', id: 'f_home' });
+      useApp.setState({ layout: 'list' });
+    });
+    renderWith(createMockClient());
+    const pin = await screen.findByRole('button', { name: 'Pin Home to sidebar' });
+    expect(pin.getAttribute('aria-pressed')).toBe('false');
+    expect(pin.textContent).toBe('Pin');
+
+    fireEvent.click(pin);
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'folder', id: 'f_home' }]);
+    expect(useApp.getState().toast?.message).toBe('Pinned “Home” to sidebar');
+    const unpin = screen.getByRole('button', { name: 'Unpin Home from sidebar' });
+    expect(unpin.getAttribute('aria-pressed')).toBe('true');
+    expect(unpin.textContent).toBe('Pinned');
+
+    fireEvent.click(unpin);
+    expect(useApp.getState().pinnedItems).toEqual([]);
+    expect(useApp.getState().toast?.message).toBe('Unpinned “Home” from sidebar');
+  });
+
+  it('pins a category, as a compact icon in Split; never on other scopes', async () => {
+    act(() => {
+      useApp.getState().setScope({ kind: 'category', id: 'c_contract' });
+      useApp.setState({ layout: 'split' });
+    });
+    const { unmount } = renderWith(createMockClient());
+    fireEvent.click(await screen.findByRole('button', { name: 'Pin Contract to sidebar' }));
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'category', id: 'c_contract' }]);
+    expect(screen.getByRole('button', { name: 'Unpin Contract from sidebar' }).getAttribute('aria-pressed')).toBe('true');
+    unmount();
+
+    for (const scope of [{ kind: 'library' }, { kind: 'inbox' }, { kind: 'person', id: 'p_ada' }] as Scope[]) {
+      act(() => useApp.getState().setScope(scope));
+      const view = renderWith(createMockClient());
+      await screen.findByRole('heading');
+      expect(screen.queryByRole('button', { name: /^(Pin|Unpin) / })).toBeNull();
+      expect(screen.queryByRole('button', { name: /actions$/ })).toBeNull();
+      view.unmount();
+    }
+  });
+});
+
+describe('LibraryHead scope actions', () => {
+  const openMenu = async (name: string) => {
+    fireEvent.click(await screen.findByRole('button', { name }));
+    return screen.getByRole('menu');
+  };
+  const labels = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((i) => i.textContent);
+
+  it('offers every folder action that used to live only in the sidebar', async () => {
+    act(() => useApp.getState().setScope({ kind: 'folder', id: 'f_home' }));
+    renderWith(createMockClient());
+    const menu = await openMenu('Folder actions');
+    expect(menu.getAttribute('aria-label')).toBe('Home folder actions');
+    expect(labels(menu)).toEqual(['New subfolder', 'Add files here…', 'Rename…', 'Export folder…3', 'Merge into…', 'Delete folder…']);
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /^Delete folder/ }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(useApp.getState().manage).toEqual({ kind: 'folder', id: 'f_home', step: 'delete' });
+
+    fireEvent.click(within(await openMenu('Folder actions')).getByRole('menuitem', { name: /^Merge into/ }));
+    expect(useApp.getState().manage).toEqual({ kind: 'folder', id: 'f_home', step: 'merge' });
+
+    fireEvent.click(within(await openMenu('Folder actions')).getByRole('menuitem', { name: /^Rename/ }));
+    expect(useApp.getState().manage).toEqual({ kind: 'folder', id: 'f_home' });
+  });
+
+  it('creates a subfolder inline from New subfolder', async () => {
+    const client = createMockClient();
+    const saveFolder = vi.spyOn(client, 'saveFolder');
+    act(() => useApp.getState().setScope({ kind: 'folder', id: 'f_home' }));
+    renderWith(client);
+    fireEvent.click(within(await openMenu('Folder actions')).getByRole('menuitem', { name: 'New subfolder' }));
+    const input = screen.getByRole('textbox', { name: 'Subfolder name' });
+    expect(input.getAttribute('placeholder')).toBe('New folder in Home');
+    fireEvent.change(input, { target: { value: 'Utilities' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.queryByRole('textbox', { name: 'Subfolder name' })).toBeNull();
+    await waitFor(() => expect(useApp.getState().toast?.message).toBe('Created folder “Utilities” in “Home”'));
+    expect(saveFolder).toHaveBeenCalledWith({ name: 'Utilities', parentId: 'f_home' });
+    expect((await client.getSidebar()).folders.some((f) => f.name === 'Utilities' && f.parentId === 'f_home')).toBe(true);
+  });
+
+  it('exports every document in the folder', async () => {
+    const client = createMockClient();
+    vi.spyOn(client, 'pickDirectory').mockResolvedValue('C:\\Exports');
+    const exportDocs = vi.spyOn(client, 'exportDocuments');
+    act(() => useApp.getState().setScope({ kind: 'folder', id: 'f_finance' }));
+    renderWith(client);
+    fireEvent.click(within(await openMenu('Folder actions')).getByRole('menuitem', { name: /^Export folder/ }));
+    await waitFor(() => expect(exportDocs).toHaveBeenCalledTimes(1));
+    expect(exportDocs.mock.calls[0][0].documentIds).toHaveLength(2);
+  });
+
+  it('offers category actions without folder-only ones, alongside Organize with AI', async () => {
+    act(() => {
+      useApp.getState().setScope({ kind: 'category', id: 'c_travel' });
+      useApp.setState({ layout: 'list' });
+    });
+    renderWith(createMockClient());
+    expect(await screen.findByRole('button', { name: 'Organize with AI' })).toBeTruthy();
+    const menu = await openMenu('Category actions');
+    expect(labels(menu)).toEqual(['Rename…', 'Export category…2', 'Merge into…', 'Delete category…']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /^Delete category/ }));
+    expect(useApp.getState().manage).toEqual({ kind: 'category', id: 'c_travel', step: 'delete' });
+  });
+});
+
+describe('LibraryHead quick jump', () => {
+  it('lists the biggest non-empty folders on Library and jumps into one', async () => {
+    act(() => useApp.getState().setScope({ kind: 'library' }));
+    renderWith(createMockClient());
+    const strip = await screen.findByRole('navigation', { name: 'Quick jump' });
+    const chips = await within(strip).findAllByRole('button');
+    expect(chips.map((c) => c.getAttribute('aria-label'))).toEqual([
+      'Home, 3 documents',
+      'Finance, 2 documents',
+      'Travel, 2 documents',
+      'Work, 1 document',
+    ]);
+    expect(within(strip).queryByRole('button', { name: 'All folders…' })).toBeNull();
+
+    fireEvent.click(chips[1]);
+    expect(useApp.getState().scope).toEqual({ kind: 'folder', id: 'f_finance' });
+  });
+
+  it('caps at five with All folders… opening Filters, and hides while searching or filtering', async () => {
+    const client = createMockClient();
+    for (const [i, name] of ['Archive A', 'Archive B'].entries()) {
+      const f = await client.saveFolder({ name });
+      await client.importBatch({ paths: [`C:\\${name}.pdf`], keepSubfolders: false, targetFolderId: f.id, onDuplicate: 'keepSeparate', idempotencyKey: `qj-${i}` });
+    }
+    await client.saveFolder({ name: 'Empty' });
+    act(() => {
+      useApp.getState().setScope({ kind: 'library' });
+      useApp.setState({ filtersOpen: false });
+    });
+    const { rerender } = renderWith(client);
+    const strip = await screen.findByRole('navigation', { name: 'Quick jump' });
+    await waitFor(() => expect(within(strip).getAllByRole('button')).toHaveLength(6));
+    expect(within(strip).queryByRole('button', { name: /^Empty/ })).toBeNull();
+    fireEvent.click(within(strip).getByRole('button', { name: 'All folders…' }));
+    expect(useApp.getState().filtersOpen).toBe(true);
+
+    rerender(
+      <ClientProvider client={client}>
+        <Harness searching sort="relevance" onSort={vi.fn()} />
+      </ClientProvider>,
+    );
+    expect(screen.queryByRole('navigation', { name: 'Quick jump' })).toBeNull();
+
+    rerender(
+      <ClientProvider client={client}>
+        <Harness sort="newest" onSort={vi.fn()} />
+      </ClientProvider>,
+    );
+    expect(screen.getByRole('navigation', { name: 'Quick jump' })).toBeTruthy();
+    act(() => useApp.getState().setFilters({ ...emptyFilters(), tagIds: ['t_rent'] }));
+    expect(screen.queryByRole('navigation', { name: 'Quick jump' })).toBeNull();
+  });
+
+  it('is not shown outside Library', async () => {
+    act(() => useApp.getState().setScope({ kind: 'starred' }));
+    renderWith(createMockClient());
+    await screen.findByRole('heading', { name: /Starred/ });
+    expect(screen.queryByRole('navigation', { name: 'Quick jump' })).toBeNull();
   });
 });

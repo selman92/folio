@@ -1,76 +1,129 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { useApp } from '../app/state';
-import { emptyFilters, isFolioError, queryKeys, useClient, useSidebar, type CatalogKind, type Category, type Folder, type JobProgress, type Scope } from '../client';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { NARROW_NAV, useApp, useMedia, type PinnedItem } from '../app/state';
+import {
+  emptyFilters,
+  isFolioError,
+  queryKeys,
+  useClient,
+  useFilterFacets,
+  useHomeSummary,
+  useSidebar,
+  type CatalogKind,
+  type Category,
+  type Folder,
+  type JobProgress,
+  type Scope,
+} from '../client';
 import { pickAndPreview } from '../import/actions';
 import { exportDocuments, saveCurrentView } from '../library/actions';
 import { hasFilters, viewFilters } from '../library/filters';
-import { NameInput } from '../library/LibraryHead';
+import { NameInput, togglePinWithToast } from '../library/LibraryHead';
 import { personLabel } from '../manage/EntityDialog';
+import { openCatalogList } from '../manage/ManageHost';
 import { Avatar, ContextMenu, FolderIcon, Icon, IconButton, Logo, NavIcon, type ContextMenuItem } from '../ui';
 import './shell.css';
 
 const scopeKey = (s: Scope) => ('id' in s ? `${s.kind}:${s.id}` : s.kind);
+/** Above this many folders + categories the pin picker shows a search field. */
+const PICKER_SEARCH_MIN = 8;
+const LIBRARY_FACETS = { scope: { kind: 'library' } as Scope, filters: emptyFilters() };
 
-/** Library scopes, nested folders, people, saved views and the library status. */
+type Lead = ReactNode;
+type PinnedEntry = { kind: 'folder'; folder: Folder } | { kind: 'category'; category: Category };
+interface NavOpts {
+  /** Roving-tabindex key; defaults to the scope key. */
+  key: string;
+  label: string;
+  lead: Lead;
+  active: boolean;
+  onClick: () => void;
+  badge?: number;
+  tone?: 'alert' | 'warn';
+  /** Tooltip / accessible name override for the icon rail. */
+  title?: string;
+}
+
+/**
+ * Concept B sidebar: core destinations, live queues, pinned folders and categories, saved views
+ * and people. Collapses to a 56px icon rail on desktop; the narrow-window drawer is always full.
+ */
 export function Sidebar() {
   const client = useClient();
   const { data } = useSidebar();
+  const { data: home } = useHomeSummary();
+  const { data: facets } = useFilterFacets(LIBRARY_FACETS);
   const view = useApp((s) => s.view);
   const setView = useApp((s) => s.setView);
   const scope = useApp((s) => s.scope);
   const current = scopeKey(scope);
   const setScope = useApp((s) => s.setScope);
   const filters = useApp((s) => s.filters);
+  const openLibraryWithFilters = useApp((s) => s.openLibraryWithFilters);
   const setManage = useApp((s) => s.setManage);
   const openOrganizer = useApp((s) => s.openOrganizer);
   const showToast = useApp((s) => s.showToast);
-  const expandedFolders = useApp((s) => s.expandedFolders);
-  const toggleFolderExpanded = useApp((s) => s.toggleFolderExpanded);
-  const expandFolders = useApp((s) => s.expandFolders);
-  const browseBy = useApp((s) => s.browseBy);
-  const setBrowseBy = useApp((s) => s.setBrowseBy);
-  const [naming, setNaming] = useState<'folder' | 'category' | 'view' | 'person' | null>(null);
+  const pinnedItems = useApp((s) => s.pinnedItems);
+  const unpinItem = useApp((s) => s.unpinItem);
+  const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
+  const toggleSidebarCollapsed = useApp((s) => s.toggleSidebarCollapsed);
+  const drawerMode = useMedia(NARROW_NAV);
+  const collapsed = sidebarCollapsed && !drawerMode;
+
+  const [naming, setNaming] = useState<'view' | 'person' | null>(null);
   const [subfolderOf, setSubfolderOf] = useState<string | null>(null);
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renamingCategoryId, setRenamingCategoryId] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ folder: Folder | null; x: number; y: number } | null>(null);
-  const [categoryMenu, setCategoryMenu] = useState<{ category: Category | null; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ folder: Folder; x: number; y: number } | null>(null);
+  const [categoryMenu, setCategoryMenu] = useState<{ category: Category; x: number; y: number } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pinAddRef = useRef<HTMLButtonElement>(null);
   const navWrapRef = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<{ top: number; height: number } | null>(null);
   const viewable = hasFilters(viewFilters(scope, filters));
 
-  const folders = data?.folders ?? [];
-  const categories = data?.categories ?? [];
+  const folders = useMemo(() => data?.folders ?? [], [data?.folders]);
+  const categories = useMemo(() => data?.categories ?? [], [data?.categories]);
   const people = data?.people ?? [];
-  const hasHierarchy = folders.some((f) => f.parentId !== null);
+  const savedViews = data?.savedViews ?? [];
 
-  // Auto-expand collapsed ancestors once when navigating directly to a nested folder,
-  // without re-opening folders the user later collapses manually (even as sidebar refetches).
-  const lastAutoExpandedRef = useRef<string | null>(null);
-  const activeFolderId = scope.kind === 'folder' ? scope.id : null;
+  // Live queues: never shown with made-up numbers.
+  const unfiledCount = home?.unfiledCount ?? facets?.unfiledCount;
+  const uncategorizedCount = facets?.uncategorizedCount ?? 0;
+  const flaggedDocs = home?.attention?.totalFlaggedDocs ?? 0;
+  const failedJobs = data?.status.failedJobs ?? 0;
+  const attentionCount = flaggedDocs > 0 ? flaggedDocs : failedJobs;
+
+  const inLibraryRoot = view === 'library' && scope.kind === 'library';
+  const unfiledActive = inLibraryRoot && filters.unfiledOnly && !filters.uncategorizedOnly;
+  const uncategorizedActive = inLibraryRoot && filters.uncategorizedOnly && !filters.unfiledOnly;
+  const queueActive = unfiledActive || uncategorizedActive;
+
+  // Resolve pins against the live catalog; deleted folders/categories simply drop out.
+  const pinned = useMemo(
+    () =>
+      pinnedItems.flatMap((p): PinnedEntry[] => {
+        if (p.kind === 'folder') {
+          const folder = folders.find((f) => f.id === p.id);
+          return folder ? [{ kind: 'folder' as const, folder }] : [];
+        }
+        const category = categories.find((c) => c.id === p.id);
+        return category ? [{ kind: 'category' as const, category }] : [];
+      }),
+    [pinnedItems, folders, categories],
+  );
+  const isPinned = (item: PinnedItem) => pinnedItems.some((p) => p.kind === item.kind && p.id === item.id);
+
   useEffect(() => {
-    if (!activeFolderId) {
-      lastAutoExpandedRef.current = null;
-      return;
-    }
-    if (folders.length === 0 || lastAutoExpandedRef.current === activeFolderId) return;
-    lastAutoExpandedRef.current = activeFolderId;
-    const ancestors: string[] = [];
-    let cur = folders.find((f) => f.id === activeFolderId)?.parentId ?? null;
-    while (cur && !ancestors.includes(cur)) {
-      ancestors.push(cur);
-      cur = folders.find((f) => f.id === cur)?.parentId ?? null;
-    }
-    if (ancestors.length > 0) expandFolders(ancestors);
-  }, [activeFolderId, folders, expandFolders]);
+    if (collapsed) setPickerOpen(false);
+  }, [collapsed]);
 
-  // Keep the spring-gliding active pill synced to the current nav row.
+  // Keep the spring-gliding active pill synced to the current nav row (expanded and rail).
   const measurePill = useCallback(() => {
     const wrap = navWrapRef.current;
     if (!wrap) return;
     const active = wrap.querySelector<HTMLElement>('.shell-nav-item[aria-current="page"]');
-    if (!active || active.closest('.is-collapsed')) {
+    if (!active) {
       setPill(null);
       return;
     }
@@ -87,10 +140,10 @@ export function Sidebar() {
 
   useLayoutEffect(() => {
     measurePill();
-    // Re-measure after folder accordion animation settles so the pill tracks cleanly.
+    // Re-measure once the rail width transition settles.
     const t = setTimeout(measurePill, 240);
     return () => clearTimeout(t);
-  }, [measurePill, view, current, browseBy, expandedFolders, folders.length, categories.length, people.length, data?.savedViews.length, naming, subfolderOf, renamingFolderId, renamingCategoryId]);
+  }, [measurePill, view, current, collapsed, unfiledActive, uncategorizedActive, pinned.length, people.length, savedViews.length, naming, subfolderOf, renamingFolderId, renamingCategoryId, pickerOpen, attentionCount, uncategorizedCount]);
 
   useEffect(() => {
     const wrap = navWrapRef.current;
@@ -100,30 +153,32 @@ export function Sidebar() {
     return () => ro.disconnect();
   }, [measurePill]);
 
-  // Roving tab stop: Tab enters at the current view/scope (Home at startup, or Library until a scope is on screen), arrows move.
-  const shown = new Set([
-    'home', 'library', 'inbox', 'starred', 'recent', 'trash',
-    ...(browseBy === 'folders' ? folders.map((f) => `folder:${f.id}`) : categories.map((c) => `category:${c.id}`)),
-    ...people.map((p) => `person:${p.id}`),
-    ...(data?.savedViews ?? []).map((v) => `savedView:${v.id}`),
-  ]);
-  const stop = view === 'home' ? 'home' : (shown.has(current) ? current : 'library');
+  const showAttention = attentionCount > 0;
+  const showUncategorized = uncategorizedCount > 0 || uncategorizedActive;
 
-  const openFolderMenuAt = (folder: Folder | null, x: number, y: number) => {
+  // Roving tab stop: Tab enters at the current destination (Home at startup, else Library), arrows move.
+  const activeKey = view === 'home' ? 'home' : unfiledActive ? 'queue:unfiled' : uncategorizedActive ? 'queue:uncategorized' : current;
+  const shown = new Set([
+    'home', 'library', 'inbox', 'starred', 'recent', 'trash', 'queue:unfiled',
+    ...(showUncategorized ? ['queue:uncategorized'] : []),
+    ...pinned.map((p) => (p.kind === 'folder' ? `folder:${p.folder.id}` : `category:${p.category.id}`)),
+    ...people.map((p) => `person:${p.id}`),
+    ...savedViews.map((v) => `savedView:${v.id}`),
+  ]);
+  const stop = shown.has(activeKey) ? activeKey : 'library';
+
+  const openFolderMenuAt = (folder: Folder, x: number, y: number) => {
     setCategoryMenu(null);
     setMenu({ folder, x, y });
   };
-
   const openFolderMenuForEl = (folder: Folder, el: HTMLElement) => {
     const r = el.getBoundingClientRect();
     openFolderMenuAt(folder, r.right - 8, r.bottom + 2);
   };
-
-  const openCategoryMenuAt = (category: Category | null, x: number, y: number) => {
+  const openCategoryMenuAt = (category: Category, x: number, y: number) => {
     setMenu(null);
     setCategoryMenu({ category, x, y });
   };
-
   const openCategoryMenuForEl = (category: Category, el: HTMLElement) => {
     const r = el.getBoundingClientRect();
     openCategoryMenuAt(category, r.right - 8, r.bottom + 2);
@@ -176,27 +231,26 @@ export function Sidebar() {
     }
   };
 
-  const folderMenuItems = (folder: Folder | null): ContextMenuItem[] => {
-    if (!folder) {
-      return [
-        {
-          id: 'new-folder',
-          label: 'New folder',
-          icon: 'folderPlus',
-          onSelect: () => {
-            setSubfolderOf(null);
-            setNaming('folder');
-          },
-        },
-      ];
-    }
+  const unpinEntry = (item: PinnedItem, label: string) => {
+    unpinItem(item);
+    showToast(`Unpinned “${label}” from sidebar`);
+  };
+
+  const folderMenuItems = (folder: Folder): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [
+      {
+        id: 'unpin',
+        label: 'Unpin from sidebar',
+        icon: 'pin',
+        onSelect: () => unpinEntry({ kind: 'folder', id: folder.id }, folder.name),
+      },
+      { kind: 'separator', id: 'sep-0' },
       {
         id: 'new-subfolder',
         label: 'New subfolder',
         icon: 'folderPlus',
         onSelect: () => {
-          expandFolders([folder.id]);
+          if (collapsed) toggleSidebarCollapsed();
           setNaming(null);
           setSubfolderOf(folder.id);
         },
@@ -218,7 +272,10 @@ export function Sidebar() {
         id: 'rename',
         label: 'Rename',
         icon: 'edit',
-        onSelect: () => setRenamingFolderId(folder.id),
+        onSelect: () => {
+          if (collapsed) toggleSidebarCollapsed();
+          setRenamingFolderId(folder.id);
+        },
       },
       {
         id: 'export',
@@ -257,18 +314,15 @@ export function Sidebar() {
     return items;
   };
 
-  const categoryMenuItems = (category: Category | null): ContextMenuItem[] => {
-    if (!category) {
-      return [
-        {
-          id: 'new-category',
-          label: 'New category',
-          icon: 'plus',
-          onSelect: () => setNaming('category'),
-        },
-      ];
-    }
+  const categoryMenuItems = (category: Category): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [
+      {
+        id: 'unpin',
+        label: 'Unpin from sidebar',
+        icon: 'pin',
+        onSelect: () => unpinEntry({ kind: 'category', id: category.id }, category.name),
+      },
+      { kind: 'separator', id: 'sep-0' },
       {
         id: 'reorganize-ai',
         label: 'Organize with AI',
@@ -280,7 +334,10 @@ export function Sidebar() {
         id: 'rename',
         label: 'Rename',
         icon: 'edit',
-        onSelect: () => setRenamingCategoryId(category.id),
+        onSelect: () => {
+          if (collapsed) toggleSidebarCollapsed();
+          setRenamingCategoryId(category.id);
+        },
       },
       {
         id: 'export',
@@ -319,27 +376,49 @@ export function Sidebar() {
     return items;
   };
 
-  const nav = (target: Scope, label: string, lead: ReactNode, badge?: number, alert = false, paddingLeft?: number) => (
-    <button
-      key={scopeKey(target)}
-      type="button"
-      className="shell-nav-item"
-      style={paddingLeft !== undefined ? { paddingLeft } : undefined}
-      tabIndex={scopeKey(target) === stop ? 0 : -1}
-      aria-current={view === 'library' && current === scopeKey(target) ? 'page' : undefined}
-      onClick={() => setScope(target)}
-    >
-      {lead}
-      <span className="trunc grow">{label}</span>
-      <CountBadge value={badge} alert={alert} />
-    </button>
-  );
+  /** One nav button. On the icon rail it is a centred icon with a native tooltip and aria-label. */
+  const navButton = ({ key, label, lead, active, onClick, badge, tone, title }: NavOpts) => {
+    const name = title ?? (badge ? `${label} ${badge}` : label);
+    return (
+      <button
+        key={key}
+        type="button"
+        className="shell-nav-item"
+        tabIndex={key === stop ? 0 : -1}
+        aria-current={active ? 'page' : undefined}
+        aria-label={collapsed ? name : undefined}
+        title={collapsed ? name : undefined}
+        onClick={onClick}
+      >
+        {lead}
+        {collapsed ? (
+          badge && tone ? <span className={`shell-rail-dot is-${tone}`} aria-hidden="true" /> : null
+        ) : (
+          <>
+            <span className="trunc grow">{label}</span>
+            <CountBadge value={badge} tone={tone} />
+          </>
+        )}
+      </button>
+    );
+  };
+
+  const nav = (target: Scope, label: string, lead: Lead, badge?: number, tone?: 'alert' | 'warn') =>
+    navButton({
+      key: scopeKey(target),
+      label,
+      lead,
+      badge,
+      tone,
+      active: view === 'library' && current === scopeKey(target) && !(target.kind === 'library' && queueActive),
+      onClick: () => setScope(target),
+    });
 
   /**
    * A person or saved view row, with "Edit…" (rename, merge, delete) beside it:
    * Right arrow from the row reaches it, Left comes back; the context-menu key opens it directly.
    */
-  const managed = (kind: CatalogKind, target: Scope & { id: string }, label: string, lead: ReactNode, badge?: number) => (
+  const managed = (kind: CatalogKind, target: Scope & { id: string }, label: string, lead: Lead, badge?: number) => (
     <div
       key={scopeKey(target)}
       className="shell-nav-row"
@@ -350,22 +429,17 @@ export function Sidebar() {
         }
       }}
     >
-      {nav(target, label, lead, badge, false)}
-      <IconButton icon="more" label={`Edit ${label}…`} size={14} tabIndex={-1} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
+      {nav(target, label, lead, badge)}
+      {!collapsed && (
+        <IconButton icon="more" label={`Edit ${label}…`} size={14} tabIndex={-1} className="shell-nav-manage" onClick={() => setManage({ kind, id: target.id })} />
+      )}
     </div>
   );
 
-  const branchHasActive = (folderId: string): boolean => {
-    if (view !== 'library') return false;
-    if (current === `folder:${folderId}`) return true;
-    return folders.some((c) => c.parentId === folderId && branchHasActive(c.id));
-  };
-
-  const folderRow = (f: Folder, depth: number, hasChildren: boolean, collapsed: boolean): ReactNode => {
-    const padLeft = (hasHierarchy ? 28 : 13) + depth * 14;
-    if (renamingFolderId === f.id) {
+  const pinnedFolderRow = (f: Folder): ReactNode => {
+    if (renamingFolderId === f.id && !collapsed) {
       return (
-        <div key={`rename:${f.id}`} style={{ paddingLeft: Math.max(0, padLeft - 10) }}>
+        <div key={`rename:${f.id}`}>
           <NameInput
             className="shell-name-input"
             label={`Rename ${f.name}`}
@@ -381,54 +455,45 @@ export function Sidebar() {
     const target: Scope & { id: string } = { kind: 'folder', id: f.id };
     const isActive = view === 'library' && current === scopeKey(target);
     return (
-      <div
-        key={scopeKey(target)}
-        className="shell-nav-row"
-        onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
-          e.preventDefault();
-          // The right-clicked row takes focus, so the menu hands it back there when it closes.
-          e.currentTarget.querySelector<HTMLElement>('.shell-nav-item')?.focus();
-          openFolderMenuAt(f, e.clientX, e.clientY);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      <div key={scopeKey(target)}>
+        <div
+          className="shell-nav-row"
+          onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
             e.preventDefault();
-            openFolderMenuForEl(f, e.currentTarget);
-          }
-        }}
-      >
-        {hasChildren && (
-          <button
-            type="button"
-            className="shell-folder-chev"
-            style={{ left: 4 + depth * 14 }}
-            tabIndex={-1}
-            aria-expanded={!collapsed}
-            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${f.name}`}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleFolderExpanded(f.id);
-            }}
-          >
-            <Icon name="right" size={11} />
-          </button>
+            // The right-clicked row takes focus, so the menu hands it back there when it closes.
+            e.currentTarget.querySelector<HTMLElement>('.shell-nav-item')?.focus();
+            openFolderMenuAt(f, e.clientX, e.clientY);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+              e.preventDefault();
+              openFolderMenuForEl(f, e.currentTarget);
+            }
+          }}
+        >
+          {nav(target, f.name, <FolderIcon size={16} active={isActive} />, f.documentCount)}
+          {!collapsed && (
+            <IconButton
+              icon="more"
+              label={`Folder actions for ${f.name}`}
+              size={14}
+              tabIndex={-1}
+              className="shell-nav-manage"
+              onClick={(e) => openFolderMenuForEl(f, e.currentTarget)}
+            />
+          )}
+        </div>
+        {subfolderOf === f.id && !collapsed && (
+          <div className="shell-subfolder-input">
+            <NewFolder parent={f} onDone={() => setSubfolderOf(null)} />
+          </div>
         )}
-        {nav(target, f.name, <FolderIcon size={16} active={isActive} />, f.documentCount, false, padLeft)}
-        <IconButton
-          icon="more"
-          label={`Folder actions for ${f.name}`}
-          size={14}
-          tabIndex={-1}
-          className="shell-nav-manage"
-          onClick={(e) => openFolderMenuForEl(f, e.currentTarget)}
-        />
       </div>
     );
   };
 
-  const categoryRow = (c: Category): ReactNode => {
-    if (renamingCategoryId === c.id) {
+  const pinnedCategoryRow = (c: Category): ReactNode => {
+    if (renamingCategoryId === c.id && !collapsed) {
       return (
         <div key={`rename:${c.id}`}>
           <NameInput
@@ -460,180 +525,179 @@ export function Sidebar() {
           }
         }}
       >
-        {nav(
-          target,
-          c.name,
-          <span className="shell-cat-dot" style={{ '--cat-color': c.color ?? 'var(--ink-3)' } as CSSProperties} aria-hidden="true" />,
-          c.documentCount,
-          false,
+        {nav(target, c.name, <CategoryDot color={c.color} />, c.documentCount)}
+        {!collapsed && (
+          <IconButton
+            icon="more"
+            label={`Category actions for ${c.name}`}
+            size={14}
+            tabIndex={-1}
+            className="shell-nav-manage"
+            onClick={(e) => openCategoryMenuForEl(c, e.currentTarget)}
+          />
         )}
-        <IconButton
-          icon="more"
-          label={`Category actions for ${c.name}`}
-          size={14}
-          tabIndex={-1}
-          className="shell-nav-manage"
-          onClick={(e) => openCategoryMenuForEl(c, e.currentTarget)}
-        />
       </div>
     );
   };
 
-  const tree = (parentId: string | null, depth: number): ReactNode[] =>
-    folders
-      .filter((f) => f.parentId === parentId)
-      .map((f) => {
-        const children = folders.filter((c) => c.parentId === f.id);
-        const hasChildren = children.length > 0;
-        const collapsed = hasChildren && !expandedFolders.includes(f.id);
-        const addingSub = subfolderOf === f.id;
-        const guideX = 14 + depth * 14;
-        return (
-          <div key={`branch:${f.id}`} className={`shell-tree-branch${hasChildren && branchHasActive(f.id) ? ' has-active' : ''}`}>
-            {folderRow(f, depth, hasChildren, collapsed)}
-            {(hasChildren || addingSub) && (
-              <div className={`shell-tree-children${collapsed && !addingSub ? ' is-collapsed' : ''}`}>
-                <div className="shell-tree-inner" style={{ '--tree-guide-x': `${guideX}px` } as CSSProperties}>
-                  {addingSub && (
-                    <div style={{ paddingLeft: (hasHierarchy ? 15 : 0) + (depth + 1) * 14 }}>
-                      <NewFolder parent={f} onDone={() => setSubfolderOf(null)} />
-                    </div>
-                  )}
-                  {tree(f.id, depth + 1)}
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      });
+  const divider = (key: string) => <div key={key} className="shell-divider" aria-hidden="true" />;
+  const closePicker = useCallback((refocus: boolean) => {
+    setPickerOpen(false);
+    if (refocus) requestAnimationFrame(() => pinAddRef.current?.focus());
+  }, []);
 
   return (
-    <div className="shell-sidebar" onKeyDown={arrowNav}>
-      <div className="shell-brand">
-        <Logo size={18} />
-        <span className="shell-brand-word">Folio</span>
-      </div>
+    <div className="shell-sidebar" data-collapsed={collapsed ? 'true' : undefined} onKeyDown={arrowNav}>
+      {collapsed ? (
+        <div className="shell-brand is-rail">
+          <button type="button" className="shell-rail-expand" aria-label="Expand sidebar" title="Expand sidebar" onClick={toggleSidebarCollapsed}>
+            <span className="shell-rail-expand-logo">
+              <Logo size={18} />
+            </span>
+            <span className="shell-rail-expand-icon">
+              <Icon name="sidebar" size={16} />
+            </span>
+          </button>
+        </div>
+      ) : (
+        <div className="shell-brand">
+          <Logo size={18} />
+          <span className="shell-brand-word">Folio</span>
+          {!drawerMode && (
+            <IconButton icon="sidebar" label="Collapse sidebar" size={15} className="shell-collapse-btn" onClick={toggleSidebarCollapsed} />
+          )}
+        </div>
+      )}
+
       <div ref={navWrapRef} className="shell-nav-wrap" data-pill-ready={pill ? 'true' : undefined}>
         <div
           className="shell-active-pill"
           aria-hidden="true"
           style={pill ? { transform: `translateY(${pill.top}px)`, height: pill.height, opacity: 1 } : { opacity: 0 }}
         />
-        <button
-          type="button"
-          className="shell-nav-item"
-          tabIndex={stop === 'home' ? 0 : -1}
-          aria-current={view === 'home' ? 'page' : undefined}
-          onClick={() => setView('home')}
-        >
-          <NavIcon name="home" active={view === 'home'} />
-          <span className="trunc grow">Home</span>
-        </button>
-        {nav({ kind: 'library' }, 'Library', <NavIcon name="library" active={view === 'library' && current === 'library'} />, data?.status.documentCount)}
-        {nav({ kind: 'inbox' }, 'Inbox', <NavIcon name="inbox" active={(view === 'library' && current === 'inbox') || (data?.inboxCount ?? 0) > 0} />, data?.inboxCount, true)}
+        {navButton({ key: 'home', label: 'Home', lead: <NavIcon name="home" active={view === 'home'} />, active: view === 'home', onClick: () => setView('home') })}
+        {nav({ kind: 'library' }, 'Library', <NavIcon name="library" active={view === 'library' && current === 'library' && !queueActive} />, data?.status.documentCount)}
+        {nav({ kind: 'inbox' }, 'Inbox', <NavIcon name="inbox" active={(view === 'library' && current === 'inbox') || (data?.inboxCount ?? 0) > 0} />, data?.inboxCount, 'alert')}
         {nav({ kind: 'starred' }, 'Starred', <NavIcon name="starred" active={view === 'library' && current === 'starred'} />)}
         {nav({ kind: 'recent' }, 'Recent', <NavIcon name="recent" active={view === 'library' && current === 'recent'} />)}
 
-        <div className="shell-divider" aria-hidden="true" />
-        <div
-          className="shell-org-head"
-          onContextMenu={(e) => {
-            e.preventDefault();
-            if (browseBy === 'folders') openFolderMenuAt(null, e.clientX, e.clientY);
-            else openCategoryMenuAt(null, e.clientX, e.clientY);
-          }}
-        >
-          <div className="shell-org-seg" data-active={browseBy} role="tablist" aria-label="Browse by">
-            <span className="shell-org-thumb" aria-hidden="true" />
+        {divider('d-queues')}
+        {!collapsed && <Section title="Queues" />}
+        {showAttention &&
+          navButton({
+            key: 'queue:attention',
+            label: 'Needs attention',
+            lead: <Icon name="alert" size={16} />,
+            badge: attentionCount,
+            tone: 'warn',
+            active: false,
+            title: `Needs attention ${attentionCount}`,
+            onClick: () => setView('home'),
+          })}
+        {navButton({
+          key: 'queue:unfiled',
+          label: 'Unfiled',
+          lead: <Icon name="unfiled" size={16} />,
+          badge: unfiledCount,
+          active: unfiledActive,
+          onClick: () => openLibraryWithFilters({ ...emptyFilters(), unfiledOnly: true }),
+        })}
+        {showUncategorized &&
+          navButton({
+            key: 'queue:uncategorized',
+            label: 'Uncategorized',
+            lead: <Icon name="tag" size={16} />,
+            badge: uncategorizedCount,
+            active: uncategorizedActive,
+            onClick: () => openLibraryWithFilters({ ...emptyFilters(), uncategorizedOnly: true }),
+          })}
+
+        {(!collapsed || pinned.length > 0) && divider('d-pinned')}
+        {!collapsed && (
+          <div className="shell-section">
+            <span>Pinned</span>
             <button
+              ref={pinAddRef}
               type="button"
-              role="tab"
-              className="shell-org-tab"
-              aria-selected={browseBy === 'folders'}
-              onClick={() => {
-                setNaming(null);
-                setSubfolderOf(null);
-                setBrowseBy('folders');
-              }}
+              className={`btn-icon shell-section-add${pickerOpen ? ' is-open' : ''}`}
+              aria-label="Pin folder or category"
+              title="Pin folder or category"
+              aria-expanded={pickerOpen}
+              onClick={() => setPickerOpen((o) => !o)}
             >
-              Folders
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="shell-org-tab"
-              aria-selected={browseBy === 'categories'}
-              onClick={() => {
-                setNaming(null);
-                setSubfolderOf(null);
-                setBrowseBy('categories');
-              }}
-            >
-              Categories
+              <Icon name="plus" size={13} />
             </button>
           </div>
-          <IconButton
-            icon="plus"
-            label={
-              browseBy === 'folders'
-                ? view === 'library' && scope.kind === 'folder'
-                  ? 'New folder inside this one'
-                  : 'New folder'
-                : 'New category'
-            }
-            size={13}
-            className="shell-section-add shell-org-add"
-            onClick={() => {
-              setSubfolderOf(null);
-              setNaming(browseBy === 'folders' ? 'folder' : 'category');
-            }}
+        )}
+        {pickerOpen && !collapsed && (
+          <PinPicker
+            folders={folders}
+            categories={categories}
+            isPinned={isPinned}
+            onToggle={togglePinWithToast}
+            onClose={closePicker}
+            ignoreRef={pinAddRef}
           />
-        </div>
-        {browseBy === 'folders' ? (
-          <>
-            {naming === 'folder' && <NewFolder parent={view === 'library' && scope.kind === 'folder' ? folders.find((f) => f.id === scope.id) : undefined} onDone={() => setNaming(null)} />}
-            {tree(null, 0)}
-          </>
-        ) : (
-          <>
-            {naming === 'category' && <NewCategory onDone={() => setNaming(null)} />}
-            {categories.map((c) => categoryRow(c))}
-            {categories.length === 0 && naming !== 'category' && <p className="shell-empty-hint">No categories yet</p>}
-          </>
+        )}
+        {pinned.map((p) => (p.kind === 'folder' ? pinnedFolderRow(p.folder) : pinnedCategoryRow(p.category)))}
+        {pinned.length === 0 && !collapsed && !pickerOpen && (
+          <button type="button" className="shell-pin-empty" onClick={() => setPickerOpen(true)}>
+            <Icon name="pin" size={14} />
+            <span className="trunc">Pin folder or category…</span>
+          </button>
         )}
 
-        <div className="shell-divider" aria-hidden="true" />
-        <Section title="People" addLabel="New person" onAdd={() => setNaming('person')} />
-        {naming === 'person' && <NewPerson onDone={() => setNaming(null)} />}
+        {(!collapsed || savedViews.length > 0) && divider('d-views')}
+        {!collapsed && <Section title="Saved views" addLabel="Save view" addDisabled={!viewable} onAdd={() => setNaming('view')} />}
+        {naming === 'view' && !collapsed && <NewView onDone={() => setNaming(null)} />}
+        {savedViews.map((v) => managed('savedView', { kind: 'savedView', id: v.id }, v.name, <Icon name="view" size={15} />))}
+
+        {(!collapsed || people.length > 0) && divider('d-people')}
+        {!collapsed && <Section title="People" addLabel="New person" onAdd={() => setNaming('person')} />}
+        {naming === 'person' && !collapsed && <NewPerson onDone={() => setNaming(null)} />}
         {/* Same-name people carry their note (or aliases, or count) so the rows differ. */}
         {people.map((p) =>
-          managed('person', { kind: 'person', id: p.id }, personLabel(p, people), <span aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
+          managed('person', { kind: 'person', id: p.id }, personLabel(p, people), <span className="shell-avatar" aria-hidden="true"><Avatar name={p.name} seed={p.id} size={18} /></span>, p.documentCount),
         )}
-
-        <div className="shell-divider" aria-hidden="true" />
-        <Section title="Saved views" addLabel="Save view" addDisabled={!viewable} onAdd={() => setNaming('view')} />
-        {naming === 'view' && <NewView onDone={() => setNaming(null)} />}
-        {data?.savedViews.map((v) => managed('savedView', { kind: 'savedView', id: v.id }, v.name, <Icon name="view" size={15} />))}
       </div>
 
       <div className="shell-spacer" />
       <div className="shell-footer">
-        <LibraryStatus />
         <button
           type="button"
-          className="shell-nav-item shell-trash-btn"
-          tabIndex={'trash' === stop ? 0 : -1}
-          aria-current={view === 'library' && current === 'trash' ? 'page' : undefined}
-          onClick={() => setScope({ kind: 'trash' })}
+          className="shell-nav-item shell-taxonomy-btn"
+          tabIndex={-1}
+          aria-label={collapsed ? 'Organize taxonomy…' : undefined}
+          title={collapsed ? 'Organize taxonomy…' : 'All folders, categories, people and tags'}
+          onClick={openCatalogList}
         >
-          <NavIcon name="trash" active={view === 'library' && current === 'trash'} size={14} />
-          <span>Trash</span>
-          <CountBadge value={data?.trashCount} />
+          <Icon name="taxonomy" size={14} />
+          {!collapsed && <span className="trunc">Organize taxonomy…</span>}
         </button>
+        <div className="shell-footer-row">
+          <LibraryStatus compact={collapsed} />
+          <button
+            type="button"
+            className="shell-nav-item shell-trash-btn"
+            tabIndex={'trash' === stop ? 0 : -1}
+            aria-current={view === 'library' && current === 'trash' ? 'page' : undefined}
+            aria-label={collapsed ? (data?.trashCount ? `Trash ${data.trashCount}` : 'Trash') : undefined}
+            title={collapsed ? 'Trash' : undefined}
+            onClick={() => setScope({ kind: 'trash' })}
+          >
+            <NavIcon name="trash" active={view === 'library' && current === 'trash'} size={14} />
+            {!collapsed && (
+              <>
+                <span>Trash</span>
+                <CountBadge value={data?.trashCount} />
+              </>
+            )}
+          </button>
+        </div>
       </div>
       {menu && (
         <ContextMenu
-          label={menu.folder ? `${menu.folder.name} folder actions` : 'Folder actions'}
+          label={`${menu.folder.name} folder actions`}
           x={menu.x}
           y={menu.y}
           items={folderMenuItems(menu.folder)}
@@ -642,7 +706,7 @@ export function Sidebar() {
       )}
       {categoryMenu && (
         <ContextMenu
-          label={categoryMenu.category ? `${categoryMenu.category.name} category actions` : 'Category actions'}
+          label={`${categoryMenu.category.name} category actions`}
           x={categoryMenu.x}
           y={categoryMenu.y}
           items={categoryMenuItems(categoryMenu.category)}
@@ -653,7 +717,17 @@ export function Sidebar() {
   );
 }
 
-function CountBadge({ value, alert }: { value?: number; alert?: boolean }) {
+function CategoryDot({ color, size }: { color: string | null; size?: number }) {
+  return (
+    <span
+      className="shell-cat-dot"
+      style={{ '--cat-color': color ?? 'var(--ink-3)', ...(size ? { width: size, height: size } : null) } as CSSProperties}
+      aria-hidden="true"
+    />
+  );
+}
+
+function CountBadge({ value, tone }: { value?: number; tone?: 'alert' | 'warn' }) {
   const prev = useRef(value);
   const [roll, setRoll] = useState(0);
   useEffect(() => {
@@ -664,23 +738,137 @@ function CountBadge({ value, alert }: { value?: number; alert?: boolean }) {
   }, [value]);
   if (!value) return null;
   return (
-    <span key={roll > 0 ? `r-${roll}` : 'r-0'} className={`shell-badge mono${alert ? ' is-alert' : ''}${roll > 0 ? ' is-bumped' : ''}`}>
+    <span key={roll > 0 ? `r-${roll}` : 'r-0'} className={`shell-badge mono${tone ? ` is-${tone}` : ''}${roll > 0 ? ' is-bumped' : ''}`}>
       <span className={`shell-badge-num${roll > 0 ? ' is-rolling' : ''}`}>{value}</span>
     </span>
   );
 }
 
-function Section({ title, addLabel, addDisabled, onAdd, onContextMenu }: {
+function Section({ title, addLabel, addDisabled, onAdd }: {
   title: string;
   addLabel?: string;
   addDisabled?: boolean;
   onAdd?: () => void;
-  onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
 }) {
   return (
-    <div className="shell-section" onContextMenu={onContextMenu}>
+    <div className="shell-section">
       <span>{title}</span>
       {onAdd && <IconButton icon="plus" label={addLabel!} size={13} className="shell-section-add" disabled={addDisabled} onClick={onAdd} />}
+    </div>
+  );
+}
+
+/** "Parent / Child" for a nested folder, so same-named folders differ in the picker. */
+function folderPath(folder: Folder, folders: Folder[]): string | null {
+  const names: string[] = [];
+  const seen = new Set<string>([folder.id]);
+  let cur = folder.parentId;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const parent = folders.find((f) => f.id === cur);
+    if (!parent) break;
+    names.unshift(parent.name);
+    cur = parent.parentId;
+  }
+  return names.length ? names.join(' / ') : null;
+}
+
+/** Compact inline picker that pins / unpins folders and categories (toggle buttons, most-used first). */
+function PinPicker({ folders, categories, isPinned, onToggle, onClose, ignoreRef }: {
+  folders: Folder[];
+  categories: Category[];
+  isPinned: (item: PinnedItem) => boolean;
+  onToggle: (item: PinnedItem, label: string) => void;
+  onClose: (refocus: boolean) => void;
+  ignoreRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const [query, setQuery] = useState('');
+  const rootRef = useRef<HTMLDivElement>(null);
+  const searchable = folders.length + categories.length > PICKER_SEARCH_MIN;
+  const q = query.trim().toLowerCase();
+  const byCount = <T extends { documentCount: number; name: string }>(a: T, b: T) => b.documentCount - a.documentCount || a.name.localeCompare(b.name);
+  const folderOptions = folders.filter((f) => !q || f.name.toLowerCase().includes(q)).sort(byCount);
+  const categoryOptions = categories.filter((c) => !q || c.name.toLowerCase().includes(q)).sort(byCount);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    (root?.querySelector<HTMLElement>('input') ?? root?.querySelector<HTMLElement>('.shell-pin-option'))?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onDown = (e: globalThis.MouseEvent) => {
+      const t = e.target as Node;
+      if (rootRef.current?.contains(t) || ignoreRef.current?.contains(t)) return;
+      onClose(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [onClose, ignoreRef]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+    // Arrows move within the picker, not the sidebar.
+    e.stopPropagation();
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('input, .shell-pin-option')];
+    const i = items.indexOf(e.target as HTMLElement);
+    if (i < 0 || items.length === 0) return;
+    e.preventDefault();
+    const to = e.key === 'ArrowDown' ? i + 1 : i - 1;
+    items[(to + items.length) % items.length].focus();
+  };
+
+  const option = (item: PinnedItem, label: string, lead: ReactNode, count: number, hint?: string | null) => {
+    const on = isPinned(item);
+    return (
+      <button
+        key={`${item.kind}:${item.id}`}
+        type="button"
+        className="shell-pin-option"
+        aria-pressed={on}
+        title={hint ? `${hint} / ${label}` : label}
+        onClick={() => onToggle(item, label)}
+      >
+        {lead}
+        <span className="trunc grow">
+          {label}
+          {hint && <span className="shell-pin-hint"> · {hint}</span>}
+        </span>
+        <span className="shell-pin-count mono">{count || ''}</span>
+        <span className="shell-pin-check" aria-hidden="true">{on && <Icon name="pin" size={12} />}</span>
+      </button>
+    );
+  };
+
+  const empty = folderOptions.length === 0 && categoryOptions.length === 0;
+  return (
+    <div ref={rootRef} className="shell-pin-picker" role="group" aria-label="Pin to sidebar" onKeyDown={onKeyDown}>
+      <div className="shell-pin-head">
+        <span>Pin to sidebar</span>
+        <IconButton icon="close" label="Close pin picker" size={12} className="shell-pin-close" onClick={() => onClose(true)} />
+      </div>
+      {searchable && (
+        <input
+          className="shell-pin-search"
+          type="search"
+          aria-label="Filter folders and categories"
+          placeholder="Filter…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      <div className="shell-pin-list">
+        {folderOptions.length > 0 && <div className="shell-pin-group">Folders</div>}
+        {folderOptions.map((f) => option({ kind: 'folder', id: f.id }, f.name, <FolderIcon size={14} />, f.documentCount, folderPath(f, folders)))}
+        {categoryOptions.length > 0 && <div className="shell-pin-group">Categories</div>}
+        {categoryOptions.map((c) => option({ kind: 'category', id: c.id }, c.name, <CategoryDot color={c.color} size={7.5} />, c.documentCount))}
+        {empty && <p className="shell-empty-hint">{q ? 'No matches' : 'No folders or categories yet'}</p>}
+      </div>
     </div>
   );
 }
@@ -702,31 +890,6 @@ function NewFolder({ parent, onDone }: { parent?: Folder; onDone: () => void }) 
       className="shell-name-input"
       label="Folder name"
       placeholder={parent ? `New folder in ${parent.name}` : 'New folder'}
-      onDone={(name) => {
-        onDone();
-        if (name) void save(name);
-      }}
-    />
-  );
-}
-
-function NewCategory({ onDone }: { onDone: () => void }) {
-  const client = useClient();
-  const setScope = useApp((s) => s.setScope);
-  const showToast = useApp((s) => s.showToast);
-  const save = async (name: string) => {
-    try {
-      const c = await client.saveCategory({ name });
-      setScope({ kind: 'category', id: c.id });
-    } catch (e) {
-      showToast(isFolioError(e) ? `Could not create category: ${e.message}` : 'Could not create category');
-    }
-  };
-  return (
-    <NameInput
-      className="shell-name-input"
-      label="Category name"
-      placeholder="New category"
       onDone={(name) => {
         onDone();
         if (name) void save(name);
@@ -772,8 +935,8 @@ function NewView({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** "Local library · Indexed", or the work still pending or failed. */
-function LibraryStatus() {
+/** "Local library · Indexed", or the work still pending or failed. On the rail, just the dot. */
+function LibraryStatus({ compact = false }: { compact?: boolean }) {
   const { data } = useSidebar();
   // Pushed by core events (see ClientProvider); never fetched.
   const { data: job } = useQuery<JobProgress | null>({ queryKey: queryKeys.jobProgress, queryFn: () => null, enabled: false });
@@ -788,9 +951,9 @@ function LibraryStatus() {
   }
   // Not a live region: it would read every progress tick. The import progress row announces phases.
   return (
-    <div className="shell-status">
+    <div className="shell-status" title={compact ? text : undefined}>
       <span className={`shell-status-dot is-${tone}`} aria-hidden="true" />
-      <span className="trunc">{text}</span>
+      <span className={compact ? 'sr-only' : 'trunc'}>{text}</span>
     </div>
   );
 }
@@ -808,7 +971,7 @@ function arrowNav(e: KeyboardEvent<HTMLElement>) {
     return row.querySelector<HTMLElement>('.shell-nav-item')?.focus();
   }
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('.shell-nav-item')].filter((el) => !el.closest('.is-collapsed'));
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('.shell-nav-item')];
   const from = t.matches('.shell-nav-manage') && row ? row.querySelector<HTMLElement>('.shell-nav-item')! : t;
   const i = items.indexOf(from);
   if (i < 0) return;

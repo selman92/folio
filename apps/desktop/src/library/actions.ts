@@ -1,5 +1,7 @@
 import { useApp } from '../app/state';
 import { isFolioError, mutationId, type ChangeReceipt, type DocumentChange, type DocumentClient, type DocumentRecord } from '../client';
+import { removeQuickDocuments } from '../import/quickImport';
+import { clearSuggestJob } from '../inspector/suggestProgress';
 import { viewFilters } from './filters';
 
 export const files = (n: number) => `${n} document${n === 1 ? '' : 's'}`;
@@ -35,6 +37,10 @@ export async function trashOrRestore(client: DocumentClient, ids: string[], rest
     (n) => (restore ? `${n} restored` : `${n} moved to Trash`),
   );
   if (!r) return;
+  if (!restore) {
+    removeQuickDocuments(ids);
+    for (const id of ids) clearSuggestJob(id);
+  }
   const s = useApp.getState();
   s.setSelection(s.selection.filter((id) => !ids.includes(id)));
   if (s.selectedId && ids.includes(s.selectedId)) {
@@ -73,6 +79,8 @@ export async function purge(client: DocumentClient, ids: string[]) {
   try {
     const r = await client.purgeDocuments({ documentIds: ids, mutationId: mutationId() });
     toast(`${files(r.affected)} deleted permanently`);
+    removeQuickDocuments(ids);
+    for (const id of ids) clearSuggestJob(id);
     const s = useApp.getState();
     s.setSelection(s.selection.filter((id) => !ids.includes(id)));
     if (s.selectedId && ids.includes(s.selectedId)) s.open(null);

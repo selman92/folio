@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyFilters } from '../client/DocumentClient';
 import { defaultSortForScope, useApp } from './state';
 
@@ -152,6 +152,7 @@ describe('app state', () => {
     useApp.getState().open(null);
     expect(useApp.getState().readerOpen).toBe(false);
 
+    useApp.getState().setLayout('split');
     useApp.getState().setScope({ kind: 'library' });
     useApp.getState().open('d1');
     expect(useApp.getState().readerOpen).toBe(false);
@@ -161,31 +162,131 @@ describe('app state', () => {
     expect(useApp.getState().readerOpen).toBe(true);
   });
 
-  it('starts with the Filters panel closed and toggles it', () => {
-    expect(useApp.getState().filtersOpen).toBe(false);
-    useApp.getState().setFiltersOpen(true);
+  it('defaults Library to the list layout', () => {
+    expect(useApp.getState().layout).toBe('list');
+  });
+
+  it('starts with the Filters panel docked open and toggles it', () => {
     expect(useApp.getState().filtersOpen).toBe(true);
     useApp.getState().setFiltersOpen(false);
     expect(useApp.getState().filtersOpen).toBe(false);
+    useApp.getState().setFiltersOpen(true);
+    expect(useApp.getState().filtersOpen).toBe(true);
   });
 
-  it('switches browseBy between folders and categories, syncing scope cleanly', () => {
-    expect(useApp.getState().browseBy).toBe('folders');
+  it('closes the Filters panel when switching to split, and keeps it when switching between list and gallery', () => {
+    useApp.getState().setLayout('gallery');
+    expect(useApp.getState().filtersOpen).toBe(true);
+    useApp.getState().setLayout('list');
+    expect(useApp.getState().filtersOpen).toBe(true);
+    useApp.getState().setLayout('split');
+    expect(useApp.getState().filtersOpen).toBe(false);
+  });
 
+  it('starts with the Filters panel closed in narrow windows', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q === '(max-width: 900px)', media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    try {
+      vi.resetModules();
+      const fresh = await import('./state');
+      expect(fresh.useApp.getState().filtersOpen).toBe(false);
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it('opens folder and category scopes directly (no sidebar switcher state)', () => {
     useApp.getState().setScope({ kind: 'category', id: 'c_contract' });
-    expect(useApp.getState().browseBy).toBe('categories');
     expect(useApp.getState().scope).toEqual({ kind: 'category', id: 'c_contract' });
-
-    // Switching back to folders while inside a category scope returns cleanly to Library.
-    useApp.getState().setBrowseBy('folders');
-    expect(useApp.getState().browseBy).toBe('folders');
-    expect(useApp.getState().scope).toEqual({ kind: 'library' });
-
-    // Switching to categories while inside a folder scope returns cleanly to Library.
     useApp.getState().setScope({ kind: 'folder', id: 'f_home' });
-    expect(useApp.getState().browseBy).toBe('folders');
-    useApp.getState().setBrowseBy('categories');
-    expect(useApp.getState().browseBy).toBe('categories');
-    expect(useApp.getState().scope).toEqual({ kind: 'library' });
+    expect(useApp.getState().scope).toEqual({ kind: 'folder', id: 'f_home' });
+    expect('browseBy' in useApp.getState()).toBe(false);
+    expect('expandedFolders' in useApp.getState()).toBe(false);
+  });
+});
+
+describe('sidebar pinning', () => {
+  afterEach(() => localStorage.clear());
+
+  it('starts with nothing pinned', () => {
+    expect(useApp.getState().pinnedItems).toEqual([]);
+  });
+
+  it('pins folders and categories in order, ignoring duplicates, and persists them', () => {
+    const { pinItem } = useApp.getState();
+    pinItem({ kind: 'folder', id: 'f_home' });
+    pinItem({ kind: 'category', id: 'c_contract' });
+    pinItem({ kind: 'folder', id: 'f_home' });
+    // Same id, different kind: a separate pin.
+    pinItem({ kind: 'category', id: 'f_home' });
+    expect(useApp.getState().pinnedItems).toEqual([
+      { kind: 'folder', id: 'f_home' },
+      { kind: 'category', id: 'c_contract' },
+      { kind: 'category', id: 'f_home' },
+    ]);
+    expect(JSON.parse(localStorage.getItem('folio.pinnedItems')!)).toEqual(useApp.getState().pinnedItems);
+  });
+
+  it('unpins and toggles pins, clearing storage when the last pin goes', () => {
+    const s = useApp.getState();
+    s.togglePinItem({ kind: 'folder', id: 'f_home' });
+    s.togglePinItem({ kind: 'category', id: 'c_contract' });
+    expect(useApp.getState().pinnedItems).toHaveLength(2);
+
+    useApp.getState().togglePinItem({ kind: 'folder', id: 'f_home' });
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'category', id: 'c_contract' }]);
+
+    // Unpinning something not pinned is a no-op.
+    const before = useApp.getState().pinnedItems;
+    useApp.getState().unpinItem({ kind: 'folder', id: 'missing' });
+    expect(useApp.getState().pinnedItems).toBe(before);
+
+    useApp.getState().unpinItem({ kind: 'category', id: 'c_contract' });
+    expect(useApp.getState().pinnedItems).toEqual([]);
+    expect(localStorage.getItem('folio.pinnedItems')).toBeNull();
+  });
+
+  it('restores valid pins from storage on load and drops malformed entries', async () => {
+    localStorage.setItem(
+      'folio.pinnedItems',
+      JSON.stringify([{ kind: 'folder', id: 'f_home' }, { kind: 'tag', id: 't1' }, { kind: 'category' }, 'junk', { kind: 'folder', id: 'f_home' }, { kind: 'category', id: 'c_tax' }]),
+    );
+    localStorage.setItem('folio.sidebarCollapsed', 'true');
+    vi.resetModules();
+    const fresh = await import('./state');
+    expect(fresh.useApp.getState().pinnedItems).toEqual([
+      { kind: 'folder', id: 'f_home' },
+      { kind: 'category', id: 'c_tax' },
+    ]);
+    expect(fresh.useApp.getState().sidebarCollapsed).toBe(true);
+  });
+
+  it('ignores corrupt pin storage', async () => {
+    localStorage.setItem('folio.pinnedItems', '{not json');
+    vi.resetModules();
+    const fresh = await import('./state');
+    expect(fresh.useApp.getState().pinnedItems).toEqual([]);
+    expect(fresh.useApp.getState().sidebarCollapsed).toBe(false);
+  });
+});
+
+describe('sidebar collapse', () => {
+  afterEach(() => localStorage.clear());
+
+  it('starts expanded, toggles and sets the icon rail, and persists the choice', () => {
+    expect(useApp.getState().sidebarCollapsed).toBe(false);
+
+    useApp.getState().toggleSidebarCollapsed();
+    expect(useApp.getState().sidebarCollapsed).toBe(true);
+    expect(localStorage.getItem('folio.sidebarCollapsed')).toBe('true');
+
+    useApp.getState().toggleSidebarCollapsed();
+    expect(useApp.getState().sidebarCollapsed).toBe(false);
+    expect(localStorage.getItem('folio.sidebarCollapsed')).toBeNull();
+
+    useApp.getState().setSidebarCollapsed(true);
+    expect(useApp.getState().sidebarCollapsed).toBe(true);
+    useApp.getState().setSidebarCollapsed(false);
+    expect(useApp.getState().sidebarCollapsed).toBe(false);
   });
 });

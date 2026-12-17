@@ -233,6 +233,10 @@ describe('keyboard: layers, shortcuts and focus', () => {
   it('F toggles the Filters panel in Library view, but not while typing or behind a dialog', async () => {
     renderApp();
     await openLibrary();
+    // The panel is docked open by default.
+    expect(useApp.getState().filtersOpen).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: 'f' });
     expect(useApp.getState().filtersOpen).toBe(false);
 
     fireEvent.keyDown(document.body, { key: 'f' });
@@ -345,6 +349,7 @@ describe('keyboard: layers, shortcuts and focus', () => {
     })) as unknown as typeof window.matchMedia;
     try {
       renderApp();
+      act(() => useApp.getState().setLayout('split'));
       await openLibrary();
       await waitFor(() => expect(useApp.getState().inspectorOpen).toBe(false));
       act(() => useApp.getState().setLayout('gallery'));
@@ -425,5 +430,34 @@ describe('keyboard and batch actions', () => {
     await screen.findByText('1 document moved to Trash');
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(9));
     await waitFor(() => expect(list.contains(document.activeElement)).toBe(true));
+  });
+
+  it('selects and deselects all documents from the List header checkbox and BatchBar', async () => {
+    renderApp();
+    const list = await openLibrary();
+    await within(list).findAllByRole('listitem');
+
+    // Header checkbox selects every document in the view and toggles back off.
+    const selectAll = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select all documents' });
+    expect(selectAll.checked).toBe(false);
+    expect(selectAll.indeterminate).toBe(false);
+    fireEvent.click(selectAll);
+
+    await screen.findByRole('group', { name: '10 documents selected' });
+    const deselectAll = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Deselect all documents' });
+    expect(deselectAll.checked).toBe(true);
+    expect(deselectAll.indeterminate).toBe(false);
+
+    fireEvent.click(deselectAll);
+    expect(screen.queryByRole('group', { name: /selected/ })).toBeNull();
+
+    // Selecting one row marks the header checkbox indeterminate and exposes "Select all 10" in BatchBar.
+    const firstRowBox = within(list).getAllByRole<HTMLInputElement>('checkbox')[0];
+    fireEvent.click(firstRowBox);
+    const bar = await screen.findByRole('group', { name: '1 document selected' });
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select all documents' }).indeterminate).toBe(true);
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Select all 10' }));
+    await screen.findByRole('group', { name: '10 documents selected' });
   });
 });

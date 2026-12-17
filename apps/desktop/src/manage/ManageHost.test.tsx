@@ -8,6 +8,7 @@ const initial = useApp.getState();
 afterEach(() => {
   cleanup();
   useApp.setState(initial, true);
+  localStorage.removeItem('folio.pinnedItems');
 });
 
 function setup(target: ManageTarget | null, client: DocumentClient = createMockClient()) {
@@ -188,14 +189,92 @@ describe('manage dialog', () => {
     expect(save.mock.calls[0][0].filters.tagIds).toEqual([]);
   });
 
-  it('lists every tag and category with its count and opens one', async () => {
+  it('lists every folder, category and tag with its count and opens one', async () => {
     setup(null);
     openCatalogList();
-    const list = await screen.findByRole('dialog', { name: 'Tags and categories' });
+    const list = await screen.findByRole('dialog', { name: 'Organize taxonomy' });
+    expect(within(list).getByRole('region', { name: 'Folders' })).toBeTruthy();
+    expect(within(list).getByRole('region', { name: 'Categories' })).toBeTruthy();
     fireEvent.click(await within(list).findByRole('button', { name: 'Rent, 1 document' }));
     expect(useApp.getState().manage).toEqual({ kind: 'tag', id: 't_rent' });
     fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Edit tag' }), { key: 'Escape' });
-    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Tags and categories' }), { key: 'Escape' });
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Organize taxonomy' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('shows folders by full path and opens a folder to edit, move, merge or delete', async () => {
+    const client = createMockClient();
+    await client.saveFolder({ name: 'Utilities', parentId: 'f_home' });
+    setup(null, client);
+    openCatalogList();
+    const folders = within(await screen.findByRole('dialog', { name: 'Organize taxonomy' })).getByRole('region', { name: 'Folders' });
+    await within(folders).findByRole('button', { name: 'Home / Utilities, 0 documents' });
+    const rows = within(folders).getAllByRole('button', { name: /documents?$/ }).map((b) => b.getAttribute('aria-label'));
+    expect(rows).toEqual(['Finance, 2 documents', 'Home, 3 documents', 'Home / Utilities, 0 documents', 'Travel, 2 documents', 'Work, 1 document']);
+    fireEvent.click(within(folders).getByRole('button', { name: 'Home, 3 documents' }));
+    expect(useApp.getState().manage).toEqual({ kind: 'folder', id: 'f_home' });
+    expect(await screen.findByRole('dialog', { name: 'Edit folder' })).toBeTruthy();
+  });
+
+  it('pins and unpins folders and categories from the list, never tags', async () => {
+    setup(null);
+    openCatalogList();
+    const list = await screen.findByRole('dialog', { name: 'Organize taxonomy' });
+    const folders = within(list).getByRole('region', { name: 'Folders' });
+    const categories = within(list).getByRole('region', { name: 'Categories' });
+
+    fireEvent.click(await within(folders).findByRole('button', { name: 'Pin Travel to sidebar' }));
+    fireEvent.click(await within(categories).findByRole('button', { name: 'Pin Invoice to sidebar' }));
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'folder', id: 'f_travel' }, { kind: 'category', id: 'c_invoice' }]);
+    expect(useApp.getState().toast?.message).toBe('Pinned “Invoice” to sidebar');
+    expect(useApp.getState().manage).toBeNull(); // pinning does not open the row
+    const unpin = within(folders).getByRole('button', { name: 'Unpin Travel from sidebar' });
+    expect(unpin.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(unpin);
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'category', id: 'c_invoice' }]);
+    expect(useApp.getState().toast?.message).toBe('Unpinned “Travel” from sidebar');
+
+    expect(within(within(list).getByRole('region', { name: 'Tags' })).queryByRole('button', { name: /^Pin / })).toBeNull();
+  });
+
+  it('creates a folder and a category inline', async () => {
+    const { client } = setup(null);
+    openCatalogList();
+    const list = await screen.findByRole('dialog', { name: 'Organize taxonomy' });
+
+    fireEvent.click(within(list).getByRole('button', { name: 'New folder' }));
+    const folderName = within(list).getByRole('textbox', { name: 'Folder name' });
+    fireEvent.change(folderName, { target: { value: 'Archive' } });
+    fireEvent.keyDown(folderName, { key: 'Enter' });
+    await waitFor(() => expect(useApp.getState().toast?.message).toBe('Created folder “Archive”'));
+    expect(screen.getByRole('dialog', { name: 'Organize taxonomy' })).toBeTruthy(); // Enter in the field never closes the list
+    expect(await within(list).findByRole('button', { name: 'Archive, 0 documents' })).toBeTruthy();
+
+    fireEvent.click(within(list).getByRole('button', { name: 'New category' }));
+    const categoryName = within(list).getByRole('textbox', { name: 'Category name' });
+    fireEvent.change(categoryName, { target: { value: 'Warranty' } });
+    fireEvent.keyDown(categoryName, { key: 'Enter' });
+    await waitFor(() => expect(useApp.getState().toast?.message).toBe('Created category “Warranty”'));
+    expect((await client.getSidebar()).categories.some((c) => c.name === 'Warranty')).toBe(true);
+  });
+
+  it('finds any folder, category or tag from one search, and Escape clears it first', async () => {
+    setup(null);
+    openCatalogList();
+    const list = await screen.findByRole('dialog', { name: 'Organize taxonomy' });
+    const search = await within(list).findByRole('searchbox', { name: 'Find a folder, category or tag' });
+
+    fireEvent.change(search, { target: { value: 'trav' } });
+    expect(within(list).getAllByRole('button', { name: 'Travel, 2 documents' })).toHaveLength(2); // the folder and the category
+    expect(within(list).queryByRole('region', { name: 'Tags' })).toBeNull();
+    expect(within(within(list).getByRole('region', { name: 'Folders' })).getAllByRole('button', { name: /documents?$/ })).toHaveLength(1);
+    expect(within(within(list).getByRole('region', { name: 'Categories' })).getAllByRole('button', { name: /documents?$/ })).toHaveLength(1);
+
+    fireEvent.change(search, { target: { value: 'zzz' } });
+    expect(within(list).getByText('No matches for “zzz”.')).toBeTruthy();
+
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect((search as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('dialog', { name: 'Organize taxonomy' })).toBeTruthy();
   });
 });

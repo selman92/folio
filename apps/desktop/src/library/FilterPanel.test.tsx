@@ -4,18 +4,20 @@ import { useApp, type Layout } from '../app/state';
 import { ClientProvider, createMockClient, emptyFilters, type DocumentClient, type Scope } from '../client';
 import { datePresets } from './filters';
 import { LibraryView } from './LibraryView';
+import { ManageHost } from '../manage/ManageHost';
 
 const initial = useApp.getState();
 
 afterEach(() => {
   cleanup();
   useApp.setState(initial, true);
+  localStorage.removeItem('folio.pinnedItems');
 });
 
-function renderLibrary({ client = createMockClient(), layout = 'list', scope = { kind: 'library' } }: { client?: DocumentClient; layout?: Layout; scope?: Scope } = {}) {
+function renderLibrary({ client = createMockClient(), layout = 'list', scope = { kind: 'library' }, filtersOpen = false }: { client?: DocumentClient; layout?: Layout; scope?: Scope; filtersOpen?: boolean } = {}) {
   act(() => {
     useApp.getState().setScope(scope);
-    useApp.setState({ layout });
+    useApp.setState({ layout, filtersOpen });
   });
   return render(
     <ClientProvider client={client}>
@@ -36,7 +38,7 @@ const boxes = (panel: HTMLElement, name: string) => within(group(panel, name)).g
 const searchBox = (panel: HTMLElement) => within(panel).getByRole('searchbox', { name: 'Search filters' });
 
 describe('FilterPanel', () => {
-  it('is closed by default, opens docked with focus in its search, and Hide returns focus to the toggle', async () => {
+  it('opens docked from the Filters button with focus in its search, and Hide returns focus to the toggle', async () => {
     renderLibrary();
     expect(screen.queryByRole('complementary', { name: 'Filters' })).toBeNull();
 
@@ -50,6 +52,19 @@ describe('FilterPanel', () => {
     expect(useApp.getState().filtersOpen).toBe(false);
     expect(screen.queryByRole('complementary', { name: 'Filters' })).toBeNull();
     expect(document.activeElement).toBe(toggle());
+  });
+
+  it('when open by default it shows docked without taking focus; as a Split drawer it does focus its search', async () => {
+    const { unmount } = renderLibrary({ filtersOpen: true });
+    const panel = screen.getByRole('complementary', { name: 'Filters' });
+    expect(panel.getAttribute('data-mode')).toBe('docked');
+    expect(document.activeElement).not.toBe(searchBox(panel));
+    unmount();
+
+    renderLibrary({ layout: 'split', filtersOpen: true });
+    const drawer = screen.getByRole('complementary', { name: 'Filters' });
+    expect(drawer.getAttribute('data-mode')).toBe('drawer');
+    expect(document.activeElement).toBe(searchBox(drawer));
   });
 
   it('Escape clears a non-empty search first, then closes the panel', async () => {
@@ -286,11 +301,50 @@ describe('FilterPanel', () => {
     fireEvent.click(within(group(panel, 'Date')).getByRole('button', { name: datePresets()[0].label }));
     expect(toggle().getAttribute('aria-label')).toBe('Filters, 2 active');
     expect(within(panel).getByRole('button', { name: 'Save as view' })).toBeTruthy();
-    expect(within(panel).getByRole('button', { name: 'Manage tags and categories…' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Manage folders, categories & tags…' })).toBeTruthy();
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Clear filters' }));
     expect(useApp.getState().filters).toEqual(emptyFilters());
     expect(toggle().getAttribute('aria-label')).toBe('Filters');
+  });
+
+  it('pins folders and categories to the sidebar from their rows without touching the filter', async () => {
+    renderLibrary();
+    const panel = await openPanel();
+    const folders = group(panel, 'Folders');
+
+    fireEvent.click(within(folders).getByRole('button', { name: 'Pin Home to sidebar' }));
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'folder', id: 'f_home' }]);
+    expect(useApp.getState().toast?.message).toBe('Pinned “Home” to sidebar');
+    expect(useApp.getState().filters).toEqual(emptyFilters());
+    expect(within(folders).getByRole('checkbox', { name: /^Home/ })).toHaveProperty('checked', false);
+    const unpin = within(folders).getByRole('button', { name: 'Unpin Home from sidebar' });
+    expect(unpin.getAttribute('aria-pressed')).toBe('true');
+
+    await waitFor(() => expect(within(group(panel, 'Categories')).getByRole('button', { name: 'Pin Contract to sidebar' })).toBeTruthy());
+    fireEvent.click(within(group(panel, 'Categories')).getByRole('button', { name: 'Pin Contract to sidebar' }));
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'folder', id: 'f_home' }, { kind: 'category', id: 'c_contract' }]);
+
+    fireEvent.click(unpin);
+    expect(useApp.getState().pinnedItems).toEqual([{ kind: 'category', id: 'c_contract' }]);
+    expect(useApp.getState().toast?.message).toBe('Unpinned “Home” from sidebar');
+
+    // People and tags are not pinnable.
+    expect(within(group(panel, 'Tags')).queryByRole('button', { name: /^Pin / })).toBeNull();
+    expect(within(group(panel, 'People')).queryByRole('button', { name: /^Pin / })).toBeNull();
+  });
+
+  it('opens the taxonomy manager from its footer link', async () => {
+    renderLibrary();
+    const panel = await openPanel();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Manage folders, categories & tags…' }));
+    render(
+      <ClientProvider client={createMockClient()}>
+        <ManageHost />
+      </ClientProvider>,
+    );
+    expect(await screen.findByRole('dialog', { name: 'Organize taxonomy' })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Organize taxonomy' }), { key: 'Escape' });
   });
 
   it.each<[Scope, string]>([

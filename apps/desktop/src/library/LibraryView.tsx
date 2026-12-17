@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useApp, useMedia } from '../app/state';
 import { emptyFilters, useCatalog, useClient, useSidebar, type DocumentRecord, type SearchHit, type SortOrder } from '../client';
 import { InboxIntake } from '../inbox/InboxIntake';
 import { requestImport } from '../import/actions';
 import { useQuickImport } from '../import/quickImport';
 import { AddMenu } from '../shell/Topbar';
-import { Button, ContextMenu, Logo, type ContextMenuItem } from '../ui';
+import { Button, ContextMenu, Logo, isTyping, modalOpen, type ContextMenuItem } from '../ui';
 import { bulkChange, exportDocuments, toggleStar, trashOrRestore, viewOrder } from './actions';
 import { BatchBar } from './BatchBar';
 import { FilterPanel } from './FilterPanel';
@@ -41,12 +41,15 @@ export function LibraryView() {
   const selectedId = useApp((s) => s.selectedId);
   const selection = useApp((s) => s.selection);
   const setSelection = useApp((s) => s.setSelection);
+  const openOrganizer = useApp((s) => s.openOrganizer);
   const open = useApp((s) => s.open);
   const filtersOpen = useApp((s) => s.filtersOpen);
   const narrow = useMedia(NARROW_FILTERS);
   const [searchSort, setSearchSort] = useState<SortOrder>('relevance');
   const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null);
+  const [selectingAll, setSelectingAll] = useState(false);
   const anchor = useRef<string | null>(null);
+  const selectAllSeq = useRef(0);
 
   const text = query.trim();
   const searching = text.length > 0;
@@ -66,7 +69,104 @@ export function LibraryView() {
   });
 
   // A new view of the library starts with an empty selection.
-  useEffect(() => setSelection([]), [filters, text, setSelection]);
+  useEffect(() => {
+    selectAllSeq.current += 1;
+    setSelectingAll(false);
+    setSelection([]);
+  }, [scope, filters, text, setSelection]);
+
+  const selectedSet = useMemo(() => new Set(selection), [selection]);
+  const idsRef = useRef(ids);
+  idsRef.current = ids;
+
+  const allSelected =
+    total !== undefined && total > 0
+      ? selection.length >= total
+      : ids.length > 0 && ids.every((id) => selectedSet.has(id));
+  const someSelected = selection.length > 0;
+
+  const selectAllMatching = useCallback(async () => {
+    const loadedIds = idsRef.current;
+    if (loadedIds.length === 0) return;
+    if (!page.hasNextPage) {
+      setSelection(loadedIds);
+      return;
+    }
+    const seq = ++selectAllSeq.current;
+    setSelection(loadedIds);
+    setSelectingAll(true);
+    try {
+      const seenIds = new Set<string>();
+      const seenCursors = new Set<string>();
+      const collected: string[] = [];
+      let cursor: string | null = null;
+      do {
+        if (cursor) {
+          if (seenCursors.has(cursor)) break;
+          seenCursors.add(cursor);
+        }
+        const before = collected.length;
+        if (searching) {
+          const res = await client.search({
+            scope,
+            filters,
+            sort: searchSort,
+            text,
+            cursor: cursor ?? undefined,
+            limit: 200,
+            requestId: crypto.randomUUID(),
+          });
+          if (seq !== selectAllSeq.current) return;
+          for (const h of res.hits) {
+            if (!seenIds.has(h.document.id)) {
+              seenIds.add(h.document.id);
+              collected.push(h.document.id);
+            }
+          }
+          cursor = res.nextCursor;
+        } else {
+          const res = await client.listDocuments({
+            scope,
+            filters,
+            sort,
+            cursor: cursor ?? undefined,
+            limit: 200,
+          });
+          if (seq !== selectAllSeq.current) return;
+          for (const d of res.items) {
+            if (!seenIds.has(d.id)) {
+              seenIds.add(d.id);
+              collected.push(d.id);
+            }
+          }
+          cursor = res.nextCursor;
+        }
+        if (collected.length === before) break;
+      } while (cursor);
+      if (seq === selectAllSeq.current) setSelection(collected);
+    } finally {
+      if (seq === selectAllSeq.current) setSelectingAll(false);
+    }
+  }, [client, filters, page.hasNextPage, scope, searchSort, searching, setSelection, sort, text]);
+
+  const toggleSelectAll = useCallback(() => {
+    selectAllSeq.current += 1;
+    setSelectingAll(false);
+    if (allSelected) setSelection([]);
+    else void selectAllMatching();
+  }, [allSelected, selectAllMatching, setSelection]);
+
+  // Ctrl/Cmd+A selects all matching documents anywhere in the library view.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'a') return;
+      if (modalOpen() || isTyping(e.target) || ids.length === 0) return;
+      e.preventDefault();
+      void selectAllMatching();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [ids.length, selectAllMatching]);
 
   const inboxProcessing = useQuickImport((s) => s.items.some((it) => it.folderId === null));
 
@@ -116,7 +216,7 @@ export function LibraryView() {
       void trashOrRestore(client, selection.length ? selection : [ids[index]], false);
     } else if (mod && e.key.toLowerCase() === 'a') {
       e.preventDefault();
-      setSelection(ids);
+      void selectAllMatching();
     } else if (mod && e.key === ' ') {
       e.preventDefault();
       onSelect(index)(false);
@@ -132,7 +232,18 @@ export function LibraryView() {
     const doc = docs[index];
     const targets = selection.includes(doc.id) ? selection : [doc.id];
     const openItem = { id: 'open', label: 'Open', onSelect: () => openDoc(index) };
-    if (inTrash) return [openItem, { id: 'restore', label: 'Restore', icon: 'check', onSelect: () => void trashOrRestore(client, targets, true) }];
+    if (inTrash) {
+      return [
+        openItem,
+        { id: 'restore', label: 'Restore', icon: 'check', onSelect: () => void trashOrRestore(client, targets, true) },
+        {
+          id: 'select-all',
+          label: allSelected ? 'Deselect all' : total ? `Select all (${total})` : 'Select all',
+          icon: 'check',
+          onSelect: toggleSelectAll,
+        },
+      ];
+    }
     const starred = docs.filter((d) => targets.includes(d.id)).every((d) => d.starred);
     // Move and Add tag reuse the batch bar's pickers: select the document, then open the picker.
     const pick = (batch: string) => () => {
@@ -152,7 +263,19 @@ export function LibraryView() {
       },
       { id: 'move', label: 'Move…', icon: 'folder', onSelect: pick('move') },
       { id: 'tag', label: 'Add tag…', icon: 'tag', onSelect: pick('tag') },
+      {
+        id: 'organize',
+        label: 'Organize with AI',
+        icon: 'spark',
+        onSelect: () => openOrganizer(scope, undefined, targets),
+      },
       { id: 'export', label: 'Export…', icon: 'download', onSelect: () => void exportDocuments(client, targets) },
+      {
+        id: 'select-all',
+        label: allSelected ? 'Deselect all' : total ? `Select all (${total})` : 'Select all',
+        icon: 'check',
+        onSelect: toggleSelectAll,
+      },
       { kind: 'separator', id: 'sep' },
       { id: 'trash', label: 'Move to Trash', icon: 'trash', danger: true, onSelect: () => void trashOrRestore(client, targets, false) },
     ];
@@ -175,7 +298,7 @@ export function LibraryView() {
       catalog,
       tabIndex,
       current: doc.id === selectedId,
-      selected: selection.includes(doc.id),
+      selected: selectedSet.has(doc.id),
       onOpen: onOpen(index),
       onSelect: onSelect(index),
       onStar: () => void toggleStar(client, doc),
@@ -220,7 +343,20 @@ export function LibraryView() {
     );
   } else if (layout === 'list') {
     body = (
-      <VirtualItems {...shared} className="lib-scroll-wide lib-table" header={<TableHead />} rowHeight={TABLE_ROW} renderItem={(i, t) => <TableRow {...item(i, t)} />} />
+      <VirtualItems
+        {...shared}
+        className="lib-scroll-wide lib-table"
+        header={
+          <TableHead
+            allSelected={allSelected}
+            someSelected={someSelected}
+            disabled={ids.length === 0 || selectingAll}
+            onToggleAll={toggleSelectAll}
+          />
+        }
+        rowHeight={TABLE_ROW}
+        renderItem={(i, t) => <TableRow {...item(i, t)} />}
+      />
     );
   } else {
     body = (
@@ -243,7 +379,16 @@ export function LibraryView() {
         {!searching && !hasFilters(filters) && <InboxIntake emptyInbox={showInboxEmptyHero} />}
         {body}
         <p className="sr-only" role="status" aria-live="polite">{announce}</p>
-        {selection.length > 0 && <BatchBar docs={docs.filter((d) => selection.includes(d.id))} inTrash={inTrash} />}
+        {selection.length > 0 && (
+          <BatchBar
+            docs={docs.filter((d) => selectedSet.has(d.id))}
+            selectedIds={selection}
+            totalCount={total}
+            selectingAll={selectingAll}
+            onSelectAll={() => void selectAllMatching()}
+            inTrash={inTrash}
+          />
+        )}
       </div>
       {menu && docs[menu.index] && (
         <ContextMenu label={`${docs[menu.index].title} actions`} x={menu.x} y={menu.y} items={menuItems(menu.index)} onClose={() => setMenu(null)} />

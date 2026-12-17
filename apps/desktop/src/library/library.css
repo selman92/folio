@@ -135,6 +135,53 @@
 .lib-ai-icon.btn-icon { width: 28px; height: 28px; color: var(--accent-ink); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); }
 .lib-ai-icon.btn-icon:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-ink); }
 .lib-tool-count { padding: 2px 5px; border-radius: 4px; font-size: 0.6563rem; line-height: 1; color: var(--accent-ink); background: var(--accent-soft); }
+/* Pin the folder or category on screen to the sidebar; accented once pinned. */
+.lib-pin-tool.btn { gap: 5px; }
+.lib-pin-tool svg { color: var(--ink-3); transition: transform 200ms var(--ease-spring), color var(--dur-fast) var(--ease); }
+.lib-pin-tool.is-pinned { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); }
+.lib-pin-tool.is-pinned svg { color: var(--accent); transform: rotate(-20deg); }
+.lib-pin-tool.is-pinned:hover { color: var(--accent-ink); background: var(--accent-soft); }
+.lib-pin-icon.btn-icon { width: 28px; height: 28px; color: var(--ink-3); }
+.lib-pin-icon.btn-icon.active { color: var(--accent-ink); background: var(--accent-soft); }
+.lib-scope-more.btn-icon { width: 28px; height: 28px; color: var(--ink-3); }
+.lib-scope-more.btn-icon:hover,
+.lib-scope-more.btn-icon[aria-expanded="true"] { color: var(--ink); background: var(--bg-hover); }
+
+/* Inline "New subfolder" field under the head row. */
+.lib-subnew { display: flex; align-items: center; gap: 7px; margin-top: 12px; color: var(--ink-3); }
+.lib-subnew .lib-name-input { width: min(260px, 100%); height: 28px; font-size: 0.7813rem; }
+
+/* Library quick jump: the biggest folders, one click away. */
+.lib-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; min-width: 0; }
+.lib-split .lib-jump { flex-wrap: nowrap; margin: 10px -16px 0; padding: 0 16px 2px; overflow-x: auto; scrollbar-width: none; }
+.lib-split .lib-jump::-webkit-scrollbar { display: none; }
+.lib-jump-label { flex: none; margin-right: 2px; font-size: 0.6875rem; font-weight: 550; letter-spacing: 0.01em; color: var(--ink-3); }
+.lib-jump-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  height: 26px;
+  padding: 0 8px 0 7px;
+  font-size: 0.75rem;
+  font-weight: 520;
+  color: var(--ink-2);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: var(--pill-bevel);
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), transform 200ms var(--ease-spring);
+}
+.lib-jump-chip > svg { flex: none; color: var(--ink-3); }
+.lib-jump-chip:hover { color: var(--ink); background: var(--bg-hover); border-color: color-mix(in srgb, var(--ink) 16%, transparent); transform: translateY(-1px); }
+.lib-jump-count { flex: none; font-size: 0.6563rem; color: var(--ink-3); }
+.lib-jump-more.lib-link { flex: none; height: 26px; font-weight: 520; color: var(--ink-3); }
+.lib-jump-more.lib-link:hover { color: var(--accent-ink); }
+@media (prefers-reduced-motion: reduce) {
+  .lib-jump-chip:hover { transform: none; }
+  .lib-pin-tool.is-pinned svg { transform: none; }
+}
 
 /* Folder breadcrumb trail. */
 .lib-crumb {
@@ -484,6 +531,7 @@
 .lib-trow .lib-tcol-folder { font-size: 0.7813rem; }
 .lib-tdate { font-size: 0.75rem; }
 .lib-trow-select { left: 12px; top: 50%; translate: 0 -50%; }
+.lib-thead-select { left: 12px; top: 50%; translate: 0 -50%; opacity: 1; }
 .lib-trow-star { position: absolute; right: 16px; top: 50%; translate: 0 -50%; width: 30px; height: 30px; color: var(--ink-3); }
 .lib-trow-star.is-on { color: var(--accent); }
 
@@ -510,6 +558,16 @@
   animation: slide-up var(--dur-menu) var(--ease);
 }
 .lib-batch-count { padding: 0 8px; font-weight: 600; white-space: nowrap; }
+.lib-batch-all {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 0.75rem;
+  font-weight: 560;
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+.lib-batch-all:hover:not(:disabled) { background: var(--accent-soft); }
+.lib-batch-all:disabled { opacity: .6; cursor: default; }
 .lib-batch-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--line); }
 .lib-batch-btn.btn { height: 28px; padding: 0 10px; }
 /* The bar floats over the bottom of the library column: in Split, where it wraps to two or three
@@ -649,6 +707,22 @@
 .lib-fp-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--cat-color, var(--ink-3)); }
 .lib-fp-dot-empty { background: transparent; border: 1.5px dashed var(--ink-3); }
 .lib-fp-count { flex: none; font-size: 0.6875rem; font-weight: 450; color: var(--ink-3); }
+/* Pin a folder or category row to the sidebar: quiet until hovered or focused; accented once pinned. */
+.lib-fp-pin {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.lib-fp-opt-row:hover .lib-fp-pin,
+.lib-fp-opt-row:focus-within .lib-fp-pin { opacity: 1; }
+.lib-fp-pin:hover { color: var(--ink); background: var(--bg-active); }
+.lib-fp-pin[aria-pressed="true"] { opacity: .9; color: var(--accent); }
+.lib-fp-pin[aria-pressed="true"]:hover { opacity: 1; color: var(--accent-ink); background: var(--accent-soft); }
+@media (hover: none) { .lib-fp-pin { opacity: .7; } }
 .lib-fp-exclude {
   flex: none;
   width: 22px;

@@ -93,7 +93,8 @@ const STAGE: Record<JobStage, [doing: string, failed: string]> = {
   suggest: ['Preparing suggestions', 'Could not prepare suggestions'],
 };
 
-const needs = (n: number) => `${n} ${n === 1 ? 'document needs' : 'documents need'} attention`;
+const needs = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} attention`;
+const needsFull = (n: number) => `${n} ${n === 1 ? 'document needs' : 'documents need'} attention`;
 
 /**
  * One row docked over the sidebar's status footer, so it never covers documents. It appears only
@@ -132,6 +133,28 @@ function Progress() {
 
   useEffect(() => {
     if (!visible) setOpen(false);
+  }, [visible]);
+
+  // Reserve room under the expanded sidebar footer so this docked bar never overlaps Organize taxonomy or Trash.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!visible) {
+      root.style.removeProperty('--h-progress');
+      return;
+    }
+    const el = section.current;
+    if (!el) return;
+    const sync = () => root.style.setProperty('--h-progress', `${el.offsetHeight}px`);
+    sync();
+    if (typeof ResizeObserver === 'undefined') {
+      return () => root.style.removeProperty('--h-progress');
+    }
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty('--h-progress');
+    };
   }, [visible]);
 
   const run = (what: string, action: () => Promise<unknown>) => action().catch((e) => toast(errorText(what, e)));
@@ -193,7 +216,7 @@ function Progress() {
               {failed > 0 && (
                 <div className="imp-panel-block">
                   <div className="flex">
-                    <p className="imp-panel-title grow">{needs(failed)}</p>
+                    <p className="imp-panel-title grow">{needsFull(failed)}</p>
                     {failed > 1 && <Button icon="refresh" onClick={() => void retry()}>Try all again</Button>}
                   </div>
                   {failures.isPending && <p className="subtle">Loading…</p>}

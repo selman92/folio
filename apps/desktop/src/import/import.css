@@ -96,17 +96,31 @@
 .imp-up svg { transform: rotate(90deg); }
 .imp-down svg { transform: rotate(-90deg); }
 
-/* Progress row: docked over the sidebar's status footer, below dialogs and the reader overlay. */
+/* Progress row: docked cleanly below the sidebar's footer, below dialogs and the reader overlay. */
 .imp-progress {
   position: fixed;
   left: 0;
   bottom: 0;
   z-index: 30;
-  width: var(--w-sidebar, 228px);
-  padding: 8px 8px 10px 12px;
-  background: var(--bg-rail);
+  width: var(--w-sidebar, 208px);
+  padding: 9px 10px 10px 12px;
+  background: var(--rail-grad) bottom / 100% 100vh;
   border-top: 1px solid var(--line);
   border-right: 1px solid var(--line);
+  transition: width 220ms var(--ease-spring);
+}
+/* Collapsed 56px icon rail on desktop: float beside the rail instead of squishing text to 56px. */
+@media (min-width: 821px) {
+  .app-frame[data-sidebar-collapsed="true"] .imp-progress {
+    left: calc(var(--w-sidebar, 56px) + 10px);
+    bottom: 10px;
+    width: min(260px, calc(100vw - 80px));
+    background: var(--bg-rail);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+  }
+  .app-frame[data-sidebar-collapsed="true"] .imp-panel { left: 0; }
 }
 .imp-row { display: flex; align-items: center; gap: 6px; }
 .imp-row .btn-icon { width: 26px; height: 26px; }

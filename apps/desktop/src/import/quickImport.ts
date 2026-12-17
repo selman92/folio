@@ -185,6 +185,31 @@ function removeKeys(keys: Set<string>) {
   });
 }
 
+export function removeQuickDocuments(documentIds: string[]) {
+  if (!documentIds.length) return;
+  const targets = new Set(documentIds);
+  for (const id of targets) bufferedStages.delete(id);
+  const state = useQuickImport.getState();
+  const removed = state.items.filter((it) => it.documentId !== null && targets.has(it.documentId));
+  if (!removed.length) return;
+  for (const it of removed) clearTimers(it.key);
+  const removedKeys = new Set(removed.map((it) => it.key));
+  const removedTotal = removed.filter((it) => it.phase !== 'duplicate' && it.phase !== 'skipped').length;
+  const removedDone = removed.filter((it) => it.phase === 'done').length;
+  const removedInboxDone = removed.filter((it) => it.phase === 'done' && it.folderId === null).length;
+  useQuickImport.setState((s) => {
+    const items = s.items.filter((it) => !removedKeys.has(it.key));
+    const resetWave = items.length === 0;
+    const nextReadyCount = (s.readyNotice?.count ?? 0) - removedInboxDone;
+    return {
+      items,
+      waveTotal: resetWave ? 0 : Math.max(0, s.waveTotal - removedTotal),
+      waveDone: resetWave ? 0 : Math.max(0, s.waveDone - removedDone),
+      readyNotice: nextReadyCount > 0 && s.readyNotice ? { ...s.readyNotice, count: nextReadyCount } : null,
+    };
+  });
+}
+
 export function dismissQuickItem(key: string) {
   const item = useQuickImport.getState().items.find((it) => it.key === key);
   if (!item) return;
@@ -282,7 +307,13 @@ async function hydrateItem(key: string, documentId: string, alsoSuggestion = fal
     const cur = useQuickImport.getState().items.find((it) => it.key === key);
     if (!cur || cur.phase === 'collapsing') return;
 
-    const locked = !!doc?.flags.includes('needsPassword');
+    // Trashing cancels all background jobs in SQLite, so remove the stale card immediately.
+    if (!doc || doc.trashedAt !== null) {
+      removeQuickDocuments([documentId]);
+      return;
+    }
+
+    const locked = !!doc.flags.includes('needsPassword');
     updateItem(key, (it) => ({
       ...it,
       format: doc?.format ?? it.format,

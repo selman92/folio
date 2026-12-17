@@ -120,10 +120,21 @@ button.chip-add:hover { border-color: var(--ink-2); }
   cursor: inherit;
   transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
-.checkbox input:checked { background: var(--accent); border-color: var(--accent); }
+.checkbox input:checked,
+.checkbox input:indeterminate { background: var(--accent); border-color: var(--accent); }
 .checkbox input:disabled { opacity: .5; cursor: default; }
 .checkbox-box svg { place-self: center; color: var(--accent-on); pointer-events: none; opacity: 0; }
-.checkbox input:checked + svg { opacity: 1; }
+.checkbox input:checked:not(:indeterminate) + svg { opacity: 1; }
+.checkbox-dash {
+  place-self: center;
+  width: 8px;
+  height: 1.75px;
+  border-radius: 1px;
+  background: var(--accent-on);
+  pointer-events: none;
+  opacity: 0;
+}
+.checkbox input:indeterminate ~ .checkbox-dash { opacity: 1; }
 .checkbox-label { min-width: 0; }
 
 /* OptionMenu */

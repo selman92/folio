@@ -6,13 +6,36 @@ import {
   type DocDate, type DocumentChange, type DocumentRecord, type FieldKey, type Scope, type Suggestion,
 } from '../client';
 import { categoryOptions, folderOptions, folderPath, tagOptions } from '../inspector/names';
-import { agentName, TITLE_LANGUAGES, titleLanguageLabel } from '../settings/AiSection';
+import { TITLE_LANGUAGES, titleLanguageLabel } from '../settings/AiSection';
+import { activeAiDisplayName } from '../settings/aiProviderLabel';
 import { secureAi } from '../settings/shared';
 import { Button, CategoryPill, Checkbox, Chip, Icon, OptionMenu, formatDocDate } from '../ui';
 import './organizer.css';
 
 const NONE = '__none';
 const MAX_ORGANIZE_DOCS = 500;
+const IPC_CONCURRENCY = 8;
+const POLL_BATCH_SIZE = 12;
+
+/** Runs async work with bounded concurrency so large batches never starve Tauri's blocking pool. */
+async function mapPool<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+  cancelled?: () => boolean,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) {
+      if (cancelled?.()) return;
+      const idx = next++;
+      out[idx] = await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
 
 type RowState = 'analyzing' | 'ready' | 'idle' | 'applied' | 'skipped' | 'error';
 type FilterMode = 'all' | 'changes' | 'new' | 'unchanged';
@@ -106,15 +129,17 @@ export interface OrganizerProps {
   scope?: Scope;
   /** Display name of the folder or category when reorganizing an existing scope. */
   scopeLabel?: string;
+  /** Explicit selection of document IDs to re-analyze and organize instead of listing a scope. */
+  documentIds?: string[];
 }
 
 /**
- * Full-canvas List View AI Organize Mode for Inbox, a folder, or a category.
+ * Full-canvas List View AI Organize Mode for Inbox, a folder, a category, or selected documents.
  * Shows every document's before/after diff (title, category, folder, tags, date)
  * at a glance so 50+ files can be scanned and applied in one click, with optional
  * single-row inline editing only for exceptions.
  */
-export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
+export function InboxOrganizer({ onClose, scope, scopeLabel, documentIds }: OrganizerProps) {
   const client = useClient();
   const qc = useQueryClient();
   const catalog = useCatalog();
@@ -125,7 +150,12 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
   const aiOff = !ai || ai.provider === 'off';
   const rulesOnly = ai?.provider === 'rules';
 
-  const scopedKind = scope?.kind === 'folder' || scope?.kind === 'category' ? scope.kind : null;
+  const selectedIds = useMemo(
+    () => (documentIds?.length ? [...new Set(documentIds)].slice(0, MAX_ORGANIZE_DOCS) : []),
+    [documentIds],
+  );
+  const isSelection = selectedIds.length > 0;
+  const scopedKind = !isSelection && (scope?.kind === 'folder' || scope?.kind === 'category') ? scope.kind : null;
   const scopedId = scopedKind && scope && 'id' in scope ? scope.id : null;
   const isScoped = scopedKind !== null;
   const scopeNoun = scopedKind === 'category' ? 'category' : 'folder';
@@ -149,75 +179,132 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const runId = useRef(0);
   const queuedRun = useRef(0);
+  const refreshInFlight = useRef(false);
+  const pendingEventIds = useRef<Set<string>>(new Set());
+  const pollOffset = useRef(0);
   const rowsRef = useRef<RowDraft[]>(rows);
   rowsRef.current = rows;
   const closedRef = useRef(false);
 
+  // Cancel any in-flight load/requestSuggestion loop immediately on unmount.
+  useEffect(() => () => { runId.current += 1; }, []);
+
   const refreshPending = useCallback(async (activeRun: number, ids?: string[]) => {
     if (activeRun !== runId.current) return;
-    const analyzingSet = new Set(rowsRef.current.filter((r) => r.state === 'analyzing').map((r) => r.doc.id));
-    if (analyzingSet.size === 0) return;
+    if (ids?.length) {
+      for (const docId of ids) pendingEventIds.current.add(docId);
+    }
+    if (refreshInFlight.current) return;
 
-    const allQueued = queuedRun.current === activeRun;
-    const queueIdle = allQueued ? (await client.getLibraryStatus()).pendingJobs === 0 : false;
-    if (activeRun !== runId.current) return;
+    const analyzing = rowsRef.current.filter((r) => r.state === 'analyzing').map((r) => r.doc.id);
+    if (analyzing.length === 0) {
+      pendingEventIds.current.clear();
+      return;
+    }
 
-    const targets = queueIdle
-      ? [...analyzingSet]
-      : ids
-        ? ids.filter((id) => analyzingSet.has(id))
-        : [...analyzingSet];
-    if (targets.length === 0) return;
+    refreshInFlight.current = true;
+    try {
+      const analyzingSet = new Set(analyzing);
+      const eventIds = [...pendingEventIds.current].filter((id) => analyzingSet.has(id));
+      pendingEventIds.current.clear();
 
-    const results = await Promise.all(
-      targets.map(async (docId) => ({ docId, suggestion: await client.getSuggestion(docId) })),
-    );
-    if (activeRun !== runId.current) return;
-    const byId = new Map(results.map((x) => [x.docId, x.suggestion]));
-    setRows((cur) =>
-      cur.map((r) => {
-        if (r.state !== 'analyzing' || !byId.has(r.doc.id)) return r;
-        const s = byId.get(r.doc.id) ?? null;
-        if (s && (!r.previousSuggestionId || s.id !== r.previousSuggestionId)) {
-          return draftFrom(r.doc, s, 'ready');
-        }
-        if (queueIdle) {
-          return s ? draftFrom(r.doc, s, 'ready') : draftFrom(r.doc, null, 'idle');
-        }
-        return r;
-      }),
-    );
+      const allQueued = queuedRun.current === activeRun;
+      const queueIdle = allQueued ? (await client.getLibraryStatus()).pendingJobs === 0 : false;
+      if (activeRun !== runId.current) return;
+
+      let targets: string[];
+      if (queueIdle) {
+        targets = analyzing;
+      } else if (eventIds.length > 0) {
+        targets = eventIds;
+      } else if (!ids) {
+        // Fallback poll while workers are busy: inspect a small rolling slice instead of all rows.
+        const start = pollOffset.current % analyzing.length;
+        pollOffset.current = (start + POLL_BATCH_SIZE) % analyzing.length;
+        targets = analyzing.slice(start, start + POLL_BATCH_SIZE);
+      } else {
+        targets = [];
+      }
+      if (targets.length === 0) return;
+
+      const results = await mapPool(
+        targets,
+        IPC_CONCURRENCY,
+        async (docId) => ({ docId, suggestion: await client.getSuggestion(docId) }),
+        () => activeRun !== runId.current,
+      );
+      if (activeRun !== runId.current) return;
+      const byId = new Map(results.filter(Boolean).map((x) => [x.docId, x.suggestion]));
+      setRows((cur) =>
+        cur.map((r) => {
+          if (r.state !== 'analyzing' || !byId.has(r.doc.id)) return r;
+          const s = byId.get(r.doc.id) ?? null;
+          if (s && (!r.previousSuggestionId || s.id !== r.previousSuggestionId)) {
+            return draftFrom(r.doc, s, 'ready');
+          }
+          if (queueIdle) {
+            return s ? draftFrom(r.doc, s, 'ready') : draftFrom(r.doc, null, 'idle');
+          }
+          return r;
+        }),
+      );
+    } finally {
+      refreshInFlight.current = false;
+      if (activeRun === runId.current && pendingEventIds.current.size > 0) {
+        void refreshPending(activeRun);
+      }
+    }
   }, [client]);
 
   const loadScope = useCallback(async (forceSuggest: boolean) => {
     const id = ++runId.current;
     queuedRun.current = 0;
+    pendingEventIds.current.clear();
+    pollOffset.current = 0;
     setLoading(true);
     setNotice('');
     setEditingId(null);
     try {
       const items: DocumentRecord[] = [];
-      let cursor: string | null = null;
-      do {
-        const page = await client.listDocuments({
-          scope: targetScope,
-          filters: emptyFilters(),
-          sort: isScoped ? 'title' : 'recentlyAdded',
-          cursor: cursor ?? undefined,
-          limit: 200,
-        });
+      if (isSelection) {
+        const fetched = await mapPool(
+          selectedIds,
+          IPC_CONCURRENCY,
+          (docId) => client.getDocument(docId).catch(() => null),
+          () => id !== runId.current,
+        );
         if (id !== runId.current) return;
-        items.push(...page.items);
-        cursor = page.nextCursor;
-      } while (cursor && items.length < MAX_ORGANIZE_DOCS);
+        for (const doc of fetched) {
+          if (doc && !doc.trashedAt) items.push(doc);
+        }
+      } else {
+        let cursor: string | null = null;
+        do {
+          const page = await client.listDocuments({
+            scope: targetScope,
+            filters: emptyFilters(),
+            sort: isScoped ? 'title' : 'recentlyAdded',
+            cursor: cursor ?? undefined,
+            limit: 200,
+          });
+          if (id !== runId.current) return;
+          items.push(...page.items);
+          cursor = page.nextCursor;
+        } while (cursor && items.length < MAX_ORGANIZE_DOCS);
+      }
 
-      const existing = await Promise.all(
-        items.map(async (doc) => ({ doc, suggestion: await client.getSuggestion(doc.id) })),
+      const existing = await mapPool(
+        items,
+        IPC_CONCURRENCY,
+        async (doc) => ({ doc, suggestion: await client.getSuggestion(doc.id) }),
+        () => id !== runId.current,
       );
       if (id !== runId.current) return;
 
       const needsUpgrade = (s: Suggestion | null) =>
-        forceSuggest || !s || (ai?.provider === 'cli' && (!s.provider || s.provider === 'rules'));
+        forceSuggest ||
+        !s ||
+        ((ai?.provider === 'cli' || ai?.provider === 'local') && (!s.provider || s.provider === 'rules'));
 
       const initial: RowDraft[] = existing.map(({ doc, suggestion }) => {
         const upgrade = needsUpgrade(suggestion);
@@ -247,31 +334,39 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       await refreshPending(id, toRun.map((x) => x.doc.id));
     } catch (e) {
       if (id !== runId.current) return;
-      setNotice(isFolioError(e) ? e.message : isScoped ? `Could not load “${scopeName}”` : 'Could not load Inbox items');
+      setNotice(
+        isFolioError(e)
+          ? e.message
+          : isSelection
+            ? 'Could not load selected documents'
+            : isScoped
+              ? `Could not load “${scopeName}”`
+              : 'Could not load Inbox items',
+      );
       setLoading(false);
     }
-  }, [client, aiOff, ai?.provider, targetScope, isScoped, scopeName, refreshPending]);
+  }, [client, aiOff, ai?.provider, targetScope, isSelection, selectedIds, isScoped, scopeName, refreshPending]);
 
   useEffect(() => {
     if (!settings) return;
     void loadScope(false);
   }, [settings?.ai.provider, loadScope]);
 
-  const analyzingCount = rows.filter((r) => r.state === 'analyzing').length;
+  const hasAnalyzing = rows.some((r) => r.state === 'analyzing');
   useEffect(() => {
-    if (analyzingCount === 0) return;
+    if (!hasAnalyzing) return;
     const activeRun = runId.current;
     const off = client.subscribe((e) => {
       if (e.type === 'documentsChanged') {
         void refreshPending(activeRun, e.documentIds);
       }
     });
-    const timer = setInterval(() => void refreshPending(activeRun), 1200);
+    const timer = setInterval(() => void refreshPending(activeRun), 2000);
     return () => {
       off();
       clearInterval(timer);
     };
-  }, [analyzingCount, client, refreshPending]);
+  }, [hasAnalyzing, client, refreshPending]);
 
   const changeLanguage = async (titleLanguage: string) => {
     if (!settings) return;
@@ -280,10 +375,11 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       const next = secureAi(settings, { ...settings, ai: { ...settings.ai, titleLanguage } });
       const stored = await client.updateSettings(next);
       qc.setQueryData(queryKeys.settings, stored);
+      const targetText = isSelection ? 'selected documents' : isScoped ? `“${scopeName}”` : 'the Inbox';
       setNotice(
         titleLanguage
-          ? `Title language set to ${titleLanguageLabel(titleLanguage)}. Analyzing ${isScoped ? `“${scopeName}”` : 'the Inbox'} again…`
-          : `Title language set to match each document. Analyzing ${isScoped ? `“${scopeName}”` : 'the Inbox'} again…`,
+          ? `Title language set to ${titleLanguageLabel(titleLanguage)}. Analyzing ${targetText} again…`
+          : `Title language set to match each document. Analyzing ${targetText} again…`,
       );
       if (stored.ai.provider !== 'off') {
         await loadScope(true);
@@ -465,10 +561,13 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
       if (await applyRow(row, false)) applied++;
     }
     if (applied > 0) {
+      const noun = applied === 1 ? 'document' : 'documents';
       useApp.getState().showToast(
-        isScoped
-          ? `Organized ${applied} ${applied === 1 ? 'document' : 'documents'} in “${scopeName}”`
-          : `Organized ${applied} ${applied === 1 ? 'document' : 'documents'} from Inbox`,
+        isSelection
+          ? `Organized ${applied} selected ${noun}`
+          : isScoped
+            ? `Organized ${applied} ${noun} in “${scopeName}”`
+            : `Organized ${applied} ${noun} from Inbox`,
       );
     }
     void qc.invalidateQueries();
@@ -546,8 +645,8 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
 
   const providerLabel = !ai
     ? ''
-    : ai.provider === 'cli'
-      ? agentName(ai.cliPreset, ai.cliCommand)
+    : ai.provider === 'cli' || ai.provider === 'local'
+      ? (activeAiDisplayName(ai) ?? '')
       : ai.provider === 'rules'
         ? 'Basic rules'
         : 'Off';
@@ -555,18 +654,18 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
   const catOptions = [{ id: NONE, label: 'Uncategorized' }, ...categoryOptions(catalog)];
   const fldOptions = [{ id: NONE, label: 'Unfiled' }, ...folderOptions(catalog)];
   const allTagOptions = tagOptions(catalog);
-  const headingTitle = isScoped ? `Organize “${scopeName}”` : 'Organize Inbox';
+  const headingTitle = isSelection ? 'Organize selected' : isScoped ? `Organize “${scopeName}”` : 'Organize Inbox';
 
   return (
     <section className="org-view" aria-label={headingTitle}>
       <header className="org-head">
         <div className="org-head-left">
           <div className="org-crumb">
-            <span>{scopedKind === 'category' ? 'Categories' : scopedKind === 'folder' ? 'Folders' : 'Inbox'}</span>
-            {isScoped && (
+            <span>{isSelection ? 'Library' : scopedKind === 'category' ? 'Categories' : scopedKind === 'folder' ? 'Folders' : 'Inbox'}</span>
+            {(isSelection || isScoped) && (
               <>
                 <span aria-hidden="true">/</span>
-                <span className="trunc">{scopeName}</span>
+                <span className="trunc">{isSelection ? 'Selected' : scopeName}</span>
               </>
             )}
             <span aria-hidden="true">·</span>
@@ -639,7 +738,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                   </span>
                   <span className="org-bar-stat">
                     {loading
-                      ? (isScoped ? `Loading “${scopeName}”…` : 'Loading Inbox…')
+                      ? (isSelection ? 'Loading selected documents…' : isScoped ? `Loading “${scopeName}”…` : 'Loading Inbox…')
                       : stats.analyzing > 0
                         ? `Analyzing… ${stats.total - stats.analyzing} of ${stats.total}`
                         : `${stats.ready} ready${stats.applied > 0 ? ` · ${stats.applied} organized` : ''}${stats.idle > 0 ? ` · ${stats.idle} unchanged` : ''}`}
@@ -731,16 +830,18 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
 
           {loading ? (
             <div className="org-body-pad">
-              <p className="subtle">{isScoped ? `Loading “${scopeName}”…` : 'Loading Inbox…'}</p>
+              <p className="subtle">{isSelection ? 'Loading selected documents…' : isScoped ? `Loading “${scopeName}”…` : 'Loading Inbox…'}</p>
             </div>
           ) : rows.length === 0 ? (
             <div className="org-body-pad">
               <div className="org-empty">
-                <p className="org-empty-title">{isScoped ? `This ${scopeNoun} is empty` : 'Inbox is clear'}</p>
+                <p className="org-empty-title">{isSelection ? 'No selected documents' : isScoped ? `This ${scopeNoun} is empty` : 'Inbox is clear'}</p>
                 <p>
-                  {isScoped
-                    ? `There are no documents in this ${scopeNoun} right now.`
-                    : 'There are no documents waiting in the Inbox right now.'}
+                  {isSelection
+                    ? 'The selected documents are no longer available.'
+                    : isScoped
+                      ? `There are no documents in this ${scopeNoun} right now.`
+                      : 'There are no documents waiting in the Inbox right now.'}
                 </p>
               </div>
             </div>
@@ -778,7 +879,7 @@ export function InboxOrganizer({ onClose, scope, scopeLabel }: OrganizerProps) {
                   <div
                     className={`org-list${density === 'compact' ? ' is-compact' : ''}`}
                     role="list"
-                    aria-label={isScoped ? `${scopeName} suggestions` : 'Inbox suggestions'}
+                    aria-label={isSelection ? 'Selected suggestions' : isScoped ? `${scopeName} suggestions` : 'Inbox suggestions'}
                   >
                     {visibleRows.map((row) => {
                       const done = row.state === 'applied' || row.state === 'skipped';

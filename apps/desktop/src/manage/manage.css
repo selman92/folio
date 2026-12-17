@@ -55,12 +55,32 @@ select.mng-input { padding-right: 6px; }
 .btn.mng-danger { color: var(--accent-ink); }
 .btn.mng-danger:not(:disabled):hover { background: var(--accent-soft); border-color: var(--accent-soft); }
 
-/* Tags and categories list. */
+/* Taxonomy list: folders, categories and tags. */
 .mng-section + .mng-section { margin-top: 16px; }
-.mng-heading { margin-bottom: 6px; font-size: 0.6875rem; font-weight: 550; letter-spacing: 0.01em; color: var(--ink-3); }
+.mng-section-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.mng-heading { display: inline-flex; align-items: center; gap: 6px; font-size: 0.6875rem; font-weight: 550; letter-spacing: 0.01em; color: var(--ink-3); }
+.mng-heading-count { font-size: 0.625rem; font-weight: 450; opacity: .8; }
+.mng-add { margin-left: auto; height: 22px; padding: 0 7px; gap: 4px; border-radius: 6px; font-size: 0.7188rem; font-weight: 550; color: var(--accent-ink); }
+.mng-add:hover:not(:disabled) { background: var(--accent-soft); }
+.mng-add:disabled { opacity: .5; cursor: default; }
+.mng-new { margin-bottom: 6px; }
+.mng-search-wrap { position: relative; display: flex; align-items: center; margin-bottom: 14px; }
+.mng-search-wrap > svg { position: absolute; left: 10px; color: var(--ink-3); pointer-events: none; }
+.mng-input.mng-search { padding-left: 30px; }
+.mng-none { padding: 12px 0; text-align: center; }
 .mng-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--rad); overflow: hidden; }
 .mng-rows li + li { border-top: 1px solid var(--line-subtle); }
-.mng-row { width: 100%; min-height: 40px; padding: 0 12px; justify-content: flex-start; gap: 10px; font-size: 0.8125rem; text-align: left; color: var(--ink); border-radius: 0; }
+.mng-row-wrap { display: flex; align-items: center; min-width: 0; }
+.mng-row-wrap:hover { background: var(--bg-hover); }
+.mng-row { flex: 1; width: 100%; min-width: 0; min-height: 40px; padding: 0 12px; justify-content: flex-start; gap: 10px; font-size: 0.8125rem; text-align: left; color: var(--ink); border-radius: 0; }
 .mng-row:focus-visible { outline-offset: -2px; }
-.mng-row > svg { color: var(--ink-3); }
+.mng-row > svg { flex: none; color: var(--ink-3); }
 .mng-count { font-size: 0.7188rem; color: var(--ink-3); }
+/* Pin: quiet until hovered or focused; always visible (accented) once pinned. */
+.mng-pin.btn-icon { flex: none; width: 28px; height: 28px; margin-right: 6px; color: var(--ink-3); opacity: 0; transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
+.mng-row-wrap:hover .mng-pin,
+.mng-row-wrap:focus-within .mng-pin,
+.mng-pin.btn-icon.active { opacity: 1; }
+.mng-pin.btn-icon:hover { color: var(--ink); background: var(--bg-active); }
+.mng-pin.btn-icon.active { color: var(--accent-ink); background: var(--accent-soft); }
+@media (hover: none) { .mng-pin.btn-icon { opacity: 1; } }

@@ -188,6 +188,74 @@ describe('InboxOrganizer', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('labels a local model and upgrades basic-rules suggestions with it', async () => {
+    const client = createMockClient();
+    const current = await client.getSettings();
+    vi.spyOn(client, 'getSettings').mockResolvedValue({
+      ...current,
+      ai: {
+        ...current.ai,
+        provider: 'local',
+        localPreset: 'ollama',
+        localBaseUrl: '',
+        localModel: 'qwen2.5:7b',
+        disclosureAcceptedAt: 1,
+      },
+    });
+    const docs = (await client.listDocuments({ scope: { kind: 'folder', id: 'f_home' }, filters: emptyFilters(), sort: 'title', limit: 20 })).items;
+    const first = docs[0];
+    const upgraded = new Set<string>();
+    const request = vi.spyOn(client, 'requestSuggestion').mockImplementation(async (id) => {
+      upgraded.add(id);
+    });
+    vi.spyOn(client, 'getSuggestion').mockImplementation(async (id) => id !== first.id ? null : {
+      id: upgraded.has(id) ? 's_local' : 's_rules',
+      documentId: id,
+      documentVersion: first.version,
+      provider: upgraded.has(id) ? 'local:ollama:qwen2.5:7b' : 'rules',
+      evidence: [],
+      fields: [
+        { key: 'title', preselected: true, note: null, createNames: [], change: { op: 'setTitle', title: upgraded.has(id) ? 'Local Title' : 'Rules Title' } },
+      ],
+    });
+
+    renderOrganizer(client, vi.fn(), { scope: { kind: 'folder', id: 'f_home' }, scopeLabel: 'Home' });
+
+    expect(await screen.findByText('Ollama (qwen2.5:7b)')).toBeTruthy();
+    await waitFor(() => expect(request).toHaveBeenCalledWith(first.id));
+    expect(screen.queryByRole('button', { name: 'Turn on an AI agent in Settings' })).toBeNull();
+  });
+
+  it('re-analyzes and organizes an explicit selection of library documents', async () => {
+    const client = createMockClient();
+    const current = await client.getSettings();
+    await client.updateSettings({ ...current, ai: { ...current.ai, provider: 'rules', titleLanguage: 'en' } });
+
+    const allDocs = (await client.listDocuments({ scope: { kind: 'library' }, filters: emptyFilters(), sort: 'title', limit: 20 })).items;
+    const picked = allDocs.slice(0, 2);
+
+    const { onClose } = renderOrganizer(client, vi.fn(), {
+      scope: { kind: 'library' },
+      documentIds: picked.map((d) => d.id),
+    });
+
+    expect(await screen.findByRole('heading', { name: /Organize selected/ })).toBeTruthy();
+    const list = await screen.findByRole('list', { name: 'Selected suggestions' });
+    expect(list.children.length).toBe(2);
+
+    const applyAll = await waitFor(() => {
+      const btn = screen.getByRole<HTMLButtonElement>('button', { name: /Apply all/ });
+      expect(btn.disabled).toBe(false);
+      return btn;
+    });
+    fireEvent.click(applyAll);
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(useApp.getState().toast?.message).toMatch(/Organized \d+ selected documents?/);
+  });
 });
 
 describe('Settings title language preference', () => {

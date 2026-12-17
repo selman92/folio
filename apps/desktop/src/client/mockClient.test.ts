@@ -180,6 +180,87 @@ describe('mock client', () => {
     // Turning it off drops the acceptance, as the core does.
     expect((await c.updateSettings({ ...on, ai: { ...on.ai, provider: 'rules' } })).ai.disclosureAcceptedAt).toBeNull();
   });
+
+  it('saves a localhost model server directly, without acceptance', async () => {
+    const c = createMockClient();
+    const s = await c.getSettings();
+    expect(s.ai).toMatchObject({ localPreset: 'ollama', localBaseUrl: '', localModel: '' });
+    // Any sent acceptance is cleared; the model is trimmed; empty address keeps meaning the default.
+    const saved = await c.updateSettings({ ...s, ai: { ...s.ai, provider: 'local', localModel: ' qwen2.5:7b ', disclosureAcceptedAt: 5 } });
+    expect(saved.ai).toMatchObject({ provider: 'local', localModel: 'qwen2.5:7b', localBaseUrl: '', disclosureAcceptedAt: null });
+    const slash = await c.updateSettings({ ...saved, ai: { ...saved.ai, localBaseUrl: 'http://localhost:11434/' } });
+    expect(slash.ai.localBaseUrl).toBe('http://localhost:11434');
+    // Malformed address, missing model or an empty custom address: refused.
+    for (const bad of [
+      { localModel: '  ' },
+      { localBaseUrl: 'ftp://127.0.0.1' },
+      { localBaseUrl: 'http://localhost@evil.com' },
+      { localPreset: 'custom' as const, localBaseUrl: '' },
+    ]) {
+      await expect(c.updateSettings({ ...saved, ai: { ...saved.ai, ...bad } })).rejects.toMatchObject({ class: 'invalid' });
+    }
+  });
+
+  it('turns a network model server on only through enableLocalProvider', async () => {
+    const c = createMockClient();
+    const s = await c.getSettings();
+    const lan = 'http://192.168.1.50:11434';
+    await expect(c.updateSettings({ ...s, ai: { ...s.ai, provider: 'local', localBaseUrl: lan, localModel: 'llama3', disclosureAcceptedAt: 1 } }))
+      .rejects.toMatchObject({ class: 'invalid', message: 'a network AI server can only be turned on with your confirmation' });
+
+    const on = await c.enableLocalProvider({ localPreset: 'ollama', localBaseUrl: `${lan}/`, localModel: ' llama3 ' });
+    expect(on.ai).toMatchObject({ provider: 'local', localPreset: 'ollama', localBaseUrl: lan, localModel: 'llama3', disclosureAcceptedAt: expect.any(Number) });
+
+    // Same confirmed server: another model and unrelated edits are fine, acceptance kept.
+    const other = await c.updateSettings({ ...on, ai: { ...on.ai, localModel: 'qwen2.5:7b' } });
+    expect(other.ai).toMatchObject({ localModel: 'qwen2.5:7b', disclosureAcceptedAt: on.ai.disclosureAcceptedAt });
+    await c.updateSettings({ ...other, hideThumbnails: true });
+    // Another address, another preset or a new acceptance: refused.
+    await expect(c.updateSettings({ ...other, ai: { ...other.ai, localBaseUrl: 'http://192.168.1.51:11434' } })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.updateSettings({ ...other, ai: { ...other.ai, localPreset: 'lmStudio' } })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.updateSettings({ ...other, ai: { ...other.ai, disclosureAcceptedAt: 2 } })).rejects.toMatchObject({ class: 'invalid' });
+    // Moving back to this computer needs no acceptance and drops it.
+    const back = await c.updateSettings({ ...other, ai: { ...other.ai, localBaseUrl: 'http://127.0.0.1:11434' } });
+    expect(back.ai.disclosureAcceptedAt).toBeNull();
+    // A loopback enable stores no acceptance either; turning it off clears it.
+    const loop = await c.enableLocalProvider({ localPreset: 'ollama', localBaseUrl: '', localModel: 'qwen2.5:7b' });
+    expect(loop.ai).toMatchObject({ provider: 'local', localBaseUrl: '', disclosureAcceptedAt: null });
+    await expect(c.enableLocalProvider({ localPreset: 'custom', localBaseUrl: '', localModel: 'x' })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.enableLocalProvider({ localPreset: 'ollama', localBaseUrl: '', localModel: ' ' })).rejects.toMatchObject({ class: 'invalid' });
+    const relan = await c.enableLocalProvider({ localPreset: 'ollama', localBaseUrl: lan, localModel: 'llama3' });
+    expect((await c.updateSettings({ ...relan, ai: { ...relan.ai, provider: 'rules' } })).ai.disclosureAcceptedAt).toBeNull();
+  });
+
+  it('detects, lists and tests local model servers', async () => {
+    const c = createMockClient();
+    const found = await c.detectLocalProviders();
+    expect(found.map((p) => p.preset)).toEqual(['ollama', 'lmStudio', 'llamaCpp', 'jan']);
+    expect(found[0]).toEqual({ preset: 'ollama', baseUrl: 'http://127.0.0.1:11434', reachable: true, models: ['qwen2.5:7b', 'llama3.2:latest'], version: '0.6.5' });
+    expect(found.slice(1).every((p) => !p.reachable && p.models.length === 0)).toBe(true);
+
+    expect(await c.listLocalModels({ preset: 'ollama', baseUrl: '' })).toEqual({
+      baseUrl: 'http://127.0.0.1:11434', isLoopback: true, reachable: true, models: ['qwen2.5:7b', 'llama3.2:latest'], error: null,
+    });
+    const lan = await c.listLocalModels({ preset: 'ollama', baseUrl: 'http://192.168.1.50:11434/' });
+    expect(lan).toMatchObject({ baseUrl: 'http://192.168.1.50:11434', isLoopback: false, reachable: false, models: [] });
+    expect(lan.error).toEqual(expect.any(String));
+    await expect(c.listLocalModels({ preset: 'custom', baseUrl: '' })).rejects.toMatchObject({ class: 'invalid' });
+    await expect(c.listLocalModels({ preset: 'ollama', baseUrl: 'file:///etc' })).rejects.toMatchObject({ class: 'invalid' });
+
+    expect(await c.testLocalModel({ preset: 'ollama', baseUrl: '', model: 'qwen2.5:7b' }))
+      .toEqual({ ok: true, latencyMs: 142, isLoopback: true, message: 'Connected and received valid JSON.' });
+    expect((await c.testLocalModel({ preset: 'ollama', baseUrl: '', model: 'missing:1b' })).ok).toBe(false);
+    expect((await c.testLocalModel({ preset: 'lmStudio', baseUrl: '', model: 'x' })).ok).toBe(false);
+    await expect(c.testLocalModel({ preset: 'ollama', baseUrl: '', model: '' })).rejects.toMatchObject({ class: 'invalid' });
+  });
+
+  it('labels suggestions and the payload preview with the local model', async () => {
+    const c = createMockClient();
+    await c.enableLocalProvider({ localPreset: 'lmStudio', localBaseUrl: '', localModel: 'qwen3-8b' });
+    await c.requestSuggestion('d_img4821');
+    expect((await c.getSuggestion('d_img4821'))?.provider).toBe('local:lmstudio:qwen3-8b');
+    expect((await c.previewSuggestionPayload('d_img4821')).provider).toBe('local');
+  });
 });
 
 describe('mock client notes', () => {

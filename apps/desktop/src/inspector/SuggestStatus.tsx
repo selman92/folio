@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../app/state';
 import type { AiSettings } from '../client';
-import { agentName } from '../settings/AiSection';
+import { activeAiDisplayName } from '../settings/aiProviderLabel';
 import { Icon } from '../ui';
 import { clearSuggestJob, isSuggestActive, type SuggestJob } from './suggestProgress';
 
@@ -54,7 +54,7 @@ export function SuggestStatus({
 
   if (active) {
     const elapsed = Math.max(0, Math.floor((now - job.startedAt) / 1000));
-    const provider = ai?.provider === 'cli' ? agentName(ai.cliPreset, ai.cliCommand) : null;
+    const provider = activeAiDisplayName(ai);
     const label = job.paused
       ? 'Queued: processing is paused'
       : job.phase === 'queued'

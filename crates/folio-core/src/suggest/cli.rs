@@ -367,17 +367,48 @@ fn no_window(cmd: &mut Command) {
 // Output schema
 // ---------------------------------------------------------------------------
 
-/// Strict parse of the CLI's answer. Unknown or extra fields are dropped; a known field of
-/// the wrong type, more than one JSON value, or anything but an object is rejected.
-pub(super) fn parse(out: &[u8]) -> Result<Proposal, String> {
-    let s = std::str::from_utf8(out).map_err(|_| "output is not UTF-8")?.trim();
+/// The one JSON object in a model's answer. Tolerates `<think>` reasoning blocks, one
+/// Markdown code fence, and a single object wrapped in brief prose; refuses anything else:
+/// a second JSON value, an array or scalar, or prose holding brackets.
+pub(crate) fn json_object(out: &[u8]) -> Result<serde_json::Map<String, Value>, String> {
+    let raw = std::str::from_utf8(out).map_err(|_| "output is not UTF-8")?;
+    let stripped = super::local::strip_thinking(raw);
+    let s = stripped.trim();
     // Tolerate one Markdown code fence around the object.
     let s = match s.strip_prefix("```") {
         Some(rest) => rest.split_once('\n').map_or("", |(_, body)| body).trim_end().strip_suffix("```").unwrap_or("").trim(),
         None => s,
     };
-    let v: Value = serde_json::from_str(s).map_err(|e| format!("output is not one JSON object: {e}"))?;
-    let o = v.as_object().ok_or("output is not a JSON object")?;
+    let v: Value = match serde_json::from_str(s) {
+        Ok(v) => v,
+        Err(e) => wrapped_object(s).ok_or_else(|| format!("output is not one JSON object: {e}"))?,
+    };
+    match v {
+        Value::Object(o) => Ok(o),
+        _ => Err("output is not a JSON object".into()),
+    }
+}
+
+/// Most prose accepted around a wrapped object.
+const MAX_PROSE_CHARS: usize = 600;
+
+/// A single object inside brief prose (`Here it is: {…} Done.`), when the prose around it has
+/// no brackets that could hide a second value.
+fn wrapped_object(s: &str) -> Option<Value> {
+    let start = s.find('{')?;
+    let mut values = serde_json::Deserializer::from_str(&s[start..]).into_iter::<Value>();
+    let v = values.next()?.ok()?;
+    let end = start + values.byte_offset();
+    let (before, after) = (&s[..start], &s[end..]);
+    let bracket = |t: &str| t.contains(['{', '}', '[', ']']);
+    let brief = before.chars().count() + after.chars().count() <= MAX_PROSE_CHARS;
+    (v.is_object() && brief && !bracket(before) && !bracket(after)).then_some(v)
+}
+
+/// Strict parse of the CLI's answer. Unknown or extra fields are dropped; a known field of
+/// the wrong type, more than one JSON value, or anything but an object is rejected.
+pub(super) fn parse(out: &[u8]) -> Result<Proposal, String> {
+    let o = &json_object(out)?;
 
     let string = |v: Option<&Value>, what: &str| -> Result<Option<String>, String> {
         match v {
@@ -480,5 +511,18 @@ mod tests {
         assert!(parse(br#"{"title":"a"} {"title":"b"}"#).is_err());
         assert!(parse(br#"["a"]"#).is_err());
         assert!(parse(br#"{"abstain":true,"title":"ignored"}"#).unwrap().title.is_none());
+    }
+
+    #[test]
+    fn tolerates_reasoning_and_brief_prose_around_one_object() {
+        assert_eq!(parse(b"<think>let me see {x}</think>\n{\"title\":\"T\"}").unwrap().title.as_deref(), Some("T"));
+        assert_eq!(parse(b"Here is the JSON:\n{\"title\":\"T\"}\nHope it helps.").unwrap().title.as_deref(), Some("T"));
+        assert_eq!(parse(b"Sure:\n```json\n{\"title\":\"T\"}\n```").unwrap().title.as_deref(), Some("T"));
+        assert!(parse(b"Here: {\"title\":\"a\"} and {\"title\":\"b\"}").is_err());
+        assert!(parse(b"[1] {\"title\":\"a\"}").is_err());
+        assert!(parse(b"{\"title\":\"a\"} [\"b\"]").is_err());
+        assert!(parse(b"no json here").is_err());
+        let long = format!("{} {{\"title\":\"a\"}}", "word ".repeat(200));
+        assert!(parse(long.as_bytes()).is_err());
     }
 }

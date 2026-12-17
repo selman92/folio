@@ -946,8 +946,71 @@ contract! {
         Off,
         /// Deterministic local rules only.
         Rules,
+        /// A local model server (Ollama, LM Studio, llama.cpp, Jan or any OpenAI-compatible
+        /// endpoint). Loopback stays on this device; a LAN server needs confirmation.
+        Local,
         /// A locally installed CLI agent (usually a cloud model).
         Cli,
+    }
+
+    /// Which local model server `AiProvider::Local` talks to. Ollama uses its native API;
+    /// the others the OpenAI-compatible `/v1` API.
+    #[derive(Default)]
+    pub enum LocalAiPreset {
+        #[default]
+        Ollama,
+        LmStudio,
+        LlamaCpp,
+        Jan,
+        Custom,
+    }
+
+    /// A local model server found (or not) at its preset's default address.
+    pub struct LocalProviderInfo {
+        pub preset: LocalAiPreset,
+        pub base_url: String,
+        pub reachable: bool,
+        pub models: Vec<String>,
+        pub version: Option<String>,
+    }
+
+    /// `listLocalModels`: the models a local server offers. An empty `baseUrl` means the
+    /// preset's default address.
+    pub struct ListLocalModelsRequest {
+        pub preset: LocalAiPreset,
+        pub base_url: String,
+    }
+
+    pub struct LocalModelsResponse {
+        /// The normalized address that was asked.
+        pub base_url: String,
+        /// True when the server is on this device (`localhost`, `127.0.0.0/8`, `::1`).
+        pub is_loopback: bool,
+        pub reachable: bool,
+        pub models: Vec<String>,
+        pub error: Option<String>,
+    }
+
+    /// `testLocalModel`: one tiny chat request to check the server and model answer.
+    pub struct TestLocalModelRequest {
+        pub preset: LocalAiPreset,
+        pub base_url: String,
+        pub model: String,
+    }
+
+    pub struct TestLocalModelResult {
+        pub ok: bool,
+        pub latency_ms: u64,
+        pub is_loopback: bool,
+        pub message: String,
+    }
+
+    /// `enableLocalProvider`: turns on a local model server. A non-loopback (LAN) server is
+    /// stored with consent for exactly that preset and address after confirmation.
+    pub struct EnableLocalProviderRequest {
+        pub local_preset: LocalAiPreset,
+        pub local_base_url: String,
+        pub local_model: String,
     }
 
     #[derive(Default)]
@@ -996,6 +1059,15 @@ pub struct AiSettings {
     /// When true, only existing folders/categories are allowed (drops proposed `newFolder` / `newCategory`).
     #[serde(default)]
     pub taxonomy_strict: bool,
+    /// Local model server preset used when `provider` is `local`.
+    #[serde(default)]
+    pub local_preset: LocalAiPreset,
+    /// Server address; empty means the preset's default (`http://127.0.0.1:11434` for Ollama).
+    #[serde(default)]
+    pub local_base_url: String,
+    /// Model name as the server lists it, e.g. `qwen2.5:7b`.
+    #[serde(default)]
+    pub local_model: String,
 }
 
 fn default_taxonomy_language() -> String {
@@ -1014,6 +1086,9 @@ impl Default for AiSettings {
             title_language: String::new(),
             taxonomy_language: default_taxonomy_language(),
             taxonomy_strict: false,
+            local_preset: LocalAiPreset::Ollama,
+            local_base_url: String::new(),
+            local_model: String::new(),
         }
     }
 }

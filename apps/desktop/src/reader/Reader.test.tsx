@@ -298,6 +298,42 @@ describe('Reader', () => {
     expect(screen.getByText('Domates Salkım')).toBeTruthy();
   });
 
+  it('names the local model that read a receipt', async () => {
+    const text = [
+      'MİGROS TİCARET.A.Ş.',
+      'e-Arşiv Fatura',
+      'Fatura Tarihi: 16-05-2026',
+      'Ürün Kodu Ürün Barkodu Ürün Adı Miktar Birim Birim Fiyat Brüt Tutar İskonto Tutar İsk. Sonrası Brüt Tutar KDV',
+      '11010010 8690565100530 PINAR SÜT 1 L 1 Adet 75,00 75.00 75.00 1',
+      '28087000 0414048000005 DOMATES SALKIM KG 1 Kg 154,50 154.50 154.50 1',
+      'ARA TOPLAM : 229.50',
+      'FATURA TOPLAMI : 229.50',
+      'TOPLAM KDV : 18.42',
+    ].join('\n');
+    setup({ selectedId: 'd_invoice', page: 1 }, (c) => {
+      const getPage = c.getPage.bind(c);
+      c.getPage = async (r) => ({ ...(await getPage(r)), extractedText: text });
+      c.parseDocumentReceipt = async () => ({
+        title: '2026-05-16 Migros Market Fişi',
+        merchant: 'MİGROS',
+        date: '2026-05-16',
+        currency: '₺',
+        items: [{ name: 'Pınar Süt 1L', price: '75.00' }],
+        tax: '18.42',
+        total: '229.50',
+        rawText: text,
+        parser: 'local:ollama:qwen2.5:7b',
+      });
+    });
+
+    await screen.findByAltText('Page 1 of Studio invoice');
+    fireEvent.click(screen.getByRole('tab', { name: 'Receipt' }));
+    await screen.findByAltText('Receipt view of Studio invoice');
+    fireEvent.click(screen.getByRole('button', { name: 'Read with AI' }));
+    expect(await screen.findByText('Read by Ollama (qwen2.5:7b)')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Read again' })).toBeTruthy();
+  });
+
   it('offers Parse receipt button for unrecognized retail receipts and switches to Receipt view after parsing', async () => {
     const messyReceiptText = [
       'MARKET EXPRES',

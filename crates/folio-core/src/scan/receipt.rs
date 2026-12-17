@@ -224,6 +224,12 @@ fn is_kept_local(
     folder_id: Option<&str>,
     ai: &crate::contract::AiSettings,
 ) -> Result<bool, FolioError> {
+    if ai.provider == AiProvider::Local {
+        let base = suggest::local::effective_base_url(&ai.local_preset, &ai.local_base_url);
+        if suggest::local::is_loopback_url(&base) {
+            return Ok(false);
+        }
+    }
     if let Some(cat) = category_id
         && ai.excluded_category_ids.iter().any(|x| x == cat)
     {
@@ -1192,13 +1198,8 @@ fn parse_cli_json(
     translate_to: Option<&str>,
     source: Option<&str>,
 ) -> Option<ParsedReceipt> {
-    let s = std::str::from_utf8(stdout).ok()?.trim();
-    let s = match s.strip_prefix("```") {
-        Some(rest) => rest.split_once('\n').map_or("", |(_, body)| body).trim_end().strip_suffix("```").unwrap_or("").trim(),
-        None => s,
-    };
-    let v: Value = serde_json::from_str(s).ok()?;
-    let o = v.as_object()?;
+    // Same tolerance as suggestions: `<think>` blocks (local models), one code fence, brief prose.
+    let o = &suggest::json_object(stdout)?;
     let str_opt = |k: &str, max: usize| -> Option<String> {
         o.get(k)
             .and_then(Value::as_str)

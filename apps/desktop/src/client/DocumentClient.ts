@@ -16,6 +16,7 @@ import type {
   DocumentPage,
   DocumentRecord,
   EnableCliProviderRequest,
+  EnableLocalProviderRequest,
   ExportReceipt,
   ExportRequest,
   FilterFacets,
@@ -36,6 +37,9 @@ import type {
   JobFailure,
   LibraryStatus,
   ListDocumentsRequest,
+  ListLocalModelsRequest,
+  LocalModelsResponse,
+  LocalProviderInfo,
   NoteOutcome,
   PageView,
   ParseReceiptRequest,
@@ -58,6 +62,8 @@ import type {
   SuggestionPayloadPreview,
   Tag,
   TagInput,
+  TestLocalModelRequest,
+  TestLocalModelResult,
   UndoReport,
   UnlockRequest,
   UpdateDocumentRequest,
@@ -195,6 +201,17 @@ export interface DocumentClient {
   /** Exactly what the configured provider would be sent for this document. */
   previewSuggestionPayload(documentId: string): Promise<SuggestionPayloadPreview>;
   detectCliAgents(): Promise<CliAgentInfo[]>;
+  /** Probes the local model servers' default addresses (Ollama, LM Studio, llama.cpp, Jan). */
+  detectLocalProviders(): Promise<LocalProviderInfo[]>;
+  /** The models one local server offers; `invalid` for a malformed or empty address. */
+  listLocalModels(req: ListLocalModelsRequest): Promise<LocalModelsResponse>;
+  /** One tiny chat request to check the server and model answer with JSON. */
+  testLocalModel(req: TestLocalModelRequest): Promise<TestLocalModelResult>;
+  /**
+   * Turns the local model provider on. A loopback server needs no consent; a network one is
+   * stored with acceptance for exactly that preset and address (the UI confirms first).
+   */
+  enableLocalProvider(req: EnableLocalProviderRequest): Promise<Settings>;
 
   // Catalog (create when `id` is absent)
   saveFolder(input: FolderInput): Promise<Folder>;

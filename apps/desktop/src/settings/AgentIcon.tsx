@@ -1,4 +1,4 @@
-import type { CliPreset } from '../client';
+import type { CliPreset, LocalAiPreset } from '../client';
 
 /** Crisp 28x28 agent badge with a recognizable inline mark for each CLI preset. */
 export function AgentIcon({ preset, size = 16 }: { preset: CliPreset; size?: number }) {
@@ -6,6 +6,82 @@ export function AgentIcon({ preset, size = 16 }: { preset: CliPreset; size?: num
     <span className="set-agent-icon" data-agent={preset} aria-hidden="true">
       <AgentMark preset={preset} size={size} />
     </span>
+  );
+}
+
+/** Same 28x28 badge, for the local model servers (`data-local-provider` carries the accent). */
+export function LocalProviderIcon({ preset, size = 16 }: { preset: LocalAiPreset; size?: number }) {
+  return (
+    <span className="set-agent-icon" data-local-provider={preset} aria-hidden="true">
+      <LocalMark preset={preset} size={size} />
+    </span>
+  );
+}
+
+function LocalMark({ preset, size }: { preset: LocalAiPreset; size: number }) {
+  if (preset === 'ollama') {
+    // A llama's head: two tall ears, a rounded face, eyes and a muzzle.
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <path
+          d="M8.4 9.2V5a1.6 1.6 0 0 1 3.2 0v3.6M12.4 8.6V5a1.6 1.6 0 0 1 3.2 0v4.2"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path d="M6.6 20.5v-6.3a5.4 5.4 0 0 1 10.8 0v6.3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        <circle cx="10" cy="13.6" r="1" fill="currentColor" />
+        <circle cx="14" cy="13.6" r="1" fill="currentColor" />
+        <path d="M10.6 17.1c.8.6 2 .6 2.8 0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (preset === 'lmStudio') {
+    // Staggered bars, as in LM Studio's mark.
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <path d="M4.5 6.5h10M8 10.2h11.5M4.5 13.9h9M9.5 17.6h8" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (preset === 'llamaCpp') {
+    // Code braces around a plus: the C/C++ runtime.
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <path
+          d="M8 4.5c-1.6 0-2.4.8-2.4 2.3v2.4c0 1.3-.7 2-2 2.3v1c1.3.3 2 1 2 2.3v2.4c0 1.5.8 2.3 2.4 2.3M16 4.5c1.6 0 2.4.8 2.4 2.3v2.4c0 1.3.7 2 2 2.3v1c-1.3.3-2 1-2 2.3v2.4c0 1.5-.8 2.3-2.4 2.3"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path d="M12 9.4v5.2M9.4 12h5.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (preset === 'jan') {
+    // A bold J with its dot.
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <path d="M14.6 9v6a4.1 4.1 0 0 1-8.2 0" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+        <circle cx="14.6" cy="5" r="1.6" fill="currentColor" />
+      </svg>
+    );
+  }
+
+  // Custom OpenAI-compatible server: a small two-unit rack.
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <rect x="4" y="4.5" width="16" height="6.4" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+      <rect x="4" y="13.1" width="16" height="6.4" rx="1.8" stroke="currentColor" strokeWidth="1.6" />
+      <circle cx="7.6" cy="7.7" r="1" fill="currentColor" />
+      <circle cx="7.6" cy="16.3" r="1" fill="currentColor" />
+      <path d="M11 7.7h5.6M11 16.3h5.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
   );
 }
 

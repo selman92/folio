@@ -130,7 +130,7 @@ export function ReceiptItemsView({
           </Button>
           {onParseWithAi && (
             <Button className="rd-ledger-btn" disabled={parsingAi} onClick={onParseWithAi}>
-              {parsingAi ? 'Reading…' : parser?.startsWith('cli:') ? 'Read again' : 'Read with AI'}
+              {parsingAi ? 'Reading…' : parser?.startsWith('cli:') || parser?.startsWith('local:') ? 'Read again' : 'Read with AI'}
             </Button>
           )}
           {doc.hasSourceScan && (

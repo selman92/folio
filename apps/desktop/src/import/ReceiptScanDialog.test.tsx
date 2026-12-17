@@ -145,6 +145,43 @@ describe('Receipt scanner', () => {
     expect(screen.getByText('0:00')).toBeTruthy();
   });
 
+  it('names a local model while structuring and after reading the receipt', async () => {
+    localStorage.removeItem('folio.receiptTranslateTo');
+    const client = createMockClient();
+    const listeners = new Set<(e: FolioEvent) => void>();
+    vi.spyOn(client, 'subscribe').mockImplementation((l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    });
+    const realParse = client.parseReceipt.bind(client);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const parse = vi.spyOn(client, 'parseReceipt').mockImplementation(async (req) => {
+      const parsed = await realParse(req);
+      await gate;
+      return { ...parsed, parser: 'local:ollama:qwen2.5:7b', aiError: undefined };
+    });
+    setup(client);
+    act(() => requestImport('receipt'));
+    await waitFor(() => expect(parse).toHaveBeenCalled());
+    await screen.findByText(/Photo 1 · reading…/);
+    const requestId = parse.mock.calls[parse.mock.calls.length - 1][0].requestId!;
+
+    act(() =>
+      listeners.forEach((l) =>
+        l({
+          type: 'receiptProgress', requestId, stage: 'structuring', photo: 0, photos: 1, lines: 12,
+          script: null, preview: [], parser: 'local:ollama:qwen2.5:7b',
+        }),
+      ),
+    );
+    expect(screen.getByText('Ollama (qwen2.5:7b) is structuring the receipt')).toBeTruthy();
+    expect(screen.getByText('Ollama (qwen2.5:7b) is structuring 12 lines…')).toBeTruthy();
+
+    await act(async () => release());
+    expect(await screen.findByText('Read by Ollama (qwen2.5:7b)')).toBeTruthy();
+  });
+
   it('re-parses in the chosen receipt language and shows the detected one on auto', async () => {
     const client = setup();
     const parse = vi.spyOn(client, 'parseReceipt');

@@ -6,6 +6,7 @@ import {
   type DocumentChange, type DocumentRecord, type FieldKey, type Suggestion,
 } from '../client';
 import { useReader } from '../reader/readerState';
+import { formatLocalBadge } from '../settings/aiProviderLabel';
 import { Button, Checkbox, Icon, OptionMenu, formatDocDate } from '../ui';
 import { categoryOptions, folderOptions, folderPath, personLabel, personOptions, tagOptions, type Catalog } from './names';
 import { advanceReview, initialChecks, reviewRequest, type ReviewMode } from './reviewFlow';
@@ -20,7 +21,13 @@ function providerBadge(provider?: string): string {
   if (!provider || provider === 'rules') return 'Basic rules';
   if (provider === 'cli:claude') return 'Claude Code';
   if (provider === 'cli:codex') return 'Codex';
+  if (provider === 'cli:agy') return 'Antigravity';
+  if (provider === 'cli:gemini') return 'Gemini CLI';
+  if (provider === 'cli:opencode') return 'OpenCode';
+  if (provider === 'cli:copilot') return 'GitHub Copilot';
   if (provider.startsWith('cli:')) return 'AI agent';
+  const local = formatLocalBadge(provider);
+  if (local) return local;
   return provider;
 }
 
@@ -190,7 +197,7 @@ export function Review({ doc, suggestion, head }: { doc: DocumentRecord; suggest
           </button>
         )}
         {fromRules && (
-          ai?.provider === 'cli' ? (
+          ai?.provider === 'cli' || ai?.provider === 'local' ? (
             <>
               <Button
                 icon={reanalyzing ? undefined : 'spark'}

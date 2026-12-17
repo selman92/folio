@@ -300,7 +300,7 @@ describe('AI suggestion progress', () => {
   function setupAsyncSuggest(
     id: string,
     opts: {
-      provider?: 'rules' | 'cli';
+      provider?: 'rules' | 'cli' | 'local';
       initialSuggestion?: Suggestion | null;
       nextSuggestion?: Suggestion | null;
     } = {},
@@ -317,6 +317,9 @@ describe('AI suggestion progress', () => {
             ...s.ai,
             provider: opts.provider ?? 'cli',
             cliPreset: 'claude',
+            localPreset: 'ollama',
+            localBaseUrl: '',
+            localModel: 'qwen2.5:7b',
             disclosureAcceptedAt: 1,
           },
         };
@@ -514,5 +517,42 @@ describe('AI suggestion progress', () => {
 
     await screen.findByText('Suggested filing');
     expect(screen.getByText('Claude Code failed (timed out) — fell back to basic rules.')).toBeTruthy();
+  });
+
+  it('labels a local model suggestion with the server and model', async () => {
+    const mock = createMockClient();
+    const real = await mock.getSuggestion('d_img4821');
+    if (!real) throw new Error('expected mock suggestion');
+    setupAsyncSuggest('d_img4821', {
+      provider: 'local',
+      initialSuggestion: { ...real, provider: 'local:ollama:qwen2.5:7b' },
+    });
+    expect(await screen.findByText('Ollama · qwen2.5:7b')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Suggest with AI' })).toBeNull();
+  });
+
+  it('offers Suggest with AI on a rules suggestion when a local model is on, with local progress copy', async () => {
+    const mock = createMockClient();
+    const real = await mock.getSuggestion('d_img4821');
+    if (!real) throw new Error('expected mock suggestion');
+    const { emit } = setupAsyncSuggest('d_img4821', {
+      provider: 'local',
+      initialSuggestion: { ...real, provider: 'rules' },
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest with AI' }));
+    expect(screen.queryByRole('button', { name: 'Turn on an AI agent in Settings' })).toBeNull();
+    await waitFor(() => expect(screen.getByText('Queued for Ollama (qwen2.5:7b)…')).toBeTruthy());
+
+    emit({ type: 'documentStage', documentId: 'd_img4821', stage: 'suggest', state: 'started', remainingJobs: 1 });
+    await waitFor(() => expect(screen.getByText('Analyzing with Ollama (qwen2.5:7b)…')).toBeTruthy());
+  });
+
+  it('labels every CLI preset in the suggestion badge', async () => {
+    const mock = createMockClient();
+    const real = await mock.getSuggestion('d_img4821');
+    if (!real) throw new Error('expected mock suggestion');
+    setupAsyncSuggest('d_img4821', { provider: 'cli', initialSuggestion: { ...real, provider: 'cli:gemini' } });
+    expect(await screen.findByText('Gemini CLI')).toBeTruthy();
   });
 });

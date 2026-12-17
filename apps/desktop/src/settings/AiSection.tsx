@@ -1,12 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useApp } from '../app/state';
 import {
   mutationId, queryKeys, useClient, useSettings, useSidebar,
-  type AiProvider, type AiSettings, type CliPreset, type Settings,
+  type AiProvider, type AiSettings, type CliPreset, type LocalAiPreset, type LocalModelsResponse, type Settings,
 } from '../client';
 import { Button, Checkbox, Chip, Icon, OptionMenu, type MenuOption } from '../ui';
-import { AgentIcon } from './AgentIcon';
+import { AgentIcon, LocalProviderIcon } from './AgentIcon';
+import {
+  LOCAL_PRESET_DEFAULTS, effectiveLocalBaseUrl, isLoopbackUrl, localDisplayName, localHostLabel, localPresetLabel,
+} from './aiProviderLabel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SaveNote, errorText, setKeys, useSaveSettings, when, type Note } from './shared';
 import {
@@ -20,6 +23,7 @@ import {
 const PROVIDERS: { id: AiProvider; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'No automatic suggestions.' },
   { id: 'rules', label: 'Basic rules (on this device)', hint: 'Keyword and date rules. Nothing leaves this computer.' },
+  { id: 'local', label: 'Local model (on this device)', hint: 'Ollama, LM Studio, llama.cpp, Jan, or any OpenAI-compatible server.' },
   { id: 'cli', label: 'AI agent', hint: 'Uses an AI app installed on this computer.' },
 ];
 
@@ -75,14 +79,14 @@ type Save = ReturnType<typeof useSaveSettings>['save'];
 export function AiSection() {
   const settings = useSettings().data;
   const { note, setNote, save } = useSaveSettings();
-  /** The radio's unsaved choice: picking the CLI opens its setup but saves nothing. */
+  /** The radio's unsaved choice: picking the CLI or a local model opens its setup but saves nothing. */
   const [choice, setChoice] = useState<AiProvider | null>(null);
   if (!settings) return <p className="subtle">Loading…</p>;
   const ai = settings.ai;
   const shown = choice ?? ai.provider;
 
   const pick = (p: AiProvider) => {
-    if (p === 'cli') return setChoice('cli');
+    if (p === 'cli' || p === 'local') return setChoice(p);
     setChoice(null);
     void save('provider', (s) => ({ ...s, ai: { ...s.ai, provider: p, disclosureAcceptedAt: null } }),
       p === 'off' ? 'Suggestions are off' : 'Basic rules: nothing leaves this computer');
@@ -93,8 +97,8 @@ export function AiSection() {
       <section className="set-group" aria-labelledby="set-h-ai">
         <h3 id="set-h-ai">AI suggestions</h3>
         <p>Suggest titles, folders, categories, and tags on import.</p>
-        {/* Off and Basic rules need no status line once the radio shows them; an agent's or an unconfirmed pick's does. */}
-        {(ai.provider === 'cli' || shown !== ai.provider) && <CurrentState ai={ai} />}
+        {/* Off and Basic rules need no status line once the radio shows them; an agent's, a local model's or an unconfirmed pick's does. */}
+        {(ai.provider === 'cli' || ai.provider === 'local' || shown !== ai.provider) && <CurrentState ai={ai} />}
         <fieldset className="set-field">
           <legend>Provider</legend>
           {PROVIDERS.map((p) => (
@@ -109,6 +113,7 @@ export function AiSection() {
         </fieldset>
         <SaveNote note={note} at="provider" />
         {shown === 'cli' && <CliSetup settings={settings} save={save} note={note} setNote={setNote} keepOpen={() => setChoice('cli')} />}
+        {shown === 'local' && <LocalSetup settings={settings} save={save} note={note} setNote={setNote} />}
       </section>
 
       <section className="set-group" aria-labelledby="set-h-lang">
@@ -531,15 +536,9 @@ function DuplicateCleanup({ taxonomyLanguage }: { taxonomyLanguage: string }) {
   );
 }
 
-/** Off / On this device / Sends text to <agent>, from what is stored rather than what is being edited. */
+/** Off / On this device / Sends text to <agent or server>, from what is stored rather than what is being edited. */
 function CurrentState({ ai }: { ai: AiSettings }) {
-  const [tone, title, detail] =
-    ai.provider === 'cli'
-      ? ['cloud', `Sends text to ${agentName(ai.cliPreset, ai.cliCommand)}`,
-        `Active${ai.disclosureAcceptedAt ? ` since ${when(ai.disclosureAcceptedAt)}` : ''} · sends extracted text to cloud.`]
-      : ai.provider === 'rules'
-        ? ['local', 'Basic rules', 'Nothing leaves this computer.']
-        : ['off', 'Off', 'No suggestions.'];
+  const [tone, title, detail] = currentState(ai);
   return (
     <div className="set-state" data-tone={tone}>
       <span className="set-dot" aria-hidden="true" />
@@ -676,6 +675,327 @@ function CliSetup({ settings, save, note, setNote, keepOpen }: { settings: Setti
   );
 }
 
+function currentState(ai: AiSettings): [tone: string, title: string, detail: string] {
+  const since = ai.disclosureAcceptedAt ? ` since ${when(ai.disclosureAcceptedAt)}` : '';
+  if (ai.provider === 'cli') {
+    return ['cloud', `Sends text to ${agentName(ai.cliPreset, ai.cliCommand)}`, `Active${since} · sends extracted text to cloud.`];
+  }
+  if (ai.provider === 'local') {
+    const url = effectiveLocalBaseUrl(ai.localPreset, ai.localBaseUrl);
+    const name = localDisplayName(ai.localPreset, ai.localModel);
+    return isLoopbackUrl(url)
+      ? ['local', `Local model · ${name}`, 'Runs on this computer · nothing leaves your device.']
+      : ['cloud', `Network server · ${name}`, `Active${since} · sends extracted text to ${localHostLabel(url)}.`];
+  }
+  if (ai.provider === 'rules') return ['local', 'Basic rules', 'Nothing leaves this computer.'];
+  return ['off', 'Off', 'No suggestions.'];
+}
+
+const LOCAL_PRESETS: LocalAiPreset[] = ['ollama', 'lmStudio', 'llamaCpp', 'jan', 'custom'];
+const CUSTOM_URL_PLACEHOLDER = 'http://127.0.0.1:8000/v1';
+
+/** A well-formed http(s) address without a user name or password, as the core requires. */
+function isServerUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+function sentence(text: string): string {
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+function withStop(text: string): string {
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
+
+/** What to do when a server lists no models: per preset, the shortest way to get one. */
+function NoModelsHint({ preset }: { preset: LocalAiPreset }) {
+  if (preset === 'ollama') {
+    return (
+      <span className="set-hint">
+        No models found yet. Start Ollama and run <code className="mono">ollama pull qwen2.5:7b</code>, or type a model name.
+      </span>
+    );
+  }
+  const text: Record<Exclude<LocalAiPreset, 'ollama'>, string> = {
+    lmStudio: 'No models found yet. Start the LM Studio server and load a model, or type a model name.',
+    llamaCpp: 'No models found yet. Start llama-server with a model, or type its name.',
+    jan: 'No models found yet. Turn on Jan’s local API server, or type a model name.',
+    custom: 'Type the model name your server expects, or press Refresh to list its models.',
+  };
+  return <span className="set-hint">{text[preset]}</span>;
+}
+
+/**
+ * Local model server setup. Edits stay drafts until saved: a server on this computer is saved
+ * directly (nothing leaves the device); a network server is turned on only after a confirmation
+ * naming its address, through `enableLocalProvider`. Changing just the model of an already
+ * confirmed network server saves directly; `secureAi` keeps its acceptance.
+ */
+function LocalSetup({ settings, save, note, setNote }: { settings: Settings; save: Save; note: Note; setNote: (n: Note) => void }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const urlId = useId();
+  const ai = settings.ai;
+  const on = ai.provider === 'local';
+  const detect = useQuery({ queryKey: setKeys.localProviders, queryFn: () => client.detectLocalProviders(), staleTime: 30_000 });
+
+  const [picked, setPicked] = useState<LocalAiPreset | null>(null);
+  const [urlDraft, setUrlDraft] = useState<string | null>(null);
+  const [modelDraft, setModelDraft] = useState<string | null>(null);
+  const [manual, setManual] = useState(false);
+  const [listed, setListed] = useState<{ key: string; res: LocalModelsResponse } | null>(null);
+  const [listError, setListError] = useState<{ key: string; text: string } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [test, setTest] = useState<{ key: string; ok: boolean; text: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const info = (p: LocalAiPreset) => detect.data?.find((d) => d.preset === p);
+  // Until the user picks, open on the stored server, else on the first one found running.
+  const autoPreset = on || info(ai.localPreset)?.reachable
+    ? ai.localPreset
+    : (detect.data?.find((d) => d.reachable)?.preset ?? ai.localPreset);
+  const preset = picked ?? autoPreset;
+  const label = localPresetLabel(preset);
+  const url = urlDraft ?? (preset === ai.localPreset ? ai.localBaseUrl : '');
+  const effectiveUrl = effectiveLocalBaseUrl(preset, url);
+  const validUrl = isServerUrl(effectiveUrl);
+  const loopback = validUrl && isLoopbackUrl(effectiveUrl);
+  const host = localHostLabel(effectiveUrl);
+
+  const serverKey = `${preset}|${effectiveUrl}`;
+  const listedHere = listed?.key === serverKey ? listed.res : null;
+  const listErrorHere = listError?.key === serverKey ? listError.text : null;
+  const detectedHere = effectiveUrl === effectiveLocalBaseUrl(preset, '') ? info(preset) : undefined;
+  const found = listedHere ? listedHere.models : detectedHere?.reachable ? detectedHere.models : [];
+  const model = modelDraft ?? (preset === ai.localPreset && ai.localModel ? ai.localModel : (found[0] ?? ''));
+  const trimmedModel = model.trim();
+  const options = trimmedModel && !found.includes(trimmedModel) ? [...found, trimmedModel] : found;
+  const fromList = found.length > 0 && !manual;
+  const testKey = `${serverKey}|${trimmedModel}`;
+  const testHere = test?.key === testKey ? test : null;
+
+  const storedUrl = effectiveLocalBaseUrl(ai.localPreset, ai.localBaseUrl);
+  const sameServer = on && preset === ai.localPreset && effectiveUrl === storedUrl;
+  const unchanged = sameServer && trimmedModel === ai.localModel;
+  // A network server needs a confirmation naming it, unless it is the one already confirmed.
+  const needsConfirm = validUrl && !loopback && !(sameServer && ai.disclosureAcceptedAt !== null);
+  const ready = validUrl && !!trimmedModel && !busy;
+  const name = localDisplayName(preset, trimmedModel);
+
+  const choosePreset = (p: LocalAiPreset) => {
+    setPicked(p);
+    setUrlDraft(p === ai.localPreset ? ai.localBaseUrl : '');
+    setModelDraft(null);
+    setManual(false);
+  };
+
+  const refresh = async () => {
+    const key = serverKey;
+    setRefreshing(true);
+    setListError(null);
+    try {
+      const res = await client.listLocalModels({ preset, baseUrl: url.trim() });
+      setListed({ key, res });
+      if (effectiveUrl === effectiveLocalBaseUrl(preset, '')) void qc.invalidateQueries({ queryKey: setKeys.localProviders });
+    } catch (e) {
+      setListError({ key, text: errorText(e) });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const runTest = async () => {
+    const key = testKey;
+    setTesting(true);
+    try {
+      const r = await client.testLocalModel({ preset, baseUrl: url.trim(), model: trimmedModel });
+      setTest({ key, ok: r.ok, text: r.ok ? `Connected in ${r.latencyMs} ms` : sentence(r.message) });
+    } catch (e) {
+      setTest({ key, ok: false, text: errorText(e) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  /** This computer, or the model of the already-confirmed network server: saved directly. */
+  const saveDirect = () =>
+    void save(
+      'localEnable',
+      (s) => ({ ...s, ai: { ...s.ai, provider: 'local', localPreset: preset, localBaseUrl: url.trim(), localModel: trimmedModel, disclosureAcceptedAt: loopback ? null : s.ai.disclosureAcceptedAt } }),
+      loopback ? `On: ${name} runs on this computer` : `Saved: ${name} on ${host}`,
+    );
+
+  /** A network server, after the confirmation naming its address. */
+  const enableNetwork = async () => {
+    setBusy(true);
+    try {
+      const stored = await client.enableLocalProvider({ localPreset: preset, localBaseUrl: url.trim(), localModel: trimmedModel });
+      qc.setQueryData(queryKeys.settings, stored);
+      setNote({ at: 'localEnable', ok: true, text: `On: sends text to ${name} on ${host}` });
+    } catch (e) {
+      setNote({ at: 'localEnable', ok: false, text: `Not turned on. ${errorText(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const status = (p: LocalAiPreset): { text: string; running: boolean } => {
+    if (p === 'custom') return { text: 'OpenAI-compatible /v1 endpoint', running: false };
+    if (detect.isPending) return { text: 'Looking…', running: false };
+    const d = info(p);
+    if (!d?.reachable) return { text: 'Not running', running: false };
+    const n = d.models.length;
+    return { text: n ? `Running · ${n} ${n === 1 ? 'model' : 'models'}` : 'Running · no models pulled', running: true };
+  };
+
+  const primaryLabel = needsConfirm ? `Turn on ${label}…` : on ? 'Save changes' : `Use ${label}`;
+
+  return (
+    <div className="set-sub">
+      <fieldset className="set-field">
+        <legend>Server</legend>
+        {LOCAL_PRESETS.map((p) => {
+          const st = status(p);
+          return (
+            <label key={p} className="set-radio set-agent-radio">
+              <input type="radio" name="set-local-preset" checked={preset === p} onChange={() => choosePreset(p)} />
+              <LocalProviderIcon preset={p} />
+              <span>
+                <span className="set-strong">{localPresetLabel(p)}</span>
+                <span className={`set-hint${st.running ? ' set-local-status-ok' : ''}`}>{st.text}</span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+
+      <div className="set-box">
+        <label className="set-label" htmlFor={urlId}>Server URL</label>
+        <div className="set-local-url">
+          <input
+            id={urlId}
+            className="set-input mono"
+            value={url}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={LOCAL_PRESET_DEFAULTS[preset] || CUSTOM_URL_PLACEHOLDER}
+            aria-invalid={url.trim() !== '' && !validUrl}
+            onChange={(e) => {
+              // Keep the model in hand while the address changes (the list belongs to the old one).
+              if (modelDraft === null) setModelDraft(model);
+              setUrlDraft(e.target.value);
+            }}
+          />
+          <Button icon="refresh" disabled={!validUrl || refreshing} onClick={() => void refresh()}>
+            Refresh
+          </Button>
+        </div>
+        {!effectiveUrl ? (
+          <span className="set-hint">Enter your server’s address, such as {CUSTOM_URL_PLACEHOLDER}.</span>
+        ) : !validUrl ? (
+          <span className="set-hint set-error">Enter an http:// or https:// address.</span>
+        ) : loopback ? (
+          <p className="set-privacy" data-scope="device">
+            <Icon name="lock" size={13} />
+            <span>On this device — nothing leaves this computer. Analyzes all documents.</span>
+          </p>
+        ) : (
+          <p className="set-privacy" data-scope="network">
+            <Icon name="alert" size={13} />
+            <span>Network server — sends extracted text to {host} and honors the exclusions below.</span>
+          </p>
+        )}
+      </div>
+
+      <div className="set-box">
+        <span className="set-label" aria-hidden="true">Model</span>
+        <div className="set-model-row">
+          {fromList ? (
+            <select className="set-input mono" aria-label="Model" value={trimmedModel} onChange={(e) => setModelDraft(e.target.value)}>
+              {options.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          ) : (
+            <input
+              className="set-input mono"
+              aria-label="Model"
+              value={model}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="qwen2.5:7b"
+              onChange={(e) => setModelDraft(e.target.value)}
+            />
+          )}
+          {found.length > 0 && (
+            <button
+              type="button"
+              className="set-linkbtn"
+              onClick={() => {
+                if (manual && !found.includes(trimmedModel)) setModelDraft(found[0]);
+                setManual(!manual);
+              }}
+            >
+              {manual ? 'Pick from list' : 'Enter manually'}
+            </button>
+          )}
+        </div>
+        {listErrorHere ? (
+          <span className="set-hint set-error">{listErrorHere}</span>
+        ) : listedHere && !listedHere.reachable ? (
+          <span className="set-hint set-error">
+            {withStop(sentence(listedHere.error ?? `could not reach ${host}`))} You can still type a model name.
+          </span>
+        ) : found.length === 0 ? (
+          <NoModelsHint preset={preset} />
+        ) : listedHere ? (
+          <span className="set-hint">Found {found.length} {found.length === 1 ? 'model' : 'models'} on {host}.</span>
+        ) : null}
+      </div>
+
+      <div className="set-row">
+        <Button disabled={!validUrl || !trimmedModel || testing} onClick={() => void runTest()}>
+          {testing ? 'Testing…' : 'Test connection'}
+        </Button>
+        {!unchanged && (
+          <Button variant="accent" disabled={!ready} onClick={() => (needsConfirm ? setConfirming(true) : saveDirect())}>
+            {primaryLabel}
+          </Button>
+        )}
+        <span className="set-test" role="status" data-ok={testHere ? String(testHere.ok) : undefined}>
+          {testHere && <Icon name={testHere.ok ? 'check' : 'alert'} size={12} />}
+          {testHere?.text}
+        </span>
+      </div>
+      <SaveNote note={note} at="localEnable" />
+
+      {confirming && (
+        <ConfirmDialog
+          title={`Turn on ${label}?`}
+          body={`Folio will send page text and catalog names over your network to ${effectiveUrl}, except what you list under “Never send to an AI agent”.`}
+          detail={`${effectiveUrl} · ${trimmedModel}`}
+          confirmLabel={`Turn on ${label}`}
+          confirmVariant="accent"
+          icon="alert"
+          busy={busy}
+          onConfirm={() => {
+            setConfirming(false);
+            void enableNetwork();
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </div>
+  );
+}
+
 function Exclusions({ ai, save, note }: { ai: AiSettings; save: Save; note: Note }) {
   const sidebar = useSidebar().data;
   const categories: MenuOption[] = (sidebar?.categories ?? []).map((c) => ({ id: c.id, label: c.name, color: c.color ?? undefined }));
@@ -686,7 +1006,7 @@ function Exclusions({ ai, save, note }: { ai: AiSettings; save: Save; note: Note
   return (
     <section className="set-group" aria-labelledby="set-h-local">
       <h3 id="set-h-local">Never send to an AI agent</h3>
-      <p>Documents in these categories and folders stay on this computer.</p>
+      <p>Documents in these categories and folders stay on this computer. Cloud CLI agents and network servers skip them; localhost models still analyze them.</p>
       <Picker label="Categories" add="Add category" options={categories} value={ai.excludedCategoryIds} onChange={(ids) => set('excludedCategoryIds', ids)} />
       <SaveNote note={note} at="excludedCategoryIds" />
       <Picker label="Folders" add="Add folder" options={folders} value={ai.excludedFolderIds} onChange={(ids) => set('excludedFolderIds', ids)} />

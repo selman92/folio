@@ -3,4 +3,4 @@
 /**
  * Off by default: suggestions are opt-in.
  */
-export type AiProvider = "off" | "rules" | "cli";
+export type AiProvider = "off" | "rules" | "local" | "cli";

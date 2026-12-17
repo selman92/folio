@@ -1,4 +1,5 @@
 import { artWidth, documentArtUrl, type ArtSpec } from '../ui/DocumentArt';
+import { LOCAL_PRESET_DEFAULTS, effectiveLocalBaseUrl, isLoopbackUrl, localPresetSlug } from '../settings/aiProviderLabel';
 import { emptyFilters, type DocumentClient } from './DocumentClient';
 import type {
   BackupStatus,
@@ -19,6 +20,7 @@ import type {
   HomeSummary,
   JobFailure,
   LibraryStatus,
+  LocalAiPreset,
   ParsedReceipt,
   Person,
   PersonLink,
@@ -321,7 +323,47 @@ function validSettings(s: Settings, prev: Settings): FolioError | null {
   const a = s.ai, p = prev.ai;
   if (a.provider === 'cli' && (p.provider !== 'cli' || a.cliPreset !== p.cliPreset || a.cliCommand !== p.cliCommand || a.disclosureAcceptedAt !== p.disclosureAcceptedAt))
     return fail('invalid', 'the CLI provider can only be turned on with your confirmation');
+  if (a.provider === 'local') {
+    const r = resolveLocalBase(a.localPreset, a.localBaseUrl);
+    if ('error' in r) return r.error;
+    if (!a.localModel.trim()) return fail('invalid', 'choose a model');
+    if (!r.loopback) {
+      const old = p.provider === 'local' ? resolveLocalBase(p.localPreset, p.localBaseUrl) : null;
+      const confirmed = !!old && !('error' in old) && old.base === r.base
+        && p.localPreset === a.localPreset
+        && a.disclosureAcceptedAt !== null
+        && a.disclosureAcceptedAt === p.disclosureAcceptedAt;
+      if (!confirmed) return fail('invalid', 'a network AI server can only be turned on with your confirmation');
+    }
+  }
   return null;
+}
+
+/**
+ * folio-core `local::resolve_base_url`: the effective address (the preset default when empty)
+ * without trailing slashes, or why it is refused (empty, not http(s), userinfo, malformed).
+ */
+function resolveLocalBase(preset: LocalAiPreset, raw: string): { base: string; loopback: boolean } | { error: FolioError } {
+  const base = effectiveLocalBaseUrl(preset, raw);
+  if (!base) return { error: fail('invalid', 'enter the server address') };
+  let u: URL;
+  try {
+    u = new URL(base);
+  } catch {
+    return { error: fail('invalid', 'the server address is not a valid http(s) URL') };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: fail('invalid', 'the server address must start with http:// or https://') };
+  if (u.username || u.password) return { error: fail('invalid', 'the server address must not hold a user name or password') };
+  return { base, loopback: isLoopbackUrl(base) };
+}
+
+/** The mock's running Ollama: reachable at its default address with two pulled models. */
+const MOCK_OLLAMA_MODELS = ['qwen2.5:7b', 'llama3.2:latest'];
+const MOCK_OLLAMA_ADDRESSES = new Set([LOCAL_PRESET_DEFAULTS.ollama, 'http://localhost:11434']);
+
+/** Models a mock local server offers at `base`, or null when nothing answers there. */
+function mockLocalModels(preset: LocalAiPreset, base: string): string[] | null {
+  return preset === 'ollama' && MOCK_OLLAMA_ADDRESSES.has(base) ? [...MOCK_OLLAMA_MODELS] : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -536,11 +578,28 @@ export function createMockClient(): DocumentClient {
   let watch: WatchFolderStatus | null = null;
   let backup: BackupStatus = { lastVerifiedAt: null, destination: null, destinationAvailable: false, stale: true };
   let settings: Settings = {
-    ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false },
+    ai: {
+      provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [],
+      titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false, localPreset: 'ollama', localBaseUrl: '', localModel: '',
+    },
     hideThumbnails: false,
     ocrLanguages: ['eng', 'tur'],
   };
   const MOCK_PASSWORD = 'folio';
+
+  /** The core's provider ID for suggestions and receipt parses: `cli:<preset>`, `local:<slug>:<model>` or `rules`. */
+  const aiProviderId = (): string => {
+    const ai = settings.ai;
+    if (ai.provider === 'cli') return `cli:${ai.cliPreset}`;
+    if (ai.provider === 'local') return `local:${localPresetSlug(ai.localPreset)}:${ai.localModel}`;
+    return 'rules';
+  };
+  /** With an AI provider on, only its own suggestions count as ready (rules ones wait for it). */
+  const fromActiveAi = (s: Suggestion): boolean => {
+    if (settings.ai.provider === 'cli') return s.provider.startsWith('cli:');
+    if (settings.ai.provider === 'local') return s.provider.startsWith('local:');
+    return true;
+  };
 
   const status = (): LibraryStatus => ({
     libraryId: 'lib_mock', libraryDir, documentCount: active().length, pendingJobs: 0, failedJobs: failures.length, lowDiskSpace: false, processingPaused: paused,
@@ -739,12 +798,11 @@ export function createMockClient(): DocumentClient {
 
     async getSidebar() {
       const c = counts();
-      const cliOnly = settings.ai.provider === 'cli';
       const inboxReadySuggestions = active().filter((m) => {
         if (m.rec.reviewState !== 'inbox') return false;
         const s = suggestions.get(m.rec.id);
         if (!s) return false;
-        if (cliOnly && !s.provider.startsWith('cli:')) return false;
+        if (!fromActiveAi(s)) return false;
         return s.fields.some((f) =>
           f.key === 'title' || f.key === 'category' || f.key === 'folder' || f.key === 'tags' || (f.key === 'date' && f.preselected),
         );
@@ -1077,7 +1135,6 @@ export function createMockClient(): DocumentClient {
 
     async applyInboxSuggestions(req) {
       return once(req.mutationId, () => {
-        const cliOnly = settings.ai.provider === 'cli';
         const only = req.documentIds ? new Set(req.documentIds) : null;
         const targets: { m: MockDoc; s: Suggestion; fields: Suggestion['fields'] }[] = [];
         for (const m of active()) {
@@ -1085,7 +1142,7 @@ export function createMockClient(): DocumentClient {
           if (only && !only.has(m.rec.id)) continue;
           const s = suggestions.get(m.rec.id);
           if (!s) continue;
-          if (cliOnly && !s.provider.startsWith('cli:')) continue;
+          if (!fromActiveAi(s)) continue;
           const fields = s.fields.filter((f) =>
             f.key === 'title' || f.key === 'category' || f.key === 'folder' || f.key === 'tags' || (f.key === 'date' && f.preselected),
           );
@@ -1219,7 +1276,7 @@ export function createMockClient(): DocumentClient {
       const en = ['Whole Milk 1L', 'Vine Tomatoes', 'Sourdough Bread', 'Olive Oil 1L'];
       const tr = (i: number) => (!to ? undefined : to === 'en' ? en[i] : `[${to}] ${en[i]}`);
       const rawText = 'MİGROS\nKADIKÖY ŞUBESİ\nSÜT 1L 85,00\nDOMATES 54,90\nEKMEK 35,00\nZEYTİNYAĞI 289,00\nTOPLAM 463,90';
-      const parser = settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules';
+      const parser = aiProviderId();
       if (req.requestId) {
         // The core's progress sequence, slowed so the browser preview shows it; instant under test.
         const ms = import.meta.env.MODE === 'test' ? 0 : 350;
@@ -1269,7 +1326,7 @@ export function createMockClient(): DocumentClient {
     async parseDocumentReceipt(documentId) {
       const m = get(documentId);
       const rawText = m.pages.join('\n');
-      const parser = settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules';
+      const parser = aiProviderId();
       const parsed: ParsedReceipt = {
         title: m.rec.title,
         merchant: /migros/i.test(rawText) ? 'MİGROS' : m.rec.title.slice(0, 24),
@@ -1428,9 +1485,16 @@ export function createMockClient(): DocumentClient {
 
     async updateSettings(next) {
       const s = clone(next);
-      // As the core: acceptance belongs to an enabled CLI provider only.
-      if (s.ai.provider !== 'cli') s.ai.disclosureAcceptedAt = null;
+      // As the core: acceptance belongs to an enabled CLI provider or a confirmed network
+      // local server only; validSettings checks it was re-sent unchanged.
+      const local = s.ai.provider === 'local' ? resolveLocalBase(s.ai.localPreset, s.ai.localBaseUrl) : null;
+      const keepAcceptance = s.ai.provider === 'cli' || (!!local && !('error' in local) && !local.loopback);
+      if (!keepAcceptance) s.ai.disclosureAcceptedAt = null;
       const bad = validSettings(s, settings);      if (bad) throw bad;
+      if (local && !('error' in local)) {
+        s.ai.localModel = s.ai.localModel.trim();
+        if (s.ai.localBaseUrl.trim()) s.ai.localBaseUrl = local.base;
+      }
       settings = s;
       return clone(settings);
     },
@@ -1487,7 +1551,7 @@ export function createMockClient(): DocumentClient {
           id: `s_${++seq}`,
           documentId,
           documentVersion: m.rec.version,
-          provider: settings.ai.provider === 'cli' ? `cli:${settings.ai.cliPreset}` : 'rules',
+          provider: aiProviderId(),
           evidence: [{ page: 1, text: firstLine.slice(0, 120), rect: null }],
           fields,
         });
@@ -1516,7 +1580,7 @@ export function createMockClient(): DocumentClient {
         'Candidates:',
         ...candidates,
       ].join('\n');
-      return { provider: ex.provider, text, candidateCount: candidates.length };
+      return { provider: ex.provider === 'local' ? 'local' : 'cli', text, candidateCount: candidates.length };
     },
 
     async detectCliAgents() {
@@ -1528,6 +1592,59 @@ export function createMockClient(): DocumentClient {
         { preset: 'opencode' as const, found: false, path: null, version: null },
         { preset: 'copilot' as const, found: false, path: null, version: null },
       ];
+    },
+
+    async detectLocalProviders() {
+      const presets: LocalAiPreset[] = ['ollama', 'lmStudio', 'llamaCpp', 'jan'];
+      return presets.map((preset) => {
+        const baseUrl = LOCAL_PRESET_DEFAULTS[preset];
+        const models = mockLocalModels(preset, baseUrl);
+        return { preset, baseUrl, reachable: models !== null, models: models ?? [], version: models && preset === 'ollama' ? '0.6.5' : null };
+      });
+    },
+
+    async listLocalModels({ preset, baseUrl }) {
+      const r = resolveLocalBase(preset, baseUrl);
+      if ('error' in r) throw r.error;
+      const models = mockLocalModels(preset, r.base);
+      return {
+        baseUrl: r.base,
+        isLoopback: r.loopback,
+        reachable: models !== null,
+        models: models ?? [],
+        error: models === null ? `could not reach a model server at ${r.base}` : null,
+      };
+    },
+
+    async testLocalModel({ preset, baseUrl, model }) {
+      const r = resolveLocalBase(preset, baseUrl);
+      if ('error' in r) throw r.error;
+      const name = model.trim();
+      if (!name) throw fail('invalid', 'choose a model');
+      const models = mockLocalModels(preset, r.base);
+      if (models === null) return { ok: false, latencyMs: 0, isLoopback: r.loopback, message: `Could not reach a model server at ${r.base}.` };
+      if (!models.includes(name)) return { ok: false, latencyMs: 18, isLoopback: r.loopback, message: `The server does not offer the model "${name}".` };
+      return { ok: true, latencyMs: 142, isLoopback: r.loopback, message: 'Connected and received valid JSON.' };
+    },
+
+    // The host's confirmation for a network server is the UI's dialog; the mock always accepts.
+    async enableLocalProvider({ localPreset, localBaseUrl, localModel }) {
+      const r = resolveLocalBase(localPreset, localBaseUrl);
+      if ('error' in r) throw r.error;
+      const model = localModel.trim();
+      if (!model) throw fail('invalid', 'choose a model');
+      settings = {
+        ...settings,
+        ai: {
+          ...settings.ai,
+          provider: 'local',
+          localPreset,
+          localBaseUrl: localBaseUrl.trim() ? r.base : '',
+          localModel: model,
+          disclosureAcceptedAt: r.loopback ? null : Date.now(),
+        },
+      };
+      return clone(settings);
     },
 
     async pickImportPaths(kind) {

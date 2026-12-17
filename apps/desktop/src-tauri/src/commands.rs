@@ -36,7 +36,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         cancel_import, set_processing_paused, retry_failed, list_failures, prioritize,
         get_watch_folder, set_watch_folder, export_documents, backup_now, backup_status,
         restore_backup, get_settings, update_settings, enable_cli_provider, request_suggestion,
-        preview_suggestion_payload, detect_cli_agents, pick_import_paths, pick_directory,
+        preview_suggestion_payload, detect_cli_agents, detect_local_providers, list_local_models, test_local_model,
+        enable_local_provider, pick_import_paths, pick_directory,
         pick_file, open_original, open_source_scan, reveal_library_folder, open_library, save_folder,
         save_category, save_tag, save_person, save_saved_view, delete_entity,
         list_notes, add_note, update_note, delete_note,
@@ -370,6 +371,28 @@ async fn preview_suggestion_payload(h: H<'_>, document_id: String) -> R<Suggesti
 #[tauri::command]
 async fn detect_cli_agents(h: H<'_>) -> R<Vec<CliAgentInfo>> {
     run(&h, |_| suggest::detect_cli_agents()).await
+}
+
+/// Probes Ollama, LM Studio, llama.cpp and Jan at their default loopback addresses.
+#[tauri::command]
+async fn detect_local_providers(h: H<'_>) -> R<Vec<LocalProviderInfo>> {
+    run(&h, |_| suggest::detect_local_providers()).await
+}
+
+#[tauri::command]
+async fn list_local_models(h: H<'_>, req: ListLocalModelsRequest) -> R<LocalModelsResponse> {
+    run(&h, move |_| suggest::list_local_models(req)).await
+}
+
+#[tauri::command]
+async fn test_local_model(h: H<'_>, req: TestLocalModelRequest) -> R<TestLocalModelResult> {
+    run(&h, move |_| suggest::test_local_model(req)).await
+}
+
+/// Enables a local model server; a network (non-loopback) one after user confirmation in the UI.
+#[tauri::command]
+async fn enable_local_provider(h: H<'_>, req: EnableLocalProviderRequest) -> R<Settings> {
+    run(&h, move |h| suggest::enable_local_provider(&h.lib(), req, |_| true)).await
 }
 
 // Catalog ---------------------------------------------------------------------------------

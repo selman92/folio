@@ -660,46 +660,37 @@ fn sanitize_batch_field(tx: &Connection, lib: &str, mut f: SuggestedField) -> Re
 }
 
 /// Processed & analyzed Inbox documents whose latest pending suggestion matches the active AI
-/// provider (CLI-analyzed when CLI AI is enabled) and has at least one recommended field to apply.
+/// provider (CLI- or local-model-analyzed when that provider is enabled) and has at least one
+/// recommended field to apply.
 fn ready_inbox_suggestions(
     c: &Connection,
     lib_id: &str,
     ai_provider: &AiProvider,
 ) -> Result<Vec<(String, String, Vec<SuggestedField>)>, FolioError> {
-    let cli_only = *ai_provider == AiProvider::Cli;
-    let sql = if cli_only {
-        "SELECT s.document_id, s.id, s.fields_json
-         FROM suggestion s
-         JOIN document d ON d.id = s.document_id
-         WHERE s.library_id = ?1
-           AND s.state = 'pending'
-           AND s.provider LIKE 'cli:%'
-           AND d.review_state = 'inbox'
-           AND d.trashed_at IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM job j
-             WHERE j.revision_id = d.current_revision_id
-               AND j.stage IN ('extract', 'ocr', 'suggest')
-               AND j.state IN ('queued', 'running')
-           )
-         ORDER BY s.created_at DESC, s.id"
-    } else {
-        "SELECT s.document_id, s.id, s.fields_json
-         FROM suggestion s
-         JOIN document d ON d.id = s.document_id
-         WHERE s.library_id = ?1
-           AND s.state = 'pending'
-           AND d.review_state = 'inbox'
-           AND d.trashed_at IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM job j
-             WHERE j.revision_id = d.current_revision_id
-               AND j.stage IN ('extract', 'ocr', 'suggest')
-               AND j.state IN ('queued', 'running')
-           )
-         ORDER BY s.created_at DESC, s.id"
+    // With an AI provider on, only that provider's suggestions count as analyzed.
+    let provider_filter = match ai_provider {
+        AiProvider::Cli => "AND s.provider LIKE 'cli:%'",
+        AiProvider::Local => "AND s.provider LIKE 'local:%'",
+        AiProvider::Off | AiProvider::Rules => "",
     };
-    let mut stmt = c.prepare(sql)?;
+    let sql = format!(
+        "SELECT s.document_id, s.id, s.fields_json
+         FROM suggestion s
+         JOIN document d ON d.id = s.document_id
+         WHERE s.library_id = ?1
+           AND s.state = 'pending'
+           {provider_filter}
+           AND d.review_state = 'inbox'
+           AND d.trashed_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM job j
+             WHERE j.revision_id = d.current_revision_id
+               AND j.stage IN ('extract', 'ocr', 'suggest')
+               AND j.state IN ('queued', 'running')
+           )
+         ORDER BY s.created_at DESC, s.id"
+    );
+    let mut stmt = c.prepare(&sql)?;
     let rows = stmt.query_map([lib_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
     let mut seen_docs = BTreeSet::new();
     let mut ready = Vec::new();

@@ -7,6 +7,7 @@ import {
 } from '../client';
 import { buildReceiptSvg } from '../import/receiptArt';
 import { useUpdateDocument } from '../inspector/useUpdateDocument';
+import { formatLocalProseName } from '../settings/aiProviderLabel';
 import { Button, Highlight, Icon, IconButton, isTyping, modalOpen } from '../ui';
 import * as actions from './actions';
 import {
@@ -95,7 +96,14 @@ function receiptParserLabel(parser: string | null | undefined): string {
   if (parser === 'cli:opencode') return 'Read by OpenCode';
   if (parser === 'cli:copilot') return 'Read by GitHub Copilot';
   if (parser?.startsWith('cli:')) return 'Read by AI';
+  const localName = formatLocalProseName(parser);
+  if (localName) return `Read by ${localName}`;
   return 'Basic rules';
+}
+
+/** True when the receipt was structured by an AI provider (CLI agent or local model). */
+function readByAi(parser: string | null | undefined): boolean {
+  return !!parser && (parser.startsWith('cli:') || parser.startsWith('local:'));
 }
 
 export function Reader() {
@@ -209,7 +217,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
         useApp
           .getState()
           .showToast(
-            parsed.parser.startsWith('cli:')
+            readByAi(parsed.parser)
               ? `Read ${parsed.items.length} items with AI`
               : parsed.aiError || `Read ${parsed.items.length} items with basic rules`,
           );
@@ -453,7 +461,7 @@ function DocumentReader({ doc }: { doc: DocumentRecord }) {
                 >
                   {parsingReceipt
                     ? 'Reading…'
-                    : savedReceipt?.parser.startsWith('cli:')
+                    : readByAi(savedReceipt?.parser)
                       ? 'Read again'
                       : 'Read with AI'}
                 </Button>

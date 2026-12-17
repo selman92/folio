@@ -3,6 +3,7 @@ import { useApp } from '../app/state';
 import { mutationId, useCatalog, useClient, type ParsedReceipt, type ReceiptItem, type ReceiptProgress } from '../client';
 import { categoryOptions } from '../inspector/names';
 import { TITLE_LANGUAGES } from '../settings/AiSection';
+import { formatLocalProseName } from '../settings/aiProviderLabel';
 import { Button, CategoryPill, Dialog, Icon, IconButton, OptionMenu } from '../ui';
 import { closeFlow, errorText, openFlow, toast, type Flow } from './actions';
 import { buildReceiptSvg, renderReceiptPngBase64 } from './receiptArt';
@@ -52,6 +53,8 @@ function parserLabel(parser: string): string {
   if (parser === 'cli:claude') return 'Read by Claude Code';
   if (parser === 'cli:codex') return 'Read by Codex';
   if (parser.startsWith('cli:')) return 'Read by an AI agent';
+  const localName = formatLocalProseName(parser);
+  if (localName) return `Read by ${localName}`;
   return 'Read with basic rules';
 }
 
@@ -64,7 +67,7 @@ const SCRIPTS: Record<string, string> = {
 function agentName(parser: string | null): string {
   if (parser === 'cli:claude') return 'Claude Code';
   if (parser === 'cli:codex') return 'Codex';
-  return 'The AI agent';
+  return formatLocalProseName(parser) ?? 'The AI agent';
 }
 
 const clock = (ms: number) => {

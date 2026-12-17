@@ -170,7 +170,7 @@ describe('AI opt-in', () => {
 
   it('secureAi never lets updateSettings turn the CLI on or write an acceptance', () => {
     const base: Settings = {
-      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false },
+      ai: { provider: 'cli', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: 5, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false, localPreset: 'ollama', localBaseUrl: '', localModel: '' },
       hideThumbnails: false,
       ocrLanguages: ['eng'],
     };
@@ -212,6 +212,172 @@ describe('AI opt-in', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Allow sending Statement' }));
     await waitFor(async () => expect((await client.getSettings()).ai.excludedCategoryIds).toEqual(['c_invoice']));
+  });
+});
+
+describe('Local model opt-in', () => {
+  const LAN = 'http://192.168.1.50:11434';
+  const serverUrl = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Server URL' });
+
+  async function openLocal(client: DocumentClient) {
+    setup('ai', client);
+    fireEvent.click(await screen.findByRole('radio', { name: /^Local model/ }));
+    await screen.findByRole('radio', { name: /^Ollama.*Running · 2 models/ });
+  }
+
+  it('detects Ollama, tests a discovered model and turns a localhost model on directly', async () => {
+    const client = createMockClient();
+    const update = vi.spyOn(client, 'updateSettings');
+    const enableLocal = vi.spyOn(client, 'enableLocalProvider');
+    const testLocal = vi.spyOn(client, 'testLocalModel');
+    await openLocal(client);
+
+    for (const p of ['ollama', 'lmStudio', 'llamaCpp', 'jan', 'custom']) {
+      expect(document.querySelector(`.set-agent-icon[data-local-provider="${p}"] svg`)).toBeTruthy();
+    }
+    expect(radio(/^Ollama/).checked).toBe(true);
+    expect(radio(/^LM Studio.*Not running/)).toBeTruthy();
+    expect(radio(/^Custom OpenAI server.*OpenAI-compatible \/v1 endpoint/)).toBeTruthy();
+    expect(serverUrl().placeholder).toBe('http://127.0.0.1:11434');
+    expect(screen.getByText('On this device — nothing leaves this computer. Analyzes all documents.')).toBeTruthy();
+    expect(screen.getByText('Now: Off')).toBeTruthy();
+
+    const model = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    expect(model.value).toBe('qwen2.5:7b');
+    expect([...model.options].map((o) => o.value)).toEqual(['qwen2.5:7b', 'llama3.2:latest']);
+    fireEvent.change(model, { target: { value: 'llama3.2:latest' } });
+    // Manual entry is always one click away, and back.
+    fireEvent.click(button('Enter manually'));
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Model' }).value).toBe('llama3.2:latest');
+    fireEvent.click(button('Pick from list'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Model' }), { target: { value: 'qwen2.5:7b' } });
+
+    fireEvent.click(button('Test connection'));
+    expect(await screen.findByText('Connected in 142 ms')).toBeTruthy();
+    expect(testLocal).toHaveBeenCalledWith({ preset: 'ollama', baseUrl: '', model: 'qwen2.5:7b' });
+    expect(update).not.toHaveBeenCalled();
+
+    fireEvent.click(button('Use Ollama'));
+    expect(await screen.findByText('Now: Local model · Ollama (qwen2.5:7b)')).toBeTruthy();
+    expect(screen.getByText('Runs on this computer · nothing leaves your device.')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: /Turn on/ })).toBeNull();
+    expect(enableLocal).not.toHaveBeenCalled();
+    expect((await client.getSettings()).ai).toMatchObject({
+      provider: 'local', localPreset: 'ollama', localBaseUrl: '', localModel: 'qwen2.5:7b', disclosureAcceptedAt: null,
+    });
+    // Nothing left to save.
+    expect(screen.queryByRole('button', { name: 'Use Ollama' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  });
+
+  it('asks before turning on a network server, keeps it for model changes, and asks again for a new address', async () => {
+    const client = createMockClient();
+    const update = vi.spyOn(client, 'updateSettings');
+    const enableLocal = vi.spyOn(client, 'enableLocalProvider');
+    await openLocal(client);
+
+    fireEvent.change(serverUrl(), { target: { value: LAN } });
+    expect(screen.getByText('Network server — sends extracted text to 192.168.1.50:11434 and honors the exclusions below.')).toBeTruthy();
+    // The model chosen from the local list stays in hand; nothing is listed for the new address yet.
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Model' }).value).toBe('qwen2.5:7b');
+    fireEvent.click(button('Refresh'));
+    expect(await screen.findByText(/Could not reach a model server at http:\/\/192\.168\.1\.50:11434\. You can still type a model name\./)).toBeTruthy();
+
+    fireEvent.click(button('Turn on Ollama…'));
+    const dialog = await screen.findByRole('dialog', { name: 'Turn on Ollama?' });
+    expect(within(dialog).getByText(/send page text and catalog names over your network to http:\/\/192\.168\.1\.50:11434/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(enableLocal).not.toHaveBeenCalled();
+    expect(screen.getByText('Now: Off')).toBeTruthy();
+
+    fireEvent.click(button('Turn on Ollama…'));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Turn on Ollama?' })).getByRole('button', { name: 'Turn on Ollama' }));
+    await waitFor(() => expect(enableLocal).toHaveBeenCalledWith({ localPreset: 'ollama', localBaseUrl: LAN, localModel: 'qwen2.5:7b' }));
+    expect(await screen.findByText('Now: Network server · Ollama (qwen2.5:7b)')).toBeTruthy();
+    expect(screen.getByText(/sends extracted text to 192\.168\.1\.50:11434\.$/)).toBeTruthy();
+    const accepted = (await client.getSettings()).ai.disclosureAcceptedAt;
+    expect(accepted).toEqual(expect.any(Number));
+    expect(update).not.toHaveBeenCalled();
+
+    // Another model on the same confirmed server: saved directly, acceptance kept.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Model' }), { target: { value: 'llama3' } });
+    fireEvent.click(button('Save changes'));
+    await waitFor(async () => expect((await client.getSettings()).ai).toMatchObject({ provider: 'local', localBaseUrl: LAN, localModel: 'llama3', disclosureAcceptedAt: accepted }));
+    expect(screen.queryByRole('dialog', { name: /Turn on/ })).toBeNull();
+
+    // Another network address needs a fresh confirmation; it is never saved silently.
+    fireEvent.change(serverUrl(), { target: { value: 'http://192.168.1.51:11434' } });
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    fireEvent.click(button('Turn on Ollama…'));
+    expect(await screen.findByRole('dialog', { name: 'Turn on Ollama?' })).toBeTruthy();
+    for (const [s] of update.mock.calls) expect(s.ai.localBaseUrl).not.toContain('192.168.1.51');
+    expect((await client.getSettings()).ai.localBaseUrl).toBe(LAN);
+  });
+
+  it('falls back to typing a model name when a server lists none', async () => {
+    const client = createMockClient();
+    const enableLocal = vi.spyOn(client, 'enableLocalProvider');
+    await openLocal(client);
+
+    fireEvent.click(radio(/^LM Studio/));
+    expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Enter manually' })).toBeNull();
+    expect(screen.getByText(/No models found yet\. Start the LM Studio server/)).toBeTruthy();
+    expect(serverUrl().placeholder).toBe('http://127.0.0.1:1234');
+    const model = screen.getByRole<HTMLInputElement>('textbox', { name: 'Model' });
+    expect(model.placeholder).toBe('qwen2.5:7b');
+    expect(button('Use LM Studio').disabled).toBe(true);
+    expect(button('Test connection').disabled).toBe(true);
+    fireEvent.change(model, { target: { value: 'qwen3-8b' } });
+    fireEvent.click(button('Test connection'));
+    expect(await screen.findByText(/Could not reach a model server/)).toBeTruthy();
+    fireEvent.click(button('Use LM Studio'));
+    expect(await screen.findByText('Now: Local model · LM Studio (qwen3-8b)')).toBeTruthy();
+    expect(enableLocal).not.toHaveBeenCalled();
+
+    // A custom server needs its address first.
+    fireEvent.click(radio(/^Custom OpenAI server/));
+    expect(serverUrl().placeholder).toBe('http://127.0.0.1:8000/v1');
+    expect(screen.getByText(/Enter your server’s address/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Model' }), { target: { value: 'my-model' } });
+    expect(button('Save changes').disabled).toBe(true);
+    fireEvent.change(serverUrl(), { target: { value: 'http://127.0.0.1:8000/v1' } });
+    expect(screen.getByText(/On this device/)).toBeTruthy();
+    fireEvent.click(button('Save changes'));
+    await waitFor(async () => expect((await client.getSettings()).ai).toMatchObject({
+      provider: 'local', localPreset: 'custom', localBaseUrl: 'http://127.0.0.1:8000/v1', localModel: 'my-model', disclosureAcceptedAt: null,
+    }));
+    expect(await screen.findByText('Now: Local model · Custom OpenAI server (my-model)')).toBeTruthy();
+  });
+
+  it('secureAi saves a localhost model directly but guards a network server', () => {
+    const base: Settings = {
+      ai: { provider: 'off', cliPreset: 'claude', cliCommand: '', disclosureAcceptedAt: null, excludedCategoryIds: [], excludedFolderIds: [], titleLanguage: '', taxonomyLanguage: 'en', taxonomyStrict: false, localPreset: 'ollama', localBaseUrl: '', localModel: 'qwen2.5:7b' },
+      hideThumbnails: false,
+      ocrLanguages: ['eng'],
+    };
+    const with_ = (s: Settings, patch: Partial<Settings['ai']>): Settings => ({ ...s, ai: { ...s.ai, ...patch } });
+    // On this computer: allowed directly, never with an acceptance.
+    expect(secureAi(base, with_(base, { provider: 'local', disclosureAcceptedAt: 9 })).ai).toMatchObject({ provider: 'local', disclosureAcceptedAt: null });
+    expect(secureAi(base, with_(base, { provider: 'local', localPreset: 'lmStudio', localBaseUrl: 'http://localhost:1234' })).ai).toMatchObject({ provider: 'local', disclosureAcceptedAt: null });
+    // A network server never confirmed: saved as off.
+    expect(secureAi(base, with_(base, { provider: 'local', localBaseUrl: LAN, disclosureAcceptedAt: 9 })).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
+
+    const confirmed = with_(base, { provider: 'local', localBaseUrl: LAN, localModel: 'llama3', disclosureAcceptedAt: 5 });
+    // Same confirmed server: another model, other edits or a trailing slash keep the stored acceptance.
+    expect(secureAi(confirmed, with_(confirmed, { localModel: 'qwen2.5:7b', disclosureAcceptedAt: 9 })).ai)
+      .toMatchObject({ provider: 'local', localModel: 'qwen2.5:7b', disclosureAcceptedAt: 5 });
+    expect(secureAi(confirmed, with_(confirmed, { localBaseUrl: `${LAN}/`, excludedFolderIds: ['f_home'] })).ai)
+      .toMatchObject({ provider: 'local', disclosureAcceptedAt: 5 });
+    // Another address or preset: off until confirmed again.
+    expect(secureAi(confirmed, with_(confirmed, { localBaseUrl: 'http://192.168.1.51:11434' })).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
+    expect(secureAi(confirmed, with_(confirmed, { localPreset: 'lmStudio' })).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
+    // A stored network setting without acceptance grants nothing.
+    expect(secureAi(with_(confirmed, { disclosureAcceptedAt: null }), confirmed).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
+    // Back to this computer, or away from local: acceptance dropped.
+    expect(secureAi(confirmed, with_(confirmed, { localBaseUrl: 'http://127.0.0.1:11434' })).ai).toMatchObject({ provider: 'local', disclosureAcceptedAt: null });
+    expect(secureAi(confirmed, with_(confirmed, { provider: 'rules' })).ai).toMatchObject({ provider: 'rules', disclosureAcceptedAt: null });
+    expect(secureAi(confirmed, with_(confirmed, { provider: 'cli' })).ai).toMatchObject({ provider: 'off', disclosureAcceptedAt: null });
   });
 });
 

@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { isFolioError, queryKeys, useClient, type Settings } from '../client';
 import { Button } from '../ui';
+import { effectiveLocalBaseUrl, isLoopbackUrl } from './aiProviderLabel';
 
 /** Inline result of the last change in a section, shown beside the control it belongs to. */
 export type Note = { at: string; ok: boolean; text: string } | null;
@@ -11,6 +12,7 @@ export const setKeys = {
   watch: ['set-watch'] as const,
   backup: ['set-backup'] as const,
   agents: ['set-agents'] as const,
+  localProviders: ['set-local-providers'] as const,
   previewDocs: ['set-preview-docs'] as const,
 };
 
@@ -28,10 +30,23 @@ export function when(ms: number): string {
 /**
  * `updateSettings` never turns the CLI provider on (only `enableCliProvider`, behind the host's
  * confirmation, does) and never writes an acceptance: the stored one is kept while the provider
- * stays on for the same preset and command, and cleared otherwise. Every settings write passes here.
+ * stays on for the same preset and command, and cleared otherwise. A local model server on this
+ * device needs no acceptance; one on the network stays on only for the already-confirmed preset
+ * and address (another model is fine), otherwise it is saved as off until confirmed again
+ * through `enableLocalProvider`. Every settings write passes here.
  */
 export function secureAi(prev: Settings, next: Settings): Settings {
   const a = next.ai, p = prev.ai;
+  if (a.provider === 'local') {
+    const url = effectiveLocalBaseUrl(a.localPreset, a.localBaseUrl);
+    if (isLoopbackUrl(url)) return { ...next, ai: { ...a, disclosureAcceptedAt: null } };
+    const confirmed = p.provider === 'local'
+      && p.localPreset === a.localPreset
+      && effectiveLocalBaseUrl(p.localPreset, p.localBaseUrl) === url
+      && p.disclosureAcceptedAt !== null;
+    if (confirmed) return { ...next, ai: { ...a, provider: 'local', disclosureAcceptedAt: p.disclosureAcceptedAt } };
+    return { ...next, ai: { ...a, provider: 'off', disclosureAcceptedAt: null } };
+  }
   const keep = a.provider === 'cli' && p.provider === 'cli' && a.cliPreset === p.cliPreset && a.cliCommand === p.cliCommand;
   if (keep) return { ...next, ai: { ...a, disclosureAcceptedAt: p.disclosureAcceptedAt } };
   return { ...next, ai: { ...a, provider: a.provider === 'cli' ? 'off' : a.provider, disclosureAcceptedAt: null } };
